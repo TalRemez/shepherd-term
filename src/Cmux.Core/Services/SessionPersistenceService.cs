@@ -20,36 +20,130 @@ public class SessionPersistenceService
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
-    public static SessionState? Load()
+    // Serializes concurrent Save/Load calls so two writers never share the same temp file.
+    private static readonly object FileLock = new();
+
+    /// <summary>Default location of the session file (%LOCALAPPDATA%\cmux\session.json).</summary>
+    public static string DefaultStatePath => StatePath;
+
+    public static SessionState? Load() => Load(StatePath);
+
+    /// <summary>
+    /// Loads session state from <paramref name="statePath"/>. Returns null when the file does not
+    /// exist or cannot be parsed. A corrupt file is preserved as <c>*.corrupt-*</c> so the next
+    /// <see cref="Save(SessionState, string)"/> does not silently destroy it.
+    /// </summary>
+    public static SessionState? Load(string statePath)
     {
-        try
+        ArgumentException.ThrowIfNullOrWhiteSpace(statePath);
+
+        lock (FileLock)
         {
-            if (!File.Exists(StatePath)) return null;
-            var json = File.ReadAllText(StatePath);
-            return JsonSerializer.Deserialize<SessionState>(json, JsonOptions);
-        }
-        catch
-        {
-            return null;
+            string json;
+            try
+            {
+                if (!File.Exists(statePath)) return null;
+                json = File.ReadAllText(statePath);
+            }
+            catch
+            {
+                return null;
+            }
+
+            try
+            {
+                var state = JsonSerializer.Deserialize<SessionState>(json, JsonOptions);
+                if (state == null)
+                {
+                    BackupCorruptFile(statePath);
+                    return null;
+                }
+
+                Normalize(state);
+                return state;
+            }
+            catch
+            {
+                BackupCorruptFile(statePath);
+                return null;
+            }
         }
     }
 
-    public static void Save(SessionState state)
+    public static void Save(SessionState state) => Save(state, StatePath);
+
+    /// <summary>
+    /// Atomically writes <paramref name="state"/> to <paramref name="statePath"/>
+    /// (unique temp file in the same directory, then replace). Failures are swallowed.
+    /// </summary>
+    public static void Save(SessionState state, string statePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(statePath);
+
+        lock (FileLock)
+        {
+            string? tempPath = null;
+            try
+            {
+                var dir = Path.GetDirectoryName(Path.GetFullPath(statePath));
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+
+                var json = JsonSerializer.Serialize(state, JsonOptions);
+                // Write to temp file then rename for atomicity
+                tempPath = statePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllText(tempPath, json);
+                File.Move(tempPath, statePath, overwrite: true);
+                tempPath = null;
+            }
+            catch
+            {
+                // Best effort — don't crash on save failure
+            }
+            finally
+            {
+                if (tempPath != null)
+                {
+                    try { File.Delete(tempPath); } catch { }
+                }
+            }
+        }
+    }
+
+    private static void BackupCorruptFile(string statePath)
     {
         try
         {
-            Directory.CreateDirectory(StateDir);
-            var json = JsonSerializer.Serialize(state, JsonOptions);
-            // Write to temp file then rename for atomicity
-            var tempPath = StatePath + ".tmp";
-            File.WriteAllText(tempPath, json);
-            File.Move(tempPath, StatePath, overwrite: true);
+            var backup = $"{statePath}.corrupt-{DateTime.Now:yyyyMMdd-HHmmss-fff}";
+            File.Copy(statePath, backup, overwrite: true);
         }
         catch
         {
-            // Best effort — don't crash on save failure
+            // Best effort.
         }
     }
+
+    /// <summary>Replaces nulls coming from hand-edited / partial JSON with empty collections.</summary>
+    private static void Normalize(SessionState state)
+    {
+        state.Workspaces ??= [];
+        state.Workspaces.RemoveAll(w => w == null);
+        foreach (var ws in state.Workspaces)
+        {
+            ws.Id ??= "";
+            ws.Name ??= "";
+            ws.Surfaces ??= [];
+            ws.Surfaces.RemoveAll(s => s == null);
+            foreach (var surface in ws.Surfaces)
+            {
+                surface.Id ??= "";
+                surface.Name ??= "";
+                surface.PaneCustomNames ??= [];
+                surface.PaneSnapshots ??= [];
+            }
+        }
+    }
+
 
     public static SessionState BuildState(
         IReadOnlyList<Workspace> workspaces,
@@ -143,17 +237,68 @@ public class SessionPersistenceService
         };
     }
 
+
+    /// <summary>
+    /// Rebuilds a <see cref="SplitNode"/> tree from persisted state, repairing anything a
+    /// corrupt or hand-edited file could contain: a container missing a child collapses to the
+    /// surviving child, a leaf without a pane id gets a fresh id, ratios are clamped to
+    /// [<see cref="SplitNode.MinSplitRatio"/>, <see cref="SplitNode.MaxSplitRatio"/>] and the
+    /// direction is parsed case-insensitively (undefined values fall back to Vertical).
+    /// </summary>
     public static SplitNode DeserializeSplitNode(SplitNodeState state)
     {
-        var node = new SplitNode
+        ArgumentNullException.ThrowIfNull(state);
+
+        var first = state.First != null ? DeserializeSplitNode(state.First) : null;
+        var second = state.Second != null ? DeserializeSplitNode(state.Second) : null;
+
+        // Containers need both children; a container with one child is replaced by that child,
+        // and one with none becomes a fresh leaf (keeping any pane id it carried).
+        bool isLeaf = state.IsLeaf || first == null || second == null;
+        if (!state.IsLeaf && (first == null) != (second == null))
+            return first ?? second!;
+
+        if (isLeaf)
         {
-            IsLeaf = state.IsLeaf,
-            Direction = Enum.TryParse<SplitDirection>(state.Direction, out var dir) ? dir : SplitDirection.Vertical,
-            SplitRatio = state.SplitRatio,
-            PaneId = state.PaneId,
-            First = state.First != null ? DeserializeSplitNode(state.First) : null,
-            Second = state.Second != null ? DeserializeSplitNode(state.Second) : null,
+            return new SplitNode
+            {
+                IsLeaf = true,
+                Direction = ParseDirection(state.Direction),
+                SplitRatio = 0.5,
+                PaneId = string.IsNullOrWhiteSpace(state.PaneId) ? Guid.NewGuid().ToString() : state.PaneId,
+            };
+        }
+
+        return new SplitNode
+        {
+            IsLeaf = false,
+            Direction = ParseDirection(state.Direction),
+            SplitRatio = ClampRatio(state.SplitRatio),
+            PaneId = null,
+            First = first,
+            Second = second,
         };
-        return node;
+    }
+
+    private static SplitDirection ParseDirection(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return SplitDirection.Vertical;
+
+        var trimmed = value.Trim();
+        // Reject numeric strings: Enum.TryParse would accept "7" and yield an undefined value.
+        if (trimmed.Length > 0 && (char.IsDigit(trimmed[0]) || trimmed[0] is '-' or '+'))
+            return SplitDirection.Vertical;
+
+        return Enum.TryParse<SplitDirection>(trimmed, ignoreCase: true, out var dir) && Enum.IsDefined(dir)
+            ? dir
+            : SplitDirection.Vertical;
+    }
+
+    private static double ClampRatio(double ratio)
+    {
+        if (double.IsNaN(ratio) || double.IsInfinity(ratio))
+            return 0.5;
+        return Math.Clamp(ratio, SplitNode.MinSplitRatio, SplitNode.MaxSplitRatio);
     }
 }

@@ -4,15 +4,14 @@ using Cmux.Core.Models;
 namespace Cmux.Core.Services;
 
 /// <summary>
-/// Manages command snippets with JSON persistence to <c>%LOCALAPPDATA%/cmux/snippets.json</c>.
+/// Manages command snippets with JSON persistence to <c>%LOCALAPPDATA%/cmux/snippets.json</c>
+/// (or <c>snippets.json</c> in a caller-supplied directory).
 /// Seeds useful defaults on first use.
 /// </summary>
 public class SnippetService
 {
-    private static readonly string DataDir = Path.Combine(
+    private static readonly string DefaultDataDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux");
-
-    private static readonly string FilePath = Path.Combine(DataDir, "snippets.json");
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -20,8 +19,12 @@ public class SnippetService
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
+    private readonly string _dataDir;
+    private readonly string _filePath;
     private readonly List<Snippet> _snippets = [];
     private readonly object _lock = new();
+    // Serializes file writes so concurrent mutations never race on the temp file.
+    private readonly object _saveLock = new();
 
     public IReadOnlyList<Snippet> All
     {
@@ -30,13 +33,29 @@ public class SnippetService
 
     public event Action? SnippetsChanged;
 
-    public SnippetService()
+    /// <summary>Path of the backing JSON file.</summary>
+    public string FilePath => _filePath;
+
+    public SnippetService() : this(DefaultDataDir)
     {
+    }
+
+    /// <summary>
+    /// Creates a service that stores <c>snippets.json</c> under <paramref name="dataDirectory"/>
+    /// instead of %LOCALAPPDATA%\cmux (used by tests).
+    /// </summary>
+    public SnippetService(string dataDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
+        _dataDir = dataDirectory;
+        _filePath = Path.Combine(dataDirectory, "snippets.json");
         Load();
     }
 
     public void Add(Snippet snippet)
     {
+        ArgumentNullException.ThrowIfNull(snippet);
+        Normalize(snippet);
         lock (_lock)
         {
             _snippets.Add(snippet);
@@ -47,6 +66,8 @@ public class SnippetService
 
     public void Update(Snippet snippet)
     {
+        ArgumentNullException.ThrowIfNull(snippet);
+        Normalize(snippet);
         lock (_lock)
         {
             var index = _snippets.FindIndex(s => s.Id == snippet.Id);
@@ -130,48 +151,120 @@ public class SnippetService
 
     private void Load()
     {
+        string json;
         try
         {
-            if (!File.Exists(FilePath))
+            if (!File.Exists(_filePath))
             {
-                SeedDefaults();
+                lock (_lock) SeedDefaults();
                 Save();
                 return;
             }
 
-            var json = File.ReadAllText(FilePath);
-            var loaded = JsonSerializer.Deserialize<List<Snippet>>(json, JsonOptions);
-            if (loaded is { Count: > 0 })
-            {
-                _snippets.AddRange(loaded);
-            }
-            else
-            {
-                SeedDefaults();
-                Save();
-            }
+            json = File.ReadAllText(_filePath);
         }
         catch
         {
-            _snippets.Clear();
-            SeedDefaults();
+            // Unreadable (locked / permissions): run with defaults but never overwrite the file.
+            lock (_lock) SeedDefaults();
+            return;
+        }
+
+        List<Snippet?>? loaded;
+        try
+        {
+            loaded = string.IsNullOrWhiteSpace(json)
+                ? null
+                : JsonSerializer.Deserialize<List<Snippet?>>(json, JsonOptions);
+        }
+        catch
+        {
+            loaded = null;
+        }
+
+        if (loaded == null)
+        {
+            // Corrupt or empty file: keep a copy of what was there before re-seeding, so user
+            // snippets can be recovered by hand instead of being silently destroyed.
+            if (!string.IsNullOrWhiteSpace(json))
+                BackupCorruptFile();
+            lock (_lock)
+            {
+                _snippets.Clear();
+                SeedDefaults();
+            }
             Save();
+            return;
+        }
+
+        // A valid (possibly empty) list is the user's data: an empty list means the user deleted
+        // every snippet, so the defaults must not come back.
+        lock (_lock)
+        {
+            foreach (var snippet in loaded)
+            {
+                if (snippet == null)
+                    continue;
+                Normalize(snippet);
+                _snippets.Add(snippet);
+            }
+        }
+    }
+
+    private static void Normalize(Snippet snippet)
+    {
+        if (string.IsNullOrWhiteSpace(snippet.Id))
+            snippet.Id = Guid.NewGuid().ToString();
+        snippet.Name ??= "";
+        snippet.Content ??= "";
+        snippet.Category = string.IsNullOrWhiteSpace(snippet.Category) ? "General" : snippet.Category;
+        snippet.Tags = snippet.Tags?.Where(t => t != null).ToList() ?? [];
+    }
+
+    private void BackupCorruptFile()
+    {
+        try
+        {
+            File.Copy(_filePath, $"{_filePath}.corrupt-{DateTime.Now:yyyyMMdd-HHmmss-fff}", overwrite: true);
+        }
+        catch
+        {
+            // Best effort.
         }
     }
 
     private void Save()
     {
-        try
+        string json;
+        lock (_lock)
         {
-            Directory.CreateDirectory(DataDir);
-            var json = JsonSerializer.Serialize(_snippets, JsonOptions);
-            var tempPath = FilePath + ".tmp";
-            File.WriteAllText(tempPath, json);
-            File.Move(tempPath, FilePath, overwrite: true);
+            // Serialize a consistent snapshot; enumerating _snippets outside the lock could throw
+            // "collection was modified" and silently drop the save.
+            json = JsonSerializer.Serialize(_snippets, JsonOptions);
         }
-        catch
+
+        lock (_saveLock)
         {
-            // Best effort — don't crash on save failure
+            string? tempPath = null;
+            try
+            {
+                Directory.CreateDirectory(_dataDir);
+                tempPath = _filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllText(tempPath, json);
+                File.Move(tempPath, _filePath, overwrite: true);
+                tempPath = null;
+            }
+            catch
+            {
+                // Best effort — don't crash on save failure
+            }
+            finally
+            {
+                if (tempPath != null)
+                {
+                    try { File.Delete(tempPath); } catch { }
+                }
+            }
         }
     }
 

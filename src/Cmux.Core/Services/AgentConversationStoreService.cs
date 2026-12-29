@@ -6,11 +6,12 @@ namespace Cmux.Core.Services;
 
 public sealed class AgentConversationStoreService
 {
-    private static readonly string RootDir = Path.Combine(
+    private static readonly string DefaultRootDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux", "agent");
 
-    private static readonly string ThreadsDir = Path.Combine(RootDir, "threads");
-    private static readonly string ThreadsIndexPath = Path.Combine(RootDir, "threads.json");
+    private readonly string RootDir;
+    private readonly string ThreadsDir;
+    private readonly string ThreadsIndexPath;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -29,8 +30,20 @@ public sealed class AgentConversationStoreService
 
     public event Action? StoreChanged;
 
-    public AgentConversationStoreService()
+    public AgentConversationStoreService() : this(DefaultRootDir)
     {
+    }
+
+    /// <summary>
+    /// Creates a store rooted at <paramref name="rootDirectory"/> instead of
+    /// %LOCALAPPDATA%\cmux\agent (used by tests).
+    /// </summary>
+    public AgentConversationStoreService(string rootDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(rootDirectory);
+        RootDir = rootDirectory;
+        ThreadsDir = Path.Combine(RootDir, "threads");
+        ThreadsIndexPath = Path.Combine(RootDir, "threads.json");
         EnsureStorage();
         LoadThreadsIndex();
     }
@@ -127,7 +140,7 @@ public sealed class AgentConversationStoreService
     {
         lock (_lock)
         {
-            if (string.IsNullOrWhiteSpace(threadId))
+            if (!IsSafeThreadId(threadId))
                 return [];
 
             var path = GetThreadMessagesPath(threadId);
@@ -135,7 +148,15 @@ public sealed class AgentConversationStoreService
                 return [];
 
             var messages = new List<AgentConversationMessage>();
-            ReadMessagesFromFile(path, messages);
+            try
+            {
+                ReadMessagesFromFile(path, messages);
+            }
+            catch
+            {
+                // Unreadable file (locked / permissions): behave as empty rather than crash the UI.
+                return [];
+            }
 
             return messages
                 .OrderBy(m => m.CreatedAtUtc)
@@ -158,7 +179,7 @@ public sealed class AgentConversationStoreService
             if (string.IsNullOrWhiteSpace(message.ThreadId))
                 throw new InvalidOperationException("ThreadId is required to append a message.");
 
-            if (!_threads.TryGetValue(message.ThreadId, out var thread))
+            if (!_threads.TryGetValue(message.ThreadId, out var thread) || !IsSafeThreadId(message.ThreadId))
                 throw new InvalidOperationException($"Conversation thread '{message.ThreadId}' was not found.");
 
             if (string.IsNullOrWhiteSpace(message.Id))
@@ -182,12 +203,7 @@ public sealed class AgentConversationStoreService
             if (message.IsCompactionSummary)
                 thread.CompactionCount++;
 
-            var preview = (message.Content ?? "").Replace("\r", "", StringComparison.Ordinal)
-                .Replace("\n", " ", StringComparison.Ordinal)
-                .Trim();
-            if (preview.Length > 160)
-                preview = preview[..160] + "...";
-            thread.LastMessagePreview = preview;
+            thread.LastMessagePreview = BuildPreview(message.Content);
 
             PersistThreadsIndex();
             NotifyChanged();
@@ -236,9 +252,23 @@ public sealed class AgentConversationStoreService
         };
     }
 
-    private static string GetThreadMessagesPath(string threadId)
+    private string GetThreadMessagesPath(string threadId)
     {
         return Path.Combine(ThreadsDir, $"{threadId}.jsonl");
+    }
+
+    /// <summary>
+    /// Thread ids become file names; reject anything that could escape the threads directory
+    /// (path separators, "..", invalid file-name characters).
+    /// </summary>
+    private static bool IsSafeThreadId(string? threadId)
+    {
+        if (string.IsNullOrWhiteSpace(threadId) || threadId.Length > 128)
+            return false;
+        if (threadId.Contains("..", StringComparison.Ordinal))
+            return false;
+        return threadId.IndexOfAny(Path.GetInvalidFileNameChars()) < 0
+            && threadId.IndexOf('/') < 0 && threadId.IndexOf('\\') < 0 && threadId.IndexOf(':') < 0;
     }
 
     private void EnsureStorage()
@@ -252,35 +282,151 @@ public sealed class AgentConversationStoreService
         lock (_lock)
         {
             _threads.Clear();
-            if (!File.Exists(ThreadsIndexPath))
-                return;
 
-            try
+            bool indexUsable = false;
+            bool indexExists = File.Exists(ThreadsIndexPath);
+            if (indexExists)
             {
-                var json = File.ReadAllText(ThreadsIndexPath, Encoding.UTF8);
-                var list = JsonSerializer.Deserialize<List<AgentConversationThread>>(json, JsonOptions) ?? [];
-                foreach (var t in list)
+                try
                 {
-                    if (string.IsNullOrWhiteSpace(t.Id))
-                        continue;
-                    _threads[t.Id] = t;
+                    var json = File.ReadAllText(ThreadsIndexPath, Encoding.UTF8);
+                    var list = JsonSerializer.Deserialize<List<AgentConversationThread?>>(json, JsonOptions);
+                    if (list != null)
+                    {
+                        indexUsable = true;
+                        foreach (var t in list)
+                        {
+                            if (t == null || !IsSafeThreadId(t.Id))
+                                continue;
+                            NormalizeThread(t);
+                            _threads[t.Id] = t;
+                        }
+                    }
                 }
+                catch
+                {
+                    // Fall through to rebuild below.
+                }
+
+                // Keep a copy of the unreadable index before it gets rewritten.
+                if (!indexUsable)
+                    BackupCorruptIndex();
             }
-            catch
-            {
-                // Ignore load failures and start with an empty index.
-            }
+
+            // The message files are the source of truth: re-create index entries for any thread
+            // whose entry is missing (corrupt/deleted index, crash between the two writes).
+            bool recovered = RecoverThreadsFromMessageFiles();
+            if (recovered || (indexExists && !indexUsable))
+                PersistThreadsIndex();
         }
     }
 
+    private static void NormalizeThread(AgentConversationThread t)
+    {
+        t.WorkspaceId ??= "";
+        t.SurfaceId ??= "";
+        t.PaneId ??= "";
+        t.AgentName = string.IsNullOrWhiteSpace(t.AgentName) ? "assistant" : t.AgentName;
+        t.Title ??= "Conversation";
+        t.LastMessagePreview ??= "";
+    }
+
+    private void BackupCorruptIndex()
+    {
+        try
+        {
+            File.Copy(ThreadsIndexPath, $"{ThreadsIndexPath}.corrupt-{DateTime.Now:yyyyMMdd-HHmmss-fff}", overwrite: true);
+        }
+        catch
+        {
+            // Best effort.
+        }
+    }
+
+    private bool RecoverThreadsFromMessageFiles()
+    {
+        bool added = false;
+        try
+        {
+            if (!Directory.Exists(ThreadsDir))
+                return false;
+
+            foreach (var file in Directory.EnumerateFiles(ThreadsDir, "*.jsonl"))
+            {
+                var id = Path.GetFileNameWithoutExtension(file);
+                if (!IsSafeThreadId(id) || _threads.ContainsKey(id))
+                    continue;
+
+                var messages = new List<AgentConversationMessage>();
+                try { ReadMessagesFromFile(file, messages); } catch { continue; }
+
+                var ordered = messages.OrderBy(m => m.CreatedAtUtc).ToList();
+                var thread = new AgentConversationThread
+                {
+                    Id = id,
+                    Title = "Recovered conversation",
+                    CreatedAtUtc = ordered.Count > 0 ? ordered[0].CreatedAtUtc : File.GetCreationTimeUtc(file),
+                    UpdatedAtUtc = ordered.Count > 0 ? ordered[^1].CreatedAtUtc : File.GetLastWriteTimeUtc(file),
+                    MessageCount = ordered.Count,
+                    TotalInputTokens = ordered.Sum(m => Math.Max(0, m.InputTokens)),
+                    TotalOutputTokens = ordered.Sum(m => Math.Max(0, m.OutputTokens)),
+                    TotalTokens = ordered.Sum(m => Math.Max(0, m.TotalTokens)),
+                    CompactionCount = ordered.Count(m => m.IsCompactionSummary),
+                    LastMessagePreview = ordered.Count > 0 ? BuildPreview(ordered[^1].Content) : "",
+                };
+                _threads[id] = thread;
+                added = true;
+            }
+        }
+        catch
+        {
+            // Best effort recovery.
+        }
+
+        return added;
+    }
+
+    private static string BuildPreview(string? content)
+    {
+        var preview = (content ?? "").Replace("\r", "", StringComparison.Ordinal)
+            .Replace("\n", " ", StringComparison.Ordinal)
+            .Trim();
+        if (preview.Length > 160)
+            preview = preview[..160] + "...";
+        return preview;
+    }
+
+    /// <summary>
+    /// Writes the index atomically (unique temp file + replace). Failures are swallowed: the
+    /// message files remain the source of truth and missing entries are rebuilt on load.
+    /// </summary>
     private void PersistThreadsIndex()
     {
         var list = _threads.Values
             .OrderByDescending(t => t.UpdatedAtUtc)
             .ToList();
 
-        var json = JsonSerializer.Serialize(list, JsonOptions);
-        File.WriteAllText(ThreadsIndexPath, json, Encoding.UTF8);
+        string? tempPath = null;
+        try
+        {
+            Directory.CreateDirectory(RootDir);
+            var json = JsonSerializer.Serialize(list, JsonOptions);
+            tempPath = ThreadsIndexPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(tempPath, json, Encoding.UTF8);
+            File.Move(tempPath, ThreadsIndexPath, overwrite: true);
+            tempPath = null;
+        }
+        catch
+        {
+            // Best effort.
+        }
+        finally
+        {
+            if (tempPath != null)
+            {
+                try { File.Delete(tempPath); } catch { }
+            }
+        }
     }
 
     private void NotifyChanged()

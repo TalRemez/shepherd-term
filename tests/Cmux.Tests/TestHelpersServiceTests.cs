@@ -5,9 +5,10 @@ using System.Runtime.ExceptionServices;
 namespace Cmux.Tests;
 
 /// <summary>
-/// Reflection helpers used to exercise private logic of services whose storage paths are
-/// hard-wired to %LOCALAPPDATA%\cmux (static readonly, not redirectable). Tests only call
-/// code paths that never touch those directories.
+/// Reflection helpers for exercising private logic. The persistence services
+/// (CommandLogService, SnippetService, AgentConversationStoreService, SessionPersistenceService)
+/// accept a storage directory/path, so their tests should use <see cref="TempDir"/> with those
+/// seams instead of <see cref="Uninitialized{T}"/>. Tests must never touch %LOCALAPPDATA%\cmux.
 /// </summary>
 internal static class Priv
 {

@@ -8,6 +8,12 @@ public enum SplitDirection
 
 public class SplitNode
 {
+    /// <summary>Smallest split ratio allowed by interactive resizing and session restore.</summary>
+    public const double MinSplitRatio = 0.1;
+
+    /// <summary>Largest split ratio allowed by interactive resizing and session restore.</summary>
+    public const double MaxSplitRatio = 0.9;
+
     public string Id { get; set; } = Guid.NewGuid().ToString();
     public bool IsLeaf { get; set; } = true;
     public SplitDirection Direction { get; set; } = SplitDirection.Vertical;
@@ -255,13 +261,42 @@ public class SplitNode
         };
     }
 
-    /// <summary>Recursively sets all split ratios to 0.5 (equalizes pane sizes).</summary>
+    /// <summary>
+    /// Recursively equalizes pane sizes. Each container's ratio is derived from the number of
+    /// panes laid out along its own direction in each subtree, so N same-direction panes
+    /// (e.g. 3 columns built as nested vertical splits) each get 1/N of the space.
+    /// </summary>
     public void Equalize()
     {
         if (IsLeaf) return;
-        SplitRatio = 0.5;
+
+        if (First != null && Second != null)
+        {
+            double a = CountAlong(First, Direction);
+            double b = CountAlong(Second, Direction);
+            SplitRatio = a / (a + b);
+        }
+        else
+        {
+            SplitRatio = 0.5;
+        }
+
         First?.Equalize();
         Second?.Equalize();
+    }
+
+    /// <summary>
+    /// Number of panes a subtree contributes along <paramref name="direction"/>: a leaf or a
+    /// container split the other way counts as one slot; same-direction containers add up.
+    /// </summary>
+    private static int CountAlong(SplitNode node, SplitDirection direction)
+    {
+        if (node.IsLeaf || node.Direction != direction)
+            return 1;
+
+        int first = node.First != null ? CountAlong(node.First, direction) : 0;
+        int second = node.Second != null ? CountAlong(node.Second, direction) : 0;
+        return Math.Max(1, first + second);
     }
 
     /// <summary>Adjusts the split ratio of the nearest ancestor containing the given pane.</summary>
@@ -276,14 +311,14 @@ public class SplitNode
         if ((First?.IsLeaf == true && First.PaneId == paneId) ||
             (Second?.IsLeaf == true && Second.PaneId == paneId))
         {
-            SplitRatio = Math.Clamp(SplitRatio + (inFirst ? delta : -delta), 0.1, 0.9);
+            SplitRatio = Math.Clamp(SplitRatio + (inFirst ? delta : -delta), MinSplitRatio, MaxSplitRatio);
             return true;
         }
         // Recurse into the subtree containing the pane
         if (inFirst && First!.ResizePane(paneId, delta)) return true;
         if (inSecond && Second!.ResizePane(paneId, delta)) return true;
         // Pane is nested deeper — resize at this level
-        SplitRatio = Math.Clamp(SplitRatio + (inFirst ? delta : -delta), 0.1, 0.9);
+        SplitRatio = Math.Clamp(SplitRatio + (inFirst ? delta : -delta), MinSplitRatio, MaxSplitRatio);
         return true;
     }
 

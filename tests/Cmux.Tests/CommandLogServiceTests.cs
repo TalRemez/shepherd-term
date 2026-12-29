@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Cmux.Core.Models;
 using Cmux.Core.Services;
 using FluentAssertions;
@@ -6,28 +7,53 @@ using Xunit;
 namespace Cmux.Tests;
 
 /// <summary>
-/// CommandLogService's constructor scrubs/deletes files under the REAL %LOCALAPPDATA%\cmux\logs
-/// (static readonly path), so it is never constructed here. Instances are created without running
-/// the constructor and only code paths that never persist (no command completion) are exercised.
+/// Every service instance is rooted in a per-test temp directory via the
+/// <c>CommandLogService(string logsDirectory)</c> constructor, so nothing here ever touches the
+/// real %LOCALAPPDATA%\cmux\logs.
 /// </summary>
-public class CommandLogServiceTests
+public sealed class CommandLogServiceTests : IDisposable
 {
-    private static CommandLogService NewService() =>
-        Priv.Uninitialized<CommandLogService>(
-            ("_log", new List<CommandLogEntry>()),
-            ("_lock", new object()),
-            ("_activeCommands", new Dictionary<string, CommandLogEntry>()),
-            // Mark retention sweep as done today so nothing tries to sweep the real directory.
-            ("_lastRetentionSweepDate", (DateOnly?)DateOnly.FromDateTime(DateTime.Today)),
-            ("_lastTranscriptRetentionSweepDate", (DateOnly?)DateOnly.FromDateTime(DateTime.Today)));
+    private readonly TempDir _tmp = new();
+    private readonly List<CommandLogService> _services = [];
+
+    private string LogsDir => Path.Combine(_tmp.Path, "logs");
+
+    private CommandLogService NewService(long maxLogFileBytes = CommandLogService.DefaultMaxLogFileBytes)
+    {
+        var svc = new CommandLogService(LogsDir, maxLogFileBytes);
+        _services.Add(svc);
+        return svc;
+    }
+
+    public void Dispose()
+    {
+        foreach (var s in _services) s.Dispose();
+        _tmp.Dispose();
+    }
 
     private static List<CommandLogEntry> LogOf(CommandLogService s) => Priv.GetField<List<CommandLogEntry>>(s, "_log");
 
-    private static string? Sanitize(string? cmd) => NewService().SanitizeCommandForStorage(cmd);
+    private string? Sanitize(string? cmd) => NewService().SanitizeCommandForStorage(cmd);
 
     private static bool LooksSecret(string s) => (bool)Priv.InvokeStatic(typeof(CommandLogService), "LooksLikeSecretInput", s)!;
 
     private static int? ExitCode(string? s) => (int?)Priv.InvokeStatic(typeof(CommandLogService), "ParseExitCode", s);
+
+    private static JsonSerializerOptions JsonOpts =>
+        Priv.GetStaticField<JsonSerializerOptions>(typeof(CommandLogService), "JsonOptions");
+
+    private string TodayFile => Path.Combine(LogsDir, $"{DateTime.Now:yyyy-MM-dd}.jsonl");
+
+    private static string EntryLine(string command, DateTime? startedUtc = null, string? id = null) =>
+        JsonSerializer.Serialize(new CommandLogEntry
+        {
+            Id = id ?? Guid.NewGuid().ToString(),
+            PaneId = "p",
+            Command = command,
+            StartedAt = startedUtc ?? DateTime.UtcNow,
+            CompletedAt = DateTime.UtcNow,
+            ExitCode = 0,
+        }, JsonOpts);
 
     // ── SanitizeCommandForStorage ──────────────────────────────────────
 
@@ -88,26 +114,70 @@ public class CommandLogServiceTests
     public void Sanitize_OrdinaryCommands_AreKept(string input) => Sanitize(input).Should().Be(input);
 
     [Theory]
-    [Trait("Status", "KnownBug")]
     [InlineData("Get-Process")]
     [InlineData("Get-ChildItem")]
     [InlineData("docker-compose")]
     [InlineData("python3.11")]
     [InlineData("pip3.12")]
+    [InlineData("Invoke-WebRequest")]
+    [InlineData("ConvertTo-SecureString")]
+    [InlineData("x86_64-w64-mingw32-gcc")]
+    [InlineData("hunter2")]
+    [InlineData("$PSVersionTable")]
+    [InlineData("npm.cmd")]
     public void Sanitize_SingleWordCommandsWithDashOrDigit_AreKept(string input)
     {
-        // BUG: LooksLikeSecretInput treats any 6+ char single token with a letter and a digit/symbol as a
-        // password, so common commands like Get-Process / docker-compose are silently never logged.
+        // Regression: LooksLikeSecretInput used to treat any 6+ char single token with a letter and a
+        // digit/symbol as a password, so common commands like Get-Process were never logged.
         Sanitize(input).Should().Be(input);
     }
 
-    [Fact]
-    [Trait("Status", "KnownBug")]
-    public void Sanitize_FileNameContainingDashSecret_NotRedacted()
+    [Theory]
+    [InlineData("ghp_abcdefghijklmnopqrstuvwxyz0123456789")]
+    [InlineData("github_pat_11ABCDEFG0123456789_abcdefghijklmnop")]
+    [InlineData("sk-proj-abcdefghijklmnopqrstuvwxyz012345")]
+    [InlineData("xoxb-1234567890-abcdefghij")]
+    [InlineData("AKIAIOSFODNN7EXAMPLE")]
+    [InlineData("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U")]
+    [InlineData("a8F3k2L9d0S8f7G6h5J4k3Q2")]
+    [InlineData("Passw0rd")]
+    [InlineData("Tr0ub4dor")]
+    public void Sanitize_PastedSecretTokens_AreDropped(string input) => Sanitize(input).Should().BeNull();
+
+    [Theory]
+    [InlineData("$env:X='y'", "$env:X=[REDACTED]")]
+    [InlineData("$env:GITHUB_TOKEN=\"ghp_x\"", "$env:GITHUB_TOKEN=[REDACTED]")]
+    [InlineData("FOO=bar", "FOO=[REDACTED]")]
+    [InlineData("DB_PASSWORD=hunter2!", "DB_PASSWORD=[REDACTED]")]
+    public void Sanitize_BareEnvAssignment_KeepsNameRedactsValue(string input, string expected) =>
+        Sanitize(input).Should().Be(expected);
+
+    [Theory]
+    [InlineData("cat my-secret notes.txt")]
+    [InlineData("vim deploy-token.yaml")]
+    [InlineData("ls ./my--password-file other")]
+    [InlineData("mkdir -p build/out")]
+    [InlineData("ssh -p 2222 host")]
+    public void Sanitize_FileNameContainingDashSecret_NotRedacted(string input)
     {
-        // BUG: SecretFlagRegex has no left word boundary, so "my-secret notes.txt" is treated as flag "-secret".
-        Sanitize("cat my-secret notes.txt").Should().Be("cat my-secret notes.txt");
+        // Regression: SecretFlagRegex had no left word boundary, so "my-secret notes.txt" was treated as flag "-secret".
+        Sanitize(input).Should().Be(input);
     }
+
+    [Theory]
+    [InlineData("tool --secret x run", "tool --secret [REDACTED] run")]
+    [InlineData("tool --password=x", "tool --password=[REDACTED]")]
+    [InlineData("tool --client-secret abc", "tool --client-secret [REDACTED]")]
+    [InlineData("--token abc", "--token [REDACTED]")]
+    public void Sanitize_RealSecretFlags_StillRedacted(string input, string expected) =>
+        Sanitize(input).Should().Be(expected);
+
+    [Theory]
+    [InlineData("curl -H \"Authorization: Bearer abcdef0123456789\" https://x", "curl -H \"Authorization: Bearer [REDACTED]\" https://x")]
+    [InlineData("echo ghp_abcdefghijklmnopqrstuvwxyz0123456789 | gh auth login --with-token", "echo [REDACTED] | gh auth login --with-token")]
+    [InlineData("aws configure set aws_access_key_id AKIAIOSFODNN7EXAMPLE", "aws configure set aws_access_key_id [REDACTED]")]
+    public void Sanitize_KnownTokenFormatsInsideCommands_AreRedacted(string input, string expected) =>
+        Sanitize(input).Should().Be(expected);
 
     [Fact]
     public void LooksLikeSecretInput_CommandsWithSpacesNeverSecret()
@@ -396,5 +466,234 @@ public class CommandLogServiceTests
         back.Id.Should().Be(e.Id);
         back.ExitCode.Should().Be(3);
         back.StartedAt.Should().Be(e.StartedAt);
+    }
+
+    // ── Persistence round-trips (temp directory only) ──────────────────
+
+    private static void RunCommand(CommandLogService svc, string pane, string command, int exitCode)
+    {
+        svc.HandlePromptMarker(pane, "w", "s", 'B', command, @"C:\repo");
+        svc.HandlePromptMarker(pane, "w", "s", 'D', exitCode.ToString(), null);
+    }
+
+    [Fact]
+    public void Constructor_WithDirectory_DoesNotUseRealLocalAppData()
+    {
+        var svc = NewService();
+        svc.GetLogsDirectoryPath().Should().Be(LogsDir);
+        svc.GetTerminalTranscriptsDirectoryPath().Should().StartWith(LogsDir);
+        Directory.Exists(LogsDir).Should().BeTrue();
+    }
+
+    [Fact]
+    public void CompletedCommand_IsPersisted_AndReloadedByNewInstance()
+    {
+        var svc = NewService();
+        RunCommand(svc, "p1", "dotnet test", 3);
+
+        File.Exists(TodayFile).Should().BeTrue();
+        File.ReadAllLines(TodayFile).Should().ContainSingle();
+
+        var reloaded = NewService();
+        var e = reloaded.Log.Should().ContainSingle().Subject;
+        e.Command.Should().Be("dotnet test");
+        e.ExitCode.Should().Be(3);
+        e.CompletedAt.Should().NotBeNull();
+        e.WorkingDirectory.Should().Be(@"C:\repo");
+    }
+
+    [Fact]
+    public void GetAvailableDates_AndGetForDate_ReadPersistedEntries()
+    {
+        var svc = NewService();
+        RunCommand(svc, "p1", "git fetch", 0);
+        File.WriteAllText(Path.Combine(LogsDir, "not-a-date.jsonl"), EntryLine("ignored"));
+
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        svc.GetAvailableDates().Should().Equal(today);
+        svc.GetForDate(today).Should().ContainSingle().Which.Command.Should().Be("git fetch");
+        svc.GetForDate(today.AddDays(-400)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void GetForDate_FileOpenByAnotherWriter_DoesNotThrow()
+    {
+        Directory.CreateDirectory(LogsDir);
+        File.WriteAllText(TodayFile, EntryLine("npm ci") + Environment.NewLine);
+        var svc = NewService();
+
+        // Simulates an in-flight append (File.AppendAllText opens with FileShare.Read).
+        using var writer = new FileStream(TodayFile, FileMode.Append, FileAccess.Write, FileShare.Read);
+        var act = () => svc.GetForDate(DateOnly.FromDateTime(DateTime.Now));
+        act.Should().NotThrow().Which.Should().ContainSingle().Which.Command.Should().Be("npm ci");
+    }
+
+    [Fact]
+    public void CorruptedLogFile_IsToleratedAndScrubbed()
+    {
+        Directory.CreateDirectory(LogsDir);
+        File.WriteAllText(TodayFile, string.Join(Environment.NewLine,
+            EntryLine("git status"),
+            "{this is not json",
+            "",
+            "null",
+            "\u0000\u0001 binary garbage",
+            EntryLine("export API_TOKEN=abc123"),
+            EntryLine("Hunter2!!"),
+            "{\"command\":\"truncated"));
+
+        var svc = NewService();
+
+        svc.Log.Select(e => e.Command).Should().BeEquivalentTo(["git status", "export API_TOKEN=[REDACTED]"]);
+        var lines = File.ReadAllLines(TodayFile);
+        lines.Should().HaveCount(2);
+        string.Join("\n", lines).Should().NotContain("abc123").And.NotContain("Hunter2");
+        Directory.GetFiles(LogsDir, "*.tmp").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void EmptyAndWhitespaceLogFiles_LoadAsEmpty()
+    {
+        Directory.CreateDirectory(LogsDir);
+        File.WriteAllText(TodayFile, "");
+        File.WriteAllText(Path.Combine(LogsDir, $"{DateTime.Now.AddDays(-1):yyyy-MM-dd}.jsonl"), "\r\n  \r\n");
+        NewService().Log.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ConcurrentCompletions_AllLinesPersistedIntact()
+    {
+        var svc = NewService();
+        const int n = 200;
+
+        Parallel.For(0, n, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
+            RunCommand(svc, "pane" + i, $"echo {i}", i % 3));
+
+        var lines = File.ReadAllLines(TodayFile).Where(l => l.Length > 0).ToList();
+        lines.Should().HaveCount(n);
+        var parsed = lines.Select(l => JsonSerializer.Deserialize<CommandLogEntry>(l, JsonOpts)!).ToList();
+        parsed.Select(e => e.Command).Should().BeEquivalentTo(Enumerable.Range(0, n).Select(i => $"echo {i}"));
+
+        NewService().Log.Should().HaveCount(n);
+    }
+
+    [Fact]
+    public void ConcurrentReadersAndWriters_DoNotThrow()
+    {
+        var svc = NewService();
+        var today = DateOnly.FromDateTime(DateTime.Now);
+
+        var writers = Task.Run(() => Parallel.For(0, 100, i => RunCommand(svc, "p" + i, $"cargo build {i}", 0)));
+        var readers = Task.Run(() =>
+        {
+            for (int i = 0; i < 50; i++)
+            {
+                svc.GetForDate(today);
+                svc.Search("cargo");
+                _ = svc.Log;
+            }
+        });
+
+        var act = () => Task.WaitAll(writers, readers);
+        act.Should().NotThrow();
+        svc.GetForDate(today).Should().HaveCount(100);
+    }
+
+    [Fact]
+    public void VeryLargeLog_LoadsOnlyNewestMaxEntries()
+    {
+        Directory.CreateDirectory(LogsDir);
+        // Keep every entry on today's local date.
+        var start = DateTime.Today.ToUniversalTime();
+        var sb = new System.Text.StringBuilder();
+        for (int i = 0; i < 12_000; i++)
+            sb.AppendLine(EntryLine("cmd " + i, start.AddMilliseconds(i)));
+        File.WriteAllText(TodayFile, sb.ToString());
+
+        var svc = NewService();
+
+        var log = svc.Log;
+        log.Should().HaveCount(5000);
+        log[0].Command.Should().Be("cmd 11999");
+        log[^1].Command.Should().Be("cmd 7000");
+    }
+
+    [Fact]
+    public void DailyLogFile_IsCompactedWhenItExceedsTheCap()
+    {
+        var svc = NewService(maxLogFileBytes: 8 * 1024);
+
+        for (int i = 0; i < 200; i++)
+            RunCommand(svc, "p", $"build step {i:D4}", 0);
+
+        var info = new FileInfo(TodayFile);
+        info.Length.Should().BeLessThanOrEqualTo(8 * 1024);
+        var commands = File.ReadAllLines(TodayFile).Where(l => l.Length > 0)
+            .Select(l => JsonSerializer.Deserialize<CommandLogEntry>(l, JsonOpts)!.Command)
+            .ToList();
+        commands.Should().NotBeEmpty();
+        commands[^1].Should().Be("build step 0199");
+        commands.Should().NotContain("build step 0000");
+        Directory.GetFiles(LogsDir, "*.tmp").Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("echo 日本語 テスト")]
+    [InlineData("echo café naïve 😀🚀")]
+    [InlineData("Write-Host \"Привет, мир\"")]
+    [InlineData("echo \"quotes\" and \\ backslash\ttab")]
+    public void Unicode_RoundTripsThroughDisk(string command)
+    {
+        var svc = NewService();
+        RunCommand(svc, "p", command, 0);
+        NewService().Log.Should().ContainSingle().Which.Command.Should().Be(command);
+    }
+
+    [Fact]
+    public void TerminalTranscript_SaveListLoad_RoundTrip()
+    {
+        var svc = NewService();
+        var path1 = svc.SaveTerminalTranscript("ws-123456789", "sf", "pn", @"C:\w", "hello ✓\nexport API_TOKEN=xyz\nAuthorization: Bearer abcdefgh12345678", "on close");
+        var path2 = svc.SaveTerminalTranscript("ws-123456789", "sf", "pn", null, "second", "on close");
+
+        path1.Should().NotBeNull().And.StartWith(LogsDir);
+        path2.Should().NotBe(path1, "transcripts saved in the same second must not overwrite each other");
+
+        var list = svc.GetTerminalTranscripts();
+        list.Should().HaveCount(2);
+        list.Should().Contain(t => t.FilePath == path1 && t.WorkspaceId == "ws-123456789" && t.Reason == "on close" && t.WorkingDirectory == @"C:\w");
+
+        var content = svc.LoadTerminalTranscriptContent(path1!);
+        content.Should().StartWith("hello ✓");
+        content.Should().Contain("API_TOKEN=[REDACTED]").And.Contain("Bearer [REDACTED]").And.NotContain("xyz");
+    }
+
+    [Fact]
+    public void SaveTerminalTranscript_BlankText_ReturnsNull()
+    {
+        NewService().SaveTerminalTranscript("w", "s", "p", null, "   ", "x").Should().BeNull();
+    }
+
+    [Fact]
+    public void ScrubTranscripts_RewritesSecretsAtomically()
+    {
+        var dir = Path.Combine(LogsDir, "terminal", DateTime.Now.ToString("yyyy-MM-dd"));
+        Directory.CreateDirectory(dir);
+        var file = Path.Combine(dir, "t.log");
+        File.WriteAllText(file, "# reason: x\n\nmysql --password=hunter2 -u root\n");
+
+        NewService(); // constructor scrubs
+
+        File.ReadAllText(file).Should().Contain("--password=[REDACTED]").And.NotContain("hunter2");
+        Directory.GetFiles(dir).Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Dispose_IsIdempotent()
+    {
+        var svc = NewService();
+        svc.Dispose();
+        var act = () => svc.Dispose();
+        act.Should().NotThrow();
     }
 }
