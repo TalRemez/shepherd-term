@@ -17,6 +17,7 @@ namespace Cmux.Tests;
 /// Daemon IPC tests: in-process DaemonPipeServer / scriptable raw daemons and DaemonClient on random
 /// pipe names. Never touches the real "cmux-daemon" pipe or starts a daemon process.
 /// </summary>
+[Collection("DaemonIpc")]
 public class DaemonIpcCorrelationTests
 {
     [Fact]
@@ -183,6 +184,7 @@ public class DaemonIpcCorrelationTests
     }
 }
 
+[Collection("DaemonIpc")]
 public class DaemonIpcLegacyTests
 {
     [Fact]
@@ -245,6 +247,7 @@ public class DaemonIpcLegacyTests
     }
 }
 
+[Collection("DaemonIpc")]
 public class DaemonIpcFireAndForgetTests
 {
     [Fact]
@@ -370,6 +373,7 @@ public class DaemonIpcFireAndForgetTests
     }
 }
 
+[Collection("DaemonIpc")]
 public class DaemonIpcServerTests
 {
     private static string Req(DaemonRequest r) => JsonSerializer.Serialize(r);
@@ -523,6 +527,7 @@ public class DaemonIpcServerTests
     }
 }
 
+[Collection("DaemonIpc")]
 public class DaemonIpcEventTests
 {
     [Fact]
@@ -595,6 +600,7 @@ public class DaemonIpcEventTests
     }
 }
 
+[Collection("DaemonIpc")]
 public class DaemonIpcTakeoverTests
 {
     [Fact]
@@ -711,6 +717,7 @@ public class DaemonIpcTakeoverTests
     }
 }
 
+[Collection("DaemonIpc")]
 public class DaemonIpcVersionTests
 {
     [Fact]
@@ -887,6 +894,7 @@ public class DaemonIpcVersionTests
     }
 }
 
+[Collection("DaemonIpc")]
 public class DaemonIpcLifecycleTests
 {
     [Fact]
@@ -1024,6 +1032,7 @@ public class PipeLineReaderTests
 }
 
 /// <summary>Opt-in: a real ConPTY shell behind the real DaemonSessionManager (CMUX_LIVE_TESTS=1).</summary>
+[Collection("DaemonIpc")]
 public class DaemonIpcLiveTests
 {
     [Trait("Category", "Live")]
@@ -1051,3 +1060,8 @@ public class DaemonIpcLiveTests
         await c.CloseSessionAsync("live");
     }
 }
+
+// These tests measure real pipe timeouts; running them alongside the rest of the suite
+// starves the thread pool and makes the timing assertions flaky.
+[CollectionDefinition("DaemonIpc", DisableParallelization = true)]
+public sealed class DaemonIpcCollection;
