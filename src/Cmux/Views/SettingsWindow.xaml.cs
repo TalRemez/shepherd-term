@@ -6,6 +6,7 @@ using System.Windows.Media;
 using Microsoft.Win32;
 using Cmux.Core.Config;
 using Cmux.Core.Services;
+using Cmux.Services;
 
 namespace Cmux.Views;
 
@@ -17,6 +18,7 @@ public partial class SettingsWindow : Window
     private bool _clearOpenAiKey;
     private bool _clearAnthropicKey;
     private bool _clearExaKey;
+    private bool _clearTeamsWebhook;
     private readonly List<AgentCustomToolConfig> _customToolsDraft = [];
     private readonly List<AgentMcpServerConfig> _mcpServersDraft = [];
 
@@ -24,6 +26,8 @@ public partial class SettingsWindow : Window
     {
         InitializeComponent();
         WindowAppearance.Apply(this);
+        TeamsNotificationBridge.Service.StatusChanged += OnTeamsStatusChanged;
+        Closed += (_, _) => TeamsNotificationBridge.Service.StatusChanged -= OnTeamsStatusChanged;
         PopulateThemes();
         LoadSettings();
         ShowSection(initialSection);
@@ -163,6 +167,8 @@ public partial class SettingsWindow : Window
         _clearOpenAiKey = false;
         _clearAnthropicKey = false;
         _clearExaKey = false;
+
+        LoadTeamsSettings(s);
 
         UseCustomTerminalColorsCheck.IsChecked = s.UseCustomTerminalColors;
 
@@ -360,6 +366,9 @@ public partial class SettingsWindow : Window
 
         s.Agent = agent;
 
+        if (!SaveTeamsSettings(s))
+            return false;
+
         SettingsService.Save();
         SettingsService.NotifyChanged();
         return true;
@@ -372,10 +381,11 @@ public partial class SettingsWindow : Window
         BehaviorSection.Visibility = section == "Behavior" ? Visibility.Visible : Visibility.Collapsed;
         KeyboardSection.Visibility = section == "Keyboard" ? Visibility.Visible : Visibility.Collapsed;
         AgentSection.Visibility = section == "Agent" ? Visibility.Visible : Visibility.Collapsed;
+        NotificationsSection.Visibility = section == "Notifications" ? Visibility.Visible : Visibility.Collapsed;
         AboutSection.Visibility = section == "About" ? Visibility.Visible : Visibility.Collapsed;
 
         // Update nav button active state via Tag
-        foreach (var btn in new[] { NavAppearance, NavTerminal, NavBehavior, NavKeyboard, NavAgent, NavAbout })
+        foreach (var btn in new[] { NavAppearance, NavTerminal, NavBehavior, NavKeyboard, NavAgent, NavNotifications, NavAbout })
             btn.Tag = btn.Name == $"Nav{section}" ? "active" : null;
     }
 
@@ -1035,4 +1045,151 @@ public partial class SettingsWindow : Window
         };
     }
 
+    // ── Teams notifications ──────────────────────────────────────
+
+    private void LoadTeamsSettings(CmuxSettings s)
+    {
+        TeamsEnabledCheck.IsChecked = s.TeamsNotificationsEnabled;
+        TeamsOnlyWhenInactiveCheck.IsChecked = s.TeamsOnlyWhenInactive;
+        TeamsOnlyAgentCheck.IsChecked = s.TeamsOnlyAgentNotifications;
+        TeamsMinIntervalBox.Text = Math.Clamp(s.TeamsMinIntervalSeconds, 0, 3600).ToString();
+        TeamsIncludeCwdCheck.IsChecked = s.TeamsIncludeWorkingDirectory;
+
+        var hasUrl = !string.IsNullOrWhiteSpace(SecretStoreService.GetSecret(TeamsNotificationService.WebhookSecretName));
+        TeamsShowUrlCheck.IsChecked = false;
+        TeamsWebhookUrlTextBox.Text = "";
+        TeamsWebhookUrlTextBox.Visibility = Visibility.Collapsed;
+        TeamsWebhookUrlBox.Visibility = Visibility.Visible;
+        TeamsWebhookUrlBox.Password = hasUrl ? SecretMask : "";
+        _clearTeamsWebhook = false;
+
+        TeamsStatusText.Text = TeamsNotificationBridge.Service.LastStatus;
+        RefreshTeamsUrlSource();
+    }
+
+    /// <summary>Shows where the webhook URL comes from (never the URL itself).</summary>
+    private void RefreshTeamsUrlSource()
+    {
+        var resolution = TeamsNotificationBridge.UrlResolver.Resolve();
+        var text = resolution.Description;
+        if (resolution.Source is TeamsWebhookSource.EnvFile or TeamsWebhookSource.UserEnvironment or TeamsWebhookSource.ProcessEnvironment)
+            text += " (takes precedence over the URL saved here)";
+        TeamsUrlSourceText.Text = text;
+    }
+
+    private bool SaveTeamsSettings(CmuxSettings s)
+    {
+        var input = GetTeamsWebhookInput();
+        var hasNewUrl = !string.IsNullOrWhiteSpace(input) && !string.Equals(input, SecretMask, StringComparison.Ordinal);
+
+        if (hasNewUrl && !TeamsNotificationService.ValidateWebhookUrl(input, out var urlError))
+        {
+            ShowSection("Notifications");
+            MessageBox.Show($"Teams notifications: {urlError}.", "Settings", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
+        s.TeamsNotificationsEnabled = TeamsEnabledCheck.IsChecked == true;
+        s.TeamsOnlyWhenInactive = TeamsOnlyWhenInactiveCheck.IsChecked == true;
+        s.TeamsOnlyAgentNotifications = TeamsOnlyAgentCheck.IsChecked == true;
+        if (int.TryParse(TeamsMinIntervalBox.Text, out var minInterval))
+            s.TeamsMinIntervalSeconds = Math.Clamp(minInterval, 0, 3600);
+        s.TeamsIncludeWorkingDirectory = TeamsIncludeCwdCheck.IsChecked == true;
+
+        if (hasNewUrl)
+        {
+            SecretStoreService.SetSecret(TeamsNotificationService.WebhookSecretName, input);
+            SetTeamsWebhookDisplay(SecretMask);
+        }
+        else if (_clearTeamsWebhook)
+        {
+            SecretStoreService.RemoveSecret(TeamsNotificationService.WebhookSecretName);
+        }
+        _clearTeamsWebhook = false;
+
+        TeamsNotificationBridge.Service.ResetRateLimits();
+        RefreshTeamsUrlSource();
+        return true;
+    }
+
+    private string GetTeamsWebhookInput() =>
+        (TeamsShowUrlCheck.IsChecked == true ? TeamsWebhookUrlTextBox.Text : TeamsWebhookUrlBox.Password)?.Trim() ?? "";
+
+    /// <summary>The URL the user currently means: typed value, or the stored secret if unchanged.</summary>
+    private string? ResolveTeamsWebhookUrl()
+    {
+        var input = GetTeamsWebhookInput();
+        if (string.Equals(input, SecretMask, StringComparison.Ordinal)
+            || (string.IsNullOrWhiteSpace(input) && !_clearTeamsWebhook))
+            return SecretStoreService.GetSecret(TeamsNotificationService.WebhookSecretName);
+        return input;
+    }
+
+    private void SetTeamsWebhookDisplay(string value)
+    {
+        TeamsShowUrlCheck.IsChecked = false;
+        TeamsWebhookUrlBox.Password = value;
+        TeamsWebhookUrlTextBox.Text = "";
+    }
+
+    private void TeamsShowUrl_Changed(object sender, RoutedEventArgs e)
+    {
+        if (TeamsShowUrlCheck.IsChecked == true)
+        {
+            var value = TeamsWebhookUrlBox.Password;
+            if (string.Equals(value, SecretMask, StringComparison.Ordinal))
+                value = SecretStoreService.GetSecret(TeamsNotificationService.WebhookSecretName) ?? "";
+            TeamsWebhookUrlTextBox.Text = value;
+            TeamsWebhookUrlBox.Visibility = Visibility.Collapsed;
+            TeamsWebhookUrlTextBox.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            var value = TeamsWebhookUrlTextBox.Text ?? "";
+            var stored = SecretStoreService.GetSecret(TeamsNotificationService.WebhookSecretName);
+            TeamsWebhookUrlBox.Password = !string.IsNullOrEmpty(stored) && string.Equals(value.Trim(), stored, StringComparison.Ordinal)
+                ? SecretMask
+                : value;
+            TeamsWebhookUrlTextBox.Text = "";
+            TeamsWebhookUrlTextBox.Visibility = Visibility.Collapsed;
+            TeamsWebhookUrlBox.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void ClearTeamsWebhook_Click(object sender, RoutedEventArgs e)
+    {
+        SetTeamsWebhookDisplay("");
+        _clearTeamsWebhook = true;
+    }
+
+    private async void TeamsTest_Click(object sender, RoutedEventArgs e)
+    {
+        // Test what will actually be used: an external source (cmux.env / environment) wins,
+        // otherwise the URL typed here (even if not saved yet) or the saved one.
+        var resolution = TeamsNotificationBridge.UrlResolver.Resolve();
+        var url = resolution.Source is TeamsWebhookSource.EnvFile or TeamsWebhookSource.UserEnvironment or TeamsWebhookSource.ProcessEnvironment
+            ? resolution.Url
+            : ResolveTeamsWebhookUrl();
+        RefreshTeamsUrlSource();
+        TeamsTestButton.IsEnabled = false;
+        TeamsStatusText.Text = "Sending test notification...";
+        try
+        {
+            var result = await TeamsNotificationBridge.Service.SendTestAsync(url);
+            TeamsStatusText.Text = result.Message;
+        }
+        catch
+        {
+            TeamsStatusText.Text = "Last error: test send failed";
+        }
+        finally
+        {
+            TeamsTestButton.IsEnabled = true;
+        }
+    }
+
+    private void OnTeamsStatusChanged(string status)
+    {
+        Dispatcher.BeginInvoke(() => TeamsStatusText.Text = status);
+    }
 }

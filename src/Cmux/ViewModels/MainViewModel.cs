@@ -54,6 +54,7 @@ public partial class MainViewModel : ObservableObject
             TotalUnreadCount = _notificationService.UnreadCount;
             UpdateWorkspaceNotificationCounts();
         };
+        Cmux.Services.TeamsNotificationBridge.Attach(this);
 
         // Wire up the named pipe command handler
         if (App.PipeServer != null)

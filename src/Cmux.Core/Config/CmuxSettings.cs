@@ -47,6 +47,20 @@ public class CmuxSettings
     // 0 = keep captures forever (no cleanup)
     public int TranscriptRetentionDays { get; set; } = 90;
 
+    // ── Microsoft Teams notifications ───────────────────────────
+    // The webhook URL itself is a bearer-capability secret and is stored in
+    // the DPAPI secret store (see TeamsNotificationService.WebhookSecretName),
+    // never in settings.json.
+
+    public bool TeamsNotificationsEnabled { get; set; } = false;
+    /// <summary>Only forward when no cmux window is focused/active.</summary>
+    public bool TeamsOnlyWhenInactive { get; set; } = true;
+    /// <summary>Only forward notifications that come from a coding agent.</summary>
+    public bool TeamsOnlyAgentNotifications { get; set; } = false;
+    /// <summary>Max one Teams message per pane per this many seconds (0 = no limit).</summary>
+    public int TeamsMinIntervalSeconds { get; set; } = 10;
+    public bool TeamsIncludeWorkingDirectory { get; set; } = true;
+
     // ── Collections ─────────────────────────────────────────────
 
     public List<ShellProfile> ShellProfiles { get; set; } = [];
