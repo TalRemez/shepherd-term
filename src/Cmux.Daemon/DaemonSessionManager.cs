@@ -5,7 +5,7 @@ using static Cmux.Core.IPC.DaemonClient;
 
 namespace Cmux.Daemon;
 
-public sealed class DaemonSessionManager : IDisposable
+public sealed class DaemonSessionManager : IDaemonSessionHost, IDisposable
 {
     private readonly ConcurrentDictionary<string, TerminalSession> _sessions = new();
 
@@ -17,6 +17,8 @@ public sealed class DaemonSessionManager : IDisposable
     public event Action<string, byte[]>? RawOutput;
 
     public int ActiveSessionCount => _sessions.Count;
+
+    public int LiveSessionCount => _sessions.Values.Count(s => s.IsRunning);
 
     public DaemonSessionInfo CreateSession(string paneId, int cols, int rows, string? workingDirectory, string? command)
     {

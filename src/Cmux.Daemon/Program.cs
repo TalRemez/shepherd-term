@@ -1,83 +1,85 @@
 using Cmux.Core.IPC;
 using Cmux.Daemon;
 
-// Single-instance check via named mutex
-const string MutexName = "Global\\CmuxDaemon";
-using var mutex = new Mutex(true, MutexName, out bool createdNew);
-if (!createdNew)
+// Arguments: [--pipe <name>] [--idle-minutes <n>]
+var pipeName = DaemonProtocol.DefaultPipeName;
+var idleTimeout = DaemonIdlePolicy.DefaultIdleTimeout;
+for (int i = 0; i < args.Length - 1; i++)
 {
-    Log("cmux-daemon is already running (mutex exists). Exiting.");
+    if (args[i] == "--pipe") pipeName = args[++i];
+    else if (args[i] == "--idle-minutes" && double.TryParse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture, out var mins))
+    {
+        idleTimeout = TimeSpan.FromMinutes(mins);
+        i++;
+    }
+}
+
+// Single-instance check via named mutex (one daemon per pipe name).
+var mutexName = pipeName == DaemonProtocol.DefaultPipeName ? "Global\\CmuxDaemon" : $"Global\\CmuxDaemon-{pipeName}";
+using var mutex = new Mutex(false, mutexName);
+bool acquired;
+try
+{
+    // Wait briefly: during an update the previous daemon may still be shutting down.
+    acquired = mutex.WaitOne(TimeSpan.FromSeconds(5));
+}
+catch (AbandonedMutexException)
+{
+    acquired = true; // previous daemon died without releasing; we own it now
+}
+if (!acquired)
+{
+    Log("cmux-daemon is already running (mutex held). Exiting.");
     return 1;
 }
 
-Log($"[cmux-daemon] Starting (PID {Environment.ProcessId})...");
+Log($"[cmux-daemon] Starting (PID {Environment.ProcessId}, pipe {pipeName}, idle timeout {idleTimeout.TotalMinutes} min)...");
 
-var sessionManager = new DaemonSessionManager();
-var pipeServer = new DaemonPipeServer(sessionManager);
-
+using var sessionManager = new DaemonSessionManager();
+using var pipeServer = new DaemonPipeServer(sessionManager, pipeName);
 using var cts = new CancellationTokenSource();
 
-// Idle timeout: exit after 24h with no connected clients and no active sessions
-var idleTimeout = TimeSpan.FromHours(24);
-DateTime lastActivity = DateTime.UtcNow;
+Log($"[cmux-daemon] Version {pipeServer.Version}, build {pipeServer.BuildId ?? "?"}, protocol {pipeServer.ProtocolVersion}");
 
-pipeServer.ClientConnected += () =>
-{
-    lastActivity = DateTime.UtcNow;
-    Log($"[cmux-daemon] Client connected (total: {pipeServer.ConnectedClients})");
-};
-
+pipeServer.ClientConnected += () => Log($"[cmux-daemon] Client connected (total: {pipeServer.ConnectedClients})");
 pipeServer.ClientDisconnected += () =>
-{
-    lastActivity = DateTime.UtcNow;
     Log($"[cmux-daemon] Client disconnected (total: {pipeServer.ConnectedClients}, sessions: {sessionManager.ActiveSessionCount})");
+pipeServer.ShutdownRequested += () =>
+{
+    Log("[cmux-daemon] Shutdown requested by client.");
+    try { cts.Cancel(); } catch (ObjectDisposedException) { }
 };
-
 sessionManager.SessionCreated += paneId =>
-{
-    lastActivity = DateTime.UtcNow;
     Log($"[cmux-daemon] Session created: {paneId} (total: {sessionManager.ActiveSessionCount})");
-};
-
 sessionManager.SessionExited += (paneId, exitCode) =>
-{
     Log($"[cmux-daemon] Session exited: {paneId} code={exitCode} (total: {sessionManager.ActiveSessionCount})");
-};
 
-Log("[cmux-daemon] Starting pipe server...");
-// Run pipe server on a dedicated background thread (synchronous I/O)
-var serverThread = new Thread(() =>
-{
-    try { pipeServer.Run(cts.Token); }
-    catch (OperationCanceledException) { }
-})
-{
-    IsBackground = true,
-    Name = "PipeServer-Accept",
-};
-serverThread.Start();
+pipeServer.Start();
 Log("[cmux-daemon] Pipe server started, waiting for connections...");
 
-// Idle monitoring loop — blocks the main thread until shutdown
-while (!cts.Token.IsCancellationRequested)
+// Idle monitoring: exit when nobody is connected and no shell is running for idleTimeout.
+var checkInterval = TimeSpan.FromSeconds(Math.Clamp(idleTimeout.TotalSeconds / 4, 1, 30));
+var lastBusyUtc = DateTime.UtcNow;
+while (!cts.Token.WaitHandle.WaitOne(checkInterval))
 {
-    try
-    {
-        Thread.Sleep(TimeSpan.FromMinutes(5));
-    }
-    catch (ThreadInterruptedException) { break; }
+    var clients = pipeServer.ConnectedClients;
+    var live = sessionManager.LiveSessionCount;
+    var now = DateTime.UtcNow;
+    if (clients > 0 || live > 0)
+        lastBusyUtc = now; // idle time counts from when the last shell exited / client left
 
-    if (pipeServer.ConnectedClients == 0
-        && sessionManager.ActiveSessionCount == 0
-        && DateTime.UtcNow - lastActivity > idleTimeout)
+    var lastActivity = pipeServer.LastActivityUtc > lastBusyUtc ? pipeServer.LastActivityUtc : lastBusyUtc;
+    if (DaemonIdlePolicy.ShouldExit(clients, live, lastActivity, now, idleTimeout))
     {
         Log("[cmux-daemon] Idle timeout reached. Shutting down.");
-        cts.Cancel();
+        break;
     }
 }
 
 Log($"[cmux-daemon] Shutting down (sessions: {sessionManager.ActiveSessionCount})...");
+pipeServer.Stop();
 sessionManager.Dispose();
+try { mutex.ReleaseMutex(); } catch { }
 Log("[cmux-daemon] Stopped.");
 return 0;
 
