@@ -1511,13 +1511,17 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Pairing" Style="{StaticResource SectionLabel}" />
                                     <TextBlock x:Name="TeamsPairingText" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"
                                                Foreground="{StaticResource ForegroundBrush}" FontSize="12" />
-                                    <Button x:Name="TeamsPairButton" Grid.Column="2" Content="Show pairing code" Style="{StaticResource CmuxButton}"
+                                    <Button x:Name="TeamsPairCopyButton" Grid.Column="2" Content="Copy" Style="{StaticResource CmuxButton}"
+                                            Padding="10,5" Margin="8,0,0,0" Visibility="Collapsed" Click="TeamsPairCopy_Click"
+                                            ToolTip="Copy the pairing message, then paste it into the Teams chat" />
+                                    <Button x:Name="TeamsPairButton" Grid.Column="3" Content="Show pairing code" Style="{StaticResource CmuxButton}"
                                             Padding="10,5" Margin="8,0,0,0" Click="TeamsPair_Click" />
-                                    <Button x:Name="TeamsUnpairButton" Grid.Column="3" Content="Unpair" Style="{StaticResource CmuxButton}"
+                                    <Button x:Name="TeamsUnpairButton" Grid.Column="4" Content="Unpair" Style="{StaticResource CmuxButton}"
                                             Padding="10,5" Margin="8,0,0,0" Click="TeamsUnpair_Click" />
                                 </Grid>
 

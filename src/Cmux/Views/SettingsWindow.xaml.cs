@@ -1118,6 +1118,7 @@ public partial class SettingsWindow : Window
         var processor = TeamsNotificationBridge.Inbound.Processor;
         var pairing = processor.Pairing;
         var pending = processor.PendingPairing;
+        TeamsPairCopyButton.Visibility = pending != null ? Visibility.Visible : Visibility.Collapsed;
         if (pending != null)
         {
             TeamsPairingText.Text = $"Send  pair {pending.Code}  in the Teams chat within {Math.Max(1, (int)Math.Ceiling((pending.ExpiresAt - DateTimeOffset.UtcNow).TotalMinutes))} min"
@@ -1149,6 +1150,38 @@ public partial class SettingsWindow : Window
         }
         TeamsNotificationBridge.Inbound.Processor.CreatePairingCode();
         RefreshTeamsPairing();
+        CopyPairingMessage();
+    }
+
+    private void TeamsPairCopy_Click(object sender, RoutedEventArgs e) => CopyPairingMessage();
+
+    /// <summary>
+    /// Copies the exact chat message ("pair CODE") so the user only has to paste it into Teams.
+    /// </summary>
+    private void CopyPairingMessage()
+    {
+        var pending = TeamsNotificationBridge.Inbound.Processor.PendingPairing;
+        if (pending == null)
+            return;
+
+        try
+        {
+            Clipboard.SetText($"pair {pending.Code}");
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            // Another app is holding the clipboard open; the user can click Copy again.
+            return;
+        }
+
+        TeamsPairCopyButton.Content = "Copied ✓";
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            TeamsPairCopyButton.Content = "Copy";
+        };
+        timer.Start();
     }
 
     private void TeamsUnpair_Click(object sender, RoutedEventArgs e)
