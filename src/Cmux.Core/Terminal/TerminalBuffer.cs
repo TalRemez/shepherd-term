@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Cmux.Core.Terminal;
 
 /// <summary>
@@ -17,15 +19,25 @@ public class TerminalBuffer
     public int CursorCol { get; set; }
     public bool CursorVisible { get; set; } = true;
 
+    /// <summary>
+    /// Cursor shape requested via DECSCUSR (CSI Ps SP q): 0/1 blinking block, 2 steady block,
+    /// 3 blinking underline, 4 steady underline, 5 blinking bar, 6 steady bar.
+    /// </summary>
+    public int CursorStyle { get; set; }
+
     // Scroll region (inclusive, 0-based)
     public int ScrollTop { get; private set; }
     public int ScrollBottom { get; private set; }
 
-    // Saved cursor state
+    // Saved cursor state (DECSC / DECRC)
     private int _savedCursorRow;
     private int _savedCursorCol;
     // Must start as Default: default(TerminalAttribute) means explicit black-on-black.
     private TerminalAttribute _savedAttribute = TerminalAttribute.Default;
+    private bool _savedOriginMode;
+    private bool _savedG0Graphics;
+    private bool _savedG1Graphics;
+    private bool _savedShiftOut;
 
     // Current writing attribute
     public TerminalAttribute CurrentAttribute { get; set; } = TerminalAttribute.Default;
@@ -45,8 +57,20 @@ public class TerminalBuffer
     public bool MouseSgrExtended { get; set; }       // Mode 1006: SGR extended coordinates
     public bool MouseEnabled => MouseTrackingNormal || MouseTrackingButton || MouseTrackingAny;
 
+    // Character sets: G0/G1 can each be ASCII or DEC Special Graphics; SO/SI select G1/G0.
+    private bool _g0Graphics;
+    private bool _g1Graphics;
+    private bool _shiftOut;
+
     private bool _wrapPending;
     private char _pendingHighSurrogate;
+
+    // Last printed graphic character (for REP).
+    private char _lastPrintedHigh;
+    private char _lastPrintedLow;
+
+    // Tab stops, one flag per column.
+    private bool[] _tabStops;
 
     // Alternate screen buffer state
     private TerminalCell[,]? _savedMainCells;
@@ -69,6 +93,8 @@ public class TerminalBuffer
         ScrollTop = 0;
         ScrollBottom = Rows - 1;
         _cells = new TerminalCell[Rows, Cols];
+        _tabStops = new bool[Cols];
+        ResetTabStops();
         Clear();
     }
 
@@ -77,6 +103,16 @@ public class TerminalBuffer
         for (int r = 0; r < Rows; r++)
             for (int c = 0; c < Cols; c++)
                 _cells[r, c] = TerminalCell.Empty;
+    }
+
+    /// <summary>
+    /// Clears the visible screen and the scrollback (UI "clear" command).
+    /// </summary>
+    public void ClearScreenAndScrollback()
+    {
+        Clear();
+        _scrollback.Clear();
+        RaiseContentChanged();
     }
 
     public ref TerminalCell CellAt(int row, int col)
@@ -116,6 +152,46 @@ public class TerminalBuffer
         };
     }
 
+    // ------------------------------------------------------------------------------------
+    // Character sets
+    // ------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Designates a character set into G0 (<paramref name="g"/> = 0) or G1 (1).
+    /// '0' selects DEC Special Graphics (line drawing); anything else ('B', 'A', ...) selects ASCII.
+    /// </summary>
+    public void DesignateCharset(int g, char designator)
+    {
+        bool graphics = designator == '0';
+        if (g == 0)
+            _g0Graphics = graphics;
+        else if (g == 1)
+            _g1Graphics = graphics;
+    }
+
+    /// <summary>SO (0x0E): invoke G1 into GL.</summary>
+    public void ShiftOut() => _shiftOut = true;
+
+    /// <summary>SI (0x0F): invoke G0 into GL.</summary>
+    public void ShiftIn() => _shiftOut = false;
+
+    private static readonly string DecSpecialGraphics =
+        // 0x5F .. 0x7E
+        " ◆▒␉␌␍␊°±␤␋┘┐┌└┼" +
+        "⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·";
+
+    private char MapCharset(char c)
+    {
+        bool graphics = _shiftOut ? _g1Graphics : _g0Graphics;
+        if (graphics && c >= 0x5F && c <= 0x7E)
+            return DecSpecialGraphics[c - 0x5F];
+        return c;
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Printing
+    // ------------------------------------------------------------------------------------
+
     /// <summary>
     /// Writes a character at the current cursor position and advances the cursor.
     /// Handles auto-wrap and insert mode.
@@ -141,12 +217,30 @@ public class TerminalBuffer
         }
         _pendingHighSurrogate = '\0';
 
+        if (low == '\0')
+        {
+            c = MapCharset(c);
+            codepoint = c;
+        }
+
+        PrintCodepoint(c, low, codepoint);
+    }
+
+    private void PrintCodepoint(char c, char low, int codepoint)
+    {
         int width = CharWidth.Of(codepoint);
         if (width == 0)
-            return; // combining marks / variation selectors don't occupy a cell
+        {
+            // Combining marks, ZWJ and variation selectors attach to the preceding cell.
+            AttachCombining(c, low);
+            return;
+        }
 
         if (!ClampCursorToBounds())
             return;
+
+        _lastPrintedHigh = c;
+        _lastPrintedLow = low;
 
         if (_wrapPending && AutoWrapMode)
         {
@@ -179,11 +273,7 @@ public class TerminalBuffer
         }
 
         if (InsertMode)
-        {
-            // Shift characters right
-            for (int col = Cols - 1; col >= CursorCol + width; col--)
-                _cells[CursorRow, col] = _cells[CursorRow, col - width];
-        }
+            InsertBlanks(CursorRow, CursorCol, width);
 
         ClearWideCharAt(CursorRow, CursorCol);
         if (width == 2)
@@ -221,10 +311,56 @@ public class TerminalBuffer
         }
     }
 
+    private void AttachCombining(char c, char low)
+    {
+        if (Rows <= 0 || Cols <= 0)
+            return;
+
+        int row = Math.Clamp(CursorRow, 0, Rows - 1);
+        int col = _wrapPending ? Math.Clamp(CursorCol, 0, Cols - 1) : CursorCol - 1;
+        if (col < 0 || col >= Cols)
+            return;
+        if (_cells[row, col].Width == 0 && col > 0 && _cells[row, col - 1].Width == 2)
+            col--;
+
+        ref var cell = ref _cells[row, col];
+        if (cell.Width == 0)
+            return;
+
+        string extra = low == '\0' ? c.ToString() : new string([c, low]);
+        cell.Combining = cell.Combining == null ? extra : cell.Combining + extra;
+        cell.IsDirty = true;
+    }
+
+    /// <summary>
+    /// REP (CSI Ps b): repeats the last printed graphic character.
+    /// </summary>
+    public void RepeatLastChar(int count)
+    {
+        if (_lastPrintedHigh == '\0')
+            return;
+        count = Math.Clamp(count, 0, Rows * Cols);
+        int codepoint = _lastPrintedLow != '\0'
+            ? char.ConvertToUtf32(_lastPrintedHigh, _lastPrintedLow)
+            : _lastPrintedHigh;
+        char hi = _lastPrintedHigh, lo = _lastPrintedLow;
+        for (int i = 0; i < count; i++)
+            PrintCodepoint(hi, lo, codepoint);
+    }
+
+    /// <summary>
+    /// A blank cell for erase/insert/scroll operations: uses the current background (and
+    /// foreground) color like xterm/Windows Terminal (background color erase), but no flags.
+    /// </summary>
     private TerminalCell BlankCell() => new()
     {
         Character = ' ',
-        Attribute = CurrentAttribute,
+        Attribute = new TerminalAttribute
+        {
+            Flags = CellFlags.None,
+            Foreground = CurrentAttribute.Foreground,
+            Background = CurrentAttribute.Background,
+        },
         IsDirty = true,
         Width = 1,
     };
@@ -246,6 +382,59 @@ public class TerminalBuffer
     }
 
     /// <summary>
+    /// Blanks the half-cells of any wide char straddling the boundaries of [start, endExclusive),
+    /// then fills the range with blanks.
+    /// </summary>
+    private void EraseRange(int row, int start, int endExclusive)
+    {
+        start = Math.Max(0, start);
+        endExclusive = Math.Min(Cols, endExclusive);
+        if (start >= endExclusive)
+            return;
+
+        ClearWideCharAt(row, start);
+        ClearWideCharAt(row, endExclusive - 1);
+        var blank = BlankCell();
+        for (int c = start; c < endExclusive; c++)
+            _cells[row, c] = blank;
+    }
+
+    private void FillRow(int row)
+    {
+        var blank = BlankCell();
+        for (int c = 0; c < Cols; c++)
+            _cells[row, c] = blank;
+    }
+
+    /// <summary>
+    /// Shifts cells right from <paramref name="col"/> by <paramref name="count"/>, filling with blanks
+    /// and fixing up wide chars split at the insertion point or pushed off the right edge.
+    /// </summary>
+    private void InsertBlanks(int row, int col, int count)
+    {
+        count = Math.Clamp(count, 0, Cols - col);
+        if (count == 0)
+            return;
+
+        // Inserting in the middle of a wide char splits it: blank both halves.
+        if (_cells[row, col].Width == 0 && col > 0 && _cells[row, col - 1].Width == 2)
+        {
+            _cells[row, col - 1] = BlankCell();
+            _cells[row, col] = BlankCell();
+        }
+
+        for (int c = Cols - 1; c >= col + count; c--)
+            _cells[row, c] = _cells[row, c - count];
+        var blank = BlankCell();
+        for (int c = col; c < col + count; c++)
+            _cells[row, c] = blank;
+
+        // A wide char whose continuation was pushed off the edge.
+        if (_cells[row, Cols - 1].Width == 2)
+            _cells[row, Cols - 1] = BlankCell();
+    }
+
+    /// <summary>
     /// Returns the visible text of a screen row, with wide chars and surrogate pairs intact.
     /// </summary>
     public string GetLineText(int row)
@@ -253,7 +442,7 @@ public class TerminalBuffer
         if (row < 0 || row >= Rows)
             return string.Empty;
 
-        var sb = new System.Text.StringBuilder(Cols);
+        var sb = new StringBuilder(Cols);
         for (int col = 0; col < Cols; col++)
             AppendCellText(sb, _cells[row, col]);
         return sb.ToString();
@@ -261,9 +450,9 @@ public class TerminalBuffer
 
     /// <summary>
     /// Appends a cell's text: nothing for wide-char continuation cells, the full
-    /// surrogate pair for supplementary characters, and a space for empty cells.
+    /// surrogate pair for supplementary characters, any combining marks, and a space for empty cells.
     /// </summary>
-    public static void AppendCellText(System.Text.StringBuilder sb, TerminalCell cell)
+    public static void AppendCellText(StringBuilder sb, TerminalCell cell)
     {
         if (cell.Width == 0 && cell.Character == '\0')
             return;
@@ -271,6 +460,8 @@ public class TerminalBuffer
         sb.Append(cell.Character == '\0' ? ' ' : cell.Character);
         if (cell.LowSurrogate != '\0')
             sb.Append(cell.LowSurrogate);
+        if (cell.Combining != null)
+            sb.Append(cell.Combining);
     }
 
     public void WriteString(string text)
@@ -278,6 +469,10 @@ public class TerminalBuffer
         foreach (var c in text)
             WriteChar(c);
     }
+
+    // ------------------------------------------------------------------------------------
+    // Line feed / scrolling
+    // ------------------------------------------------------------------------------------
 
     public void CarriageReturn()
     {
@@ -300,6 +495,7 @@ public class TerminalBuffer
 
     public void ReverseLineFeed()
     {
+        _wrapPending = false;
         if (CursorRow == ScrollTop)
         {
             ScrollDown(1);
@@ -318,14 +514,16 @@ public class TerminalBuffer
 
     /// <summary>
     /// Scrolls the scroll region up by the given number of lines.
-    /// Lines scrolled out of the top go to scrollback if the scroll region is the full screen.
+    /// Lines scrolled out of the top go to scrollback if the region starts at the top of
+    /// the main screen (the alternate screen has no scrollback).
     /// </summary>
     public void ScrollUp(int lines = 1)
     {
+        int height = ScrollBottom - ScrollTop + 1;
+        lines = Math.Clamp(lines, 0, height);
         for (int n = 0; n < lines; n++)
         {
-            // If the scroll region starts at line 0, push to scrollback
-            if (ScrollTop == 0)
+            if (ScrollTop == 0 && !IsAlternateScreen)
             {
                 var scrolledLine = new TerminalCell[Cols];
                 for (int c = 0; c < Cols; c++)
@@ -334,14 +532,11 @@ public class TerminalBuffer
                 _scrollback.Add(scrolledLine);
             }
 
-            // Shift lines up within the scroll region
             for (int r = ScrollTop; r < ScrollBottom; r++)
                 for (int c = 0; c < Cols; c++)
                     _cells[r, c] = _cells[r + 1, c];
 
-            // Clear the bottom line
-            for (int c = 0; c < Cols; c++)
-                _cells[ScrollBottom, c] = TerminalCell.Empty;
+            FillRow(ScrollBottom);
         }
 
         RaiseContentChanged();
@@ -352,22 +547,27 @@ public class TerminalBuffer
     /// </summary>
     public void ScrollDown(int lines = 1)
     {
+        int height = ScrollBottom - ScrollTop + 1;
+        lines = Math.Clamp(lines, 0, height);
         for (int n = 0; n < lines; n++)
         {
             for (int r = ScrollBottom; r > ScrollTop; r--)
                 for (int c = 0; c < Cols; c++)
                     _cells[r, c] = _cells[r - 1, c];
 
-            for (int c = 0; c < Cols; c++)
-                _cells[ScrollTop, c] = TerminalCell.Empty;
+            FillRow(ScrollTop);
         }
 
         RaiseContentChanged();
     }
 
+    // ------------------------------------------------------------------------------------
+    // Erase / insert / delete
+    // ------------------------------------------------------------------------------------
+
     /// <summary>
     /// Erases parts of the display.
-    /// 0 = cursor to end, 1 = start to cursor, 2 = all, 3 = all + scrollback
+    /// 0 = cursor to end, 1 = start to cursor, 2 = all, 3 = scrollback only
     /// </summary>
     public void EraseInDisplay(int mode)
     {
@@ -377,24 +577,20 @@ public class TerminalBuffer
         switch (mode)
         {
             case 0: // Cursor to end
-                for (int c = CursorCol; c < Cols; c++)
-                    _cells[CursorRow, c] = TerminalCell.Empty;
+                EraseRange(CursorRow, CursorCol, Cols);
                 for (int r = CursorRow + 1; r < Rows; r++)
-                    for (int c = 0; c < Cols; c++)
-                        _cells[r, c] = TerminalCell.Empty;
+                    FillRow(r);
                 break;
             case 1: // Start to cursor
                 for (int r = 0; r < CursorRow; r++)
-                    for (int c = 0; c < Cols; c++)
-                        _cells[r, c] = TerminalCell.Empty;
-                for (int c = 0; c <= CursorCol; c++)
-                    _cells[CursorRow, c] = TerminalCell.Empty;
+                    FillRow(r);
+                EraseRange(CursorRow, 0, CursorCol + 1);
                 break;
             case 2: // All
-                Clear();
+                for (int r = 0; r < Rows; r++)
+                    FillRow(r);
                 break;
-            case 3: // All + scrollback
-                Clear();
+            case 3: // Scrollback only (xterm)
                 _scrollback.Clear();
                 break;
         }
@@ -414,16 +610,13 @@ public class TerminalBuffer
         switch (mode)
         {
             case 0:
-                for (int c = CursorCol; c < Cols; c++)
-                    _cells[CursorRow, c] = TerminalCell.Empty;
+                EraseRange(CursorRow, CursorCol, Cols);
                 break;
             case 1:
-                for (int c = 0; c <= CursorCol; c++)
-                    _cells[CursorRow, c] = TerminalCell.Empty;
+                EraseRange(CursorRow, 0, CursorCol + 1);
                 break;
             case 2:
-                for (int c = 0; c < Cols; c++)
-                    _cells[CursorRow, c] = TerminalCell.Empty;
+                FillRow(CursorRow);
                 break;
         }
 
@@ -435,46 +628,44 @@ public class TerminalBuffer
         if (!ClampCursorToBounds())
             return;
 
-        count = Math.Max(0, count);
-        for (int i = 0; i < count && CursorCol + i < Cols; i++)
-            _cells[CursorRow, CursorCol + i] = TerminalCell.Empty;
+        count = Math.Clamp(count, 1, Cols);
+        EraseRange(CursorRow, CursorCol, CursorCol + count);
         RaiseContentChanged();
     }
 
+    private bool CursorInScrollRegion => CursorRow >= ScrollTop && CursorRow <= ScrollBottom;
+
     public void InsertLines(int count)
     {
-        if (!ClampCursorToBounds())
+        if (!ClampCursorToBounds() || !CursorInScrollRegion)
             return;
 
-        count = Math.Max(0, count);
-        int savedBottom = ScrollBottom;
-        ScrollBottom = Rows - 1;
-        for (int n = 0; n < count; n++)
-        {
-            for (int r = ScrollBottom; r > CursorRow; r--)
-                for (int c = 0; c < Cols; c++)
-                    _cells[r, c] = _cells[r - 1, c];
+        count = Math.Clamp(count, 0, ScrollBottom - CursorRow + 1);
+        for (int r = ScrollBottom; r >= CursorRow + count; r--)
             for (int c = 0; c < Cols; c++)
-                _cells[CursorRow, c] = TerminalCell.Empty;
-        }
-        ScrollBottom = savedBottom;
+                _cells[r, c] = _cells[r - count, c];
+        for (int r = CursorRow; r < CursorRow + count; r++)
+            FillRow(r);
+
+        CursorCol = 0;
+        _wrapPending = false;
         RaiseContentChanged();
     }
 
     public void DeleteLines(int count)
     {
-        if (!ClampCursorToBounds())
+        if (!ClampCursorToBounds() || !CursorInScrollRegion)
             return;
 
-        count = Math.Max(0, count);
-        for (int n = 0; n < count; n++)
-        {
-            for (int r = CursorRow; r < ScrollBottom; r++)
-                for (int c = 0; c < Cols; c++)
-                    _cells[r, c] = _cells[r + 1, c];
+        count = Math.Clamp(count, 0, ScrollBottom - CursorRow + 1);
+        for (int r = CursorRow; r <= ScrollBottom - count; r++)
             for (int c = 0; c < Cols; c++)
-                _cells[ScrollBottom, c] = TerminalCell.Empty;
-        }
+                _cells[r, c] = _cells[r + count, c];
+        for (int r = ScrollBottom - count + 1; r <= ScrollBottom; r++)
+            FillRow(r);
+
+        CursorCol = 0;
+        _wrapPending = false;
         RaiseContentChanged();
     }
 
@@ -483,13 +674,8 @@ public class TerminalBuffer
         if (!ClampCursorToBounds())
             return;
 
-        count = Math.Max(0, count);
-        for (int n = 0; n < count; n++)
-        {
-            for (int c = Cols - 1; c > CursorCol; c--)
-                _cells[CursorRow, c] = _cells[CursorRow, c - 1];
-            _cells[CursorRow, CursorCol] = TerminalCell.Empty;
-        }
+        InsertBlanks(CursorRow, CursorCol, Math.Max(0, count));
+        _wrapPending = false;
         RaiseContentChanged();
     }
 
@@ -498,22 +684,81 @@ public class TerminalBuffer
         if (!ClampCursorToBounds())
             return;
 
-        count = Math.Max(0, count);
-        for (int n = 0; n < count; n++)
+        int row = CursorRow, col = CursorCol;
+        count = Math.Clamp(count, 0, Cols - col);
+        if (count == 0)
+            return;
+
+        // Deleting from the middle of a wide char: blank both halves.
+        if (_cells[row, col].Width == 0 && col > 0 && _cells[row, col - 1].Width == 2)
         {
-            for (int c = CursorCol; c < Cols - 1; c++)
-                _cells[CursorRow, c] = _cells[CursorRow, c + 1];
-            _cells[CursorRow, Cols - 1] = TerminalCell.Empty;
+            _cells[row, col - 1] = BlankCell();
+            _cells[row, col] = BlankCell();
         }
+
+        // A continuation cell whose lead gets deleted would shift in orphaned.
+        if (col + count < Cols && _cells[row, col + count].Width == 0)
+            _cells[row, col + count] = BlankCell();
+
+        for (int c = col; c < Cols - count; c++)
+            _cells[row, c] = _cells[row, c + count];
+        var blank = BlankCell();
+        for (int c = Cols - count; c < Cols; c++)
+            _cells[row, c] = blank;
+
+        _wrapPending = false;
         RaiseContentChanged();
     }
 
-    public void SetScrollRegion(int top, int bottom)
+    /// <summary>
+    /// DECALN: fills the screen with 'E', resets the margins and homes the cursor.
+    /// </summary>
+    public void ScreenAlignmentTest()
     {
-        ScrollTop = Math.Max(0, Math.Min(top, Rows - 1));
-        ScrollBottom = Math.Max(0, Math.Min(bottom, Rows - 1));
-        if (ScrollTop > ScrollBottom)
-            (ScrollTop, ScrollBottom) = (ScrollBottom, ScrollTop);
+        for (int r = 0; r < Rows; r++)
+            for (int c = 0; c < Cols; c++)
+                _cells[r, c] = new TerminalCell
+                {
+                    Character = 'E',
+                    Attribute = TerminalAttribute.Default,
+                    IsDirty = true,
+                    Width = 1,
+                };
+        ResetScrollRegion();
+        OriginMode = false;
+        MoveCursorTo(0, 0);
+        RaiseContentChanged();
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Margins and cursor
+    // ------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Sets the scroll region (0-based, inclusive). Values are clamped to the screen;
+    /// a region with top &gt;= bottom is ignored (xterm). Does not move the cursor.
+    /// </summary>
+    public bool SetScrollRegion(int top, int bottom)
+    {
+        top = Math.Max(0, top);
+        bottom = Math.Min(bottom, Rows - 1);
+        if (top >= bottom)
+            return false;
+
+        ScrollTop = top;
+        ScrollBottom = bottom;
+        return true;
+    }
+
+    /// <summary>
+    /// DECSTBM: sets the margins and homes the cursor (to the region origin in origin mode).
+    /// Invalid regions are ignored.
+    /// </summary>
+    public void SetMargins(int top, int bottom)
+    {
+        if (!SetScrollRegion(top, bottom))
+            return;
+        HomeCursor();
     }
 
     public void ResetScrollRegion()
@@ -522,11 +767,29 @@ public class TerminalBuffer
         ScrollBottom = Rows - 1;
     }
 
+    private void HomeCursor()
+    {
+        CursorRow = OriginMode ? ScrollTop : 0;
+        CursorCol = 0;
+        _wrapPending = false;
+    }
+
+    /// <summary>Sets DECOM; setting or resetting it homes the cursor.</summary>
+    public void SetOriginMode(bool enabled)
+    {
+        OriginMode = enabled;
+        HomeCursor();
+    }
+
     public void SaveCursor()
     {
         _savedCursorRow = CursorRow;
         _savedCursorCol = CursorCol;
         _savedAttribute = CurrentAttribute;
+        _savedOriginMode = OriginMode;
+        _savedG0Graphics = _g0Graphics;
+        _savedG1Graphics = _g1Graphics;
+        _savedShiftOut = _shiftOut;
     }
 
     public void RestoreCursor()
@@ -534,7 +797,64 @@ public class TerminalBuffer
         CursorRow = Math.Clamp(_savedCursorRow, 0, Rows - 1);
         CursorCol = Math.Clamp(_savedCursorCol, 0, Cols - 1);
         CurrentAttribute = _savedAttribute;
+        OriginMode = _savedOriginMode;
+        _g0Graphics = _savedG0Graphics;
+        _g1Graphics = _savedG1Graphics;
+        _shiftOut = _savedShiftOut;
         _wrapPending = false;
+    }
+
+    private void ResetSavedCursor()
+    {
+        _savedCursorRow = 0;
+        _savedCursorCol = 0;
+        _savedAttribute = TerminalAttribute.Default;
+        _savedOriginMode = false;
+        _savedG0Graphics = false;
+        _savedG1Graphics = false;
+        _savedShiftOut = false;
+    }
+
+    /// <summary>
+    /// DECSTR soft reset: modes, margins, SGR, charsets and saved cursor go back to defaults.
+    /// Screen content and cursor position are kept.
+    /// </summary>
+    public void SoftReset()
+    {
+        CursorVisible = true;
+        InsertMode = false;
+        OriginMode = false;
+        AutoWrapMode = true;
+        ApplicationCursorKeys = false;
+        ResetScrollRegion();
+        CurrentAttribute = TerminalAttribute.Default;
+        _g0Graphics = _g1Graphics = _shiftOut = false;
+        _wrapPending = false;
+        ResetSavedCursor();
+    }
+
+    /// <summary>
+    /// RIS full reset: leaves the alternate screen, clears the screen, and resets all modes,
+    /// tab stops, charsets and the cursor.
+    /// </summary>
+    public void Reset()
+    {
+        if (IsAlternateScreen)
+            SwitchToMainScreen();
+
+        SoftReset();
+        BracketedPasteMode = false;
+        MouseTrackingNormal = false;
+        MouseTrackingButton = false;
+        MouseTrackingAny = false;
+        MouseSgrExtended = false;
+        CursorStyle = 0;
+        ResetTabStops();
+        _pendingHighSurrogate = '\0';
+        _lastPrintedHigh = _lastPrintedLow = '\0';
+        Clear();
+        MoveCursorTo(0, 0);
+        RaiseContentChanged();
     }
 
     /// <summary>
@@ -559,8 +879,9 @@ public class TerminalBuffer
 
         CursorRow = 0;
         CursorCol = 0;
+        _wrapPending = false;
         CurrentAttribute = TerminalAttribute.Default;
-        SetScrollRegion(0, Rows - 1);
+        ResetScrollRegion();
         IsAlternateScreen = true;
     }
 
@@ -575,10 +896,10 @@ public class TerminalBuffer
         // Restore main screen state
         if (_savedMainCells != null)
         {
-            // The window may have been resized while in the alternate screen.
+            // Resize() keeps the saved grid in sync, but be defensive.
             _cells = _savedMainCells.GetLength(0) == Rows && _savedMainCells.GetLength(1) == Cols
                 ? _savedMainCells
-                : ResizeGrid(_savedMainCells, Cols, Rows);
+                : ResizeGrid(_savedMainCells, Cols, Rows, 0);
             _savedMainCells = null;
         }
 
@@ -593,12 +914,13 @@ public class TerminalBuffer
         CursorCol = Math.Clamp(_savedMainCursorCol, 0, Cols - 1);
         CurrentAttribute = _savedMainAttribute;
         _wrapPending = false;
-        SetScrollRegion(0, Rows - 1);
+        ResetScrollRegion();
         IsAlternateScreen = false;
 
         RaiseContentChanged();
     }
 
+    /// <summary>Moves the cursor to an absolute screen position (ignores origin mode).</summary>
     public void MoveCursorTo(int row, int col)
     {
         CursorRow = Math.Clamp(row, 0, Rows - 1);
@@ -606,34 +928,116 @@ public class TerminalBuffer
         _wrapPending = false;
     }
 
+    /// <summary>
+    /// CUP/HVP: moves the cursor to a 0-based position; in origin mode the row is relative
+    /// to the top margin and clamped to the scroll region.
+    /// </summary>
+    public void SetCursorPosition(int row, int col)
+    {
+        CursorRow = OriginMode
+            ? Math.Clamp(row + ScrollTop, ScrollTop, ScrollBottom)
+            : Math.Clamp(row, 0, Rows - 1);
+        CursorCol = Math.Clamp(col, 0, Cols - 1);
+        _wrapPending = false;
+    }
+
+    /// <summary>VPA: moves to a 0-based row (origin-mode aware), keeping the column.</summary>
+    public void SetCursorRow(int row) => SetCursorPosition(row, CursorCol);
+
+    /// <summary>CHA/HPA: moves to a 0-based column, keeping the row.</summary>
+    public void SetCursorColumn(int col)
+    {
+        CursorCol = Math.Clamp(col, 0, Cols - 1);
+        _wrapPending = false;
+    }
+
+    /// <summary>Cursor row as reported by CPR (relative to the top margin in origin mode).</summary>
+    public int ReportedCursorRow => OriginMode ? CursorRow - ScrollTop : CursorRow;
+
     public void MoveCursorUp(int count = 1)
     {
-        CursorRow = Math.Max(ScrollTop, CursorRow - count);
+        int min = CursorRow >= ScrollTop ? ScrollTop : 0;
+        CursorRow = Math.Max(min, CursorRow - Math.Max(0, count));
         _wrapPending = false;
     }
 
     public void MoveCursorDown(int count = 1)
     {
-        CursorRow = Math.Min(ScrollBottom, CursorRow + count);
+        int max = CursorRow <= ScrollBottom ? ScrollBottom : Rows - 1;
+        CursorRow = (int)Math.Min(max, (long)CursorRow + Math.Max(0, count));
         _wrapPending = false;
     }
 
     public void MoveCursorForward(int count = 1)
     {
-        CursorCol = Math.Min(Cols - 1, CursorCol + count);
+        CursorCol = (int)Math.Min(Cols - 1, (long)CursorCol + Math.Max(0, count));
         _wrapPending = false;
     }
 
     public void MoveCursorBackward(int count = 1)
     {
-        CursorCol = Math.Max(0, CursorCol - count);
+        CursorCol = Math.Max(0, CursorCol - Math.Max(0, count));
         _wrapPending = false;
     }
 
-    public void Tab()
+    // ------------------------------------------------------------------------------------
+    // Tab stops
+    // ------------------------------------------------------------------------------------
+
+    private void ResetTabStops()
     {
-        int nextTab = ((CursorCol / 8) + 1) * 8;
-        CursorCol = Math.Min(nextTab, Cols - 1);
+        for (int c = 0; c < _tabStops.Length; c++)
+            _tabStops[c] = c > 0 && c % 8 == 0;
+    }
+
+    /// <summary>HT / CHT: moves to the next tab stop (or the last column).</summary>
+    public void Tab(int count = 1)
+    {
+        count = Math.Clamp(count, 1, Cols);
+        int col = Math.Clamp(CursorCol, 0, Cols - 1);
+        for (int n = 0; n < count && col < Cols - 1; n++)
+        {
+            col++;
+            while (col < Cols - 1 && !_tabStops[col])
+                col++;
+        }
+        CursorCol = col;
+    }
+
+    /// <summary>CBT: moves back to the previous tab stop (or column 0).</summary>
+    public void BackTab(int count = 1)
+    {
+        count = Math.Clamp(count, 1, Cols);
+        int col = Math.Clamp(CursorCol, 0, Cols - 1);
+        for (int n = 0; n < count && col > 0; n++)
+        {
+            col--;
+            while (col > 0 && !_tabStops[col])
+                col--;
+        }
+        CursorCol = col;
+        _wrapPending = false;
+    }
+
+    /// <summary>HTS: sets a tab stop at the cursor column.</summary>
+    public void SetTabStop()
+    {
+        if (CursorCol >= 0 && CursorCol < _tabStops.Length)
+            _tabStops[CursorCol] = true;
+    }
+
+    /// <summary>TBC: 0 clears the stop at the cursor column, 3 clears all stops.</summary>
+    public void ClearTabStop(int mode)
+    {
+        if (mode == 0)
+        {
+            if (CursorCol >= 0 && CursorCol < _tabStops.Length)
+                _tabStops[CursorCol] = false;
+        }
+        else if (mode == 3)
+        {
+            Array.Clear(_tabStops);
+        }
     }
 
     public void Backspace()
@@ -643,41 +1047,91 @@ public class TerminalBuffer
         _wrapPending = false;
     }
 
+    // ------------------------------------------------------------------------------------
+    // Resize
+    // ------------------------------------------------------------------------------------
+
     /// <summary>
-    /// Resizes the buffer, preserving content as much as possible.
+    /// Resizes the buffer, preserving content as much as possible. When rows shrink, lines
+    /// above the cursor are pushed into scrollback so the cursor line stays visible.
     /// </summary>
     public void Resize(int newCols, int newRows)
     {
         newCols = Math.Max(1, newCols);
         newRows = Math.Max(1, newRows);
 
-        _cells = ResizeGrid(_cells, newCols, newRows);
+        int shift = Math.Max(0, CursorRow - (newRows - 1));
+        if (!IsAlternateScreen)
+            PushRowsToScrollback(_cells, shift, line => _scrollback.Add(line));
+        _cells = ResizeGrid(_cells, newCols, newRows, shift);
+        CursorRow -= shift;
+
+        if (IsAlternateScreen && _savedMainCells != null)
+        {
+            int mainShift = Math.Max(0, _savedMainCursorRow - (newRows - 1));
+            var list = _savedMainScrollbackList ??= [];
+            PushRowsToScrollback(_savedMainCells, mainShift, list.Add);
+            if (list.Count > _maxScrollback)
+                list.RemoveRange(0, list.Count - _maxScrollback);
+            _savedMainCells = ResizeGrid(_savedMainCells, newCols, newRows, mainShift);
+            _savedMainCursorRow -= mainShift;
+        }
+
+        _savedCursorRow = Math.Max(0, _savedCursorRow - shift);
+
+        var newTabs = new bool[newCols];
+        for (int c = 0; c < newCols; c++)
+            newTabs[c] = c < _tabStops.Length ? _tabStops[c] : c > 0 && c % 8 == 0;
+        _tabStops = newTabs;
+
         _wrapPending = false;
         Cols = newCols;
         Rows = newRows;
         ScrollTop = 0;
         ScrollBottom = newRows - 1;
-        CursorRow = Math.Min(CursorRow, newRows - 1);
-        CursorCol = Math.Min(CursorCol, newCols - 1);
+        CursorRow = Math.Clamp(CursorRow, 0, newRows - 1);
+        CursorCol = Math.Clamp(CursorCol, 0, newCols - 1);
 
         RaiseContentChanged();
     }
 
-    private static TerminalCell[,] ResizeGrid(TerminalCell[,] cells, int newCols, int newRows)
+    private static void PushRowsToScrollback(TerminalCell[,] cells, int count, Action<TerminalCell[]> add)
+    {
+        int cols = cells.GetLength(1);
+        for (int r = 0; r < count && r < cells.GetLength(0); r++)
+        {
+            var line = new TerminalCell[cols];
+            for (int c = 0; c < cols; c++)
+                line[c] = cells[r, c];
+            add(line);
+        }
+    }
+
+    private static TerminalCell[,] ResizeGrid(TerminalCell[,] cells, int newCols, int newRows, int skipTopRows)
     {
         var newCells = new TerminalCell[newRows, newCols];
         for (int r = 0; r < newRows; r++)
             for (int c = 0; c < newCols; c++)
                 newCells[r, c] = TerminalCell.Empty;
 
-        int copyRows = Math.Min(cells.GetLength(0), newRows);
+        int copyRows = Math.Min(cells.GetLength(0) - skipTopRows, newRows);
         int copyCols = Math.Min(cells.GetLength(1), newCols);
         for (int r = 0; r < copyRows; r++)
+        {
             for (int c = 0; c < copyCols; c++)
-                newCells[r, c] = cells[r, c];
+                newCells[r, c] = cells[r + skipTopRows, c];
+
+            // A wide char cut in half at the new right edge.
+            if (newCells[r, copyCols - 1].Width == 2 && copyCols == newCols)
+                newCells[r, copyCols - 1] = TerminalCell.Empty;
+        }
 
         return newCells;
     }
+
+    // ------------------------------------------------------------------------------------
+    // Export / snapshots
+    // ------------------------------------------------------------------------------------
 
     public string ExportPlainText(int maxScrollbackLines = 20000)
     {
@@ -685,10 +1139,10 @@ public class TerminalBuffer
 
         int scrollbackStart = Math.Max(0, _scrollback.Count - Math.Max(0, maxScrollbackLines));
         for (int i = scrollbackStart; i < _scrollback.Count; i++)
-            lines.Add(LineToText(_scrollback[i], Cols));
+            lines.Add(LineToText(_scrollback[i]));
 
         for (int row = 0; row < Rows; row++)
-            lines.Add(LineToText(GetLine(row), Cols));
+            lines.Add(LineToText(GetLine(row)));
 
         int lastNonEmpty = lines.FindLastIndex(line => !string.IsNullOrWhiteSpace(line));
         if (lastNonEmpty < 0)
@@ -713,10 +1167,10 @@ public class TerminalBuffer
 
         int scrollbackStart = Math.Max(0, _scrollback.Count - Math.Max(0, maxScrollbackLines));
         for (int i = scrollbackStart; i < _scrollback.Count; i++)
-            snapshot.ScrollbackLines.Add(LineToText(_scrollback[i], Cols));
+            snapshot.ScrollbackLines.Add(LineToText(_scrollback[i]));
 
         for (int row = 0; row < Rows; row++)
-            snapshot.ScreenLines.Add(LineToText(GetLine(row), Cols));
+            snapshot.ScreenLines.Add(LineToText(GetLine(row)));
 
         return snapshot;
     }
@@ -737,22 +1191,14 @@ public class TerminalBuffer
         int rowCount = Math.Min(Rows, snapshot.ScreenLines.Count);
         for (int row = 0; row < rowCount; row++)
         {
-            var text = snapshot.ScreenLines[row];
-            int colCount = Math.Min(Cols, text.Length);
-            for (int col = 0; col < colCount; col++)
-            {
-                _cells[row, col] = new TerminalCell
-                {
-                    Character = text[col],
-                    Attribute = TerminalAttribute.Default,
-                    IsDirty = true,
-                    Width = 1,
-                };
-            }
+            var line = TextToLine(snapshot.ScreenLines[row], Cols);
+            for (int col = 0; col < Cols; col++)
+                _cells[row, col] = line[col];
         }
 
         CursorRow = Math.Clamp(snapshot.CursorRow, 0, Rows - 1);
         CursorCol = Math.Clamp(snapshot.CursorCol, 0, Cols - 1);
+        _wrapPending = false;
         ResetScrollRegion();
         MarkAllDirty();
         RaiseContentChanged();
@@ -768,18 +1214,18 @@ public class TerminalBuffer
         return true;
     }
 
-    private static string LineToText(TerminalCell[] line, int cols)
+    private static string LineToText(TerminalCell[] line)
     {
-        var chars = new char[cols];
-        for (int i = 0; i < cols; i++)
-        {
-            var ch = i < line.Length ? line[i].Character : ' ';
-            chars[i] = ch == '\0' ? ' ' : ch;
-        }
-
-        return new string(chars).TrimEnd();
+        var sb = new StringBuilder(line.Length);
+        foreach (var cell in line)
+            AppendCellText(sb, cell);
+        return sb.ToString().TrimEnd();
     }
 
+    /// <summary>
+    /// Lays out text into a row of cells, re-measuring code point widths so wide chars take
+    /// two cells, surrogate pairs stay together and combining marks attach to their base.
+    /// </summary>
     private static TerminalCell[] TextToLine(string? text, int cols)
     {
         var line = new TerminalCell[cols];
@@ -788,16 +1234,58 @@ public class TerminalBuffer
 
         if (string.IsNullOrEmpty(text)) return line;
 
-        int len = Math.Min(cols, text.Length);
-        for (int i = 0; i < len; i++)
+        int col = 0;
+        int lastCol = -1;
+        for (int i = 0; i < text.Length; i++)
         {
-            line[i] = new TerminalCell
+            char hi = text[i];
+            char lo = '\0';
+            int cp = hi;
+            if (char.IsHighSurrogate(hi) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
             {
-                Character = text[i],
+                lo = text[++i];
+                cp = char.ConvertToUtf32(hi, lo);
+            }
+            else if (char.IsSurrogate(hi))
+            {
+                continue;
+            }
+
+            int width = CharWidth.Of(cp);
+            if (width == 0)
+            {
+                if (lastCol >= 0)
+                {
+                    string extra = lo == '\0' ? hi.ToString() : new string([hi, lo]);
+                    line[lastCol].Combining = line[lastCol].Combining == null ? extra : line[lastCol].Combining + extra;
+                }
+                continue;
+            }
+
+            if (col + width > cols)
+                break;
+
+            line[col] = new TerminalCell
+            {
+                Character = hi,
+                LowSurrogate = lo,
                 Attribute = TerminalAttribute.Default,
                 IsDirty = true,
-                Width = 1,
+                Width = width,
             };
+            if (width == 2)
+            {
+                line[col + 1] = new TerminalCell
+                {
+                    Character = '\0',
+                    Attribute = TerminalAttribute.Default,
+                    IsDirty = true,
+                    Width = 0,
+                };
+            }
+
+            lastCol = col;
+            col += width;
         }
 
         return line;

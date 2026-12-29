@@ -80,6 +80,12 @@ public sealed class TerminalSession : IDisposable
                 case 0x0D: // CR (Carriage Return)
                     Buffer.CarriageReturn();
                     break;
+                case 0x0E: // SO (Shift Out) - invoke G1
+                    Buffer.ShiftOut();
+                    break;
+                case 0x0F: // SI (Shift In) - invoke G0
+                    Buffer.ShiftIn();
+                    break;
             }
         };
 
@@ -88,33 +94,7 @@ public sealed class TerminalSession : IDisposable
             HandleCsi(parameters, final, qualifier);
         };
 
-        _parser.OnEscDispatch = b =>
-        {
-            switch ((char)b)
-            {
-                case '7': // DECSC — Save Cursor
-                    Buffer.SaveCursor();
-                    break;
-                case '8': // DECRC — Restore Cursor
-                    Buffer.RestoreCursor();
-                    break;
-                case 'M': // RI — Reverse Index
-                    Buffer.ReverseLineFeed();
-                    break;
-                case 'D': // IND — Index (line feed)
-                    Buffer.LineFeed();
-                    break;
-                case 'E': // NEL — Next Line
-                    Buffer.NewLine();
-                    break;
-                case 'c': // RIS — Full Reset
-                    Buffer.Clear();
-                    Buffer.CurrentAttribute = TerminalAttribute.Default;
-                    Buffer.ResetScrollRegion();
-                    Buffer.MoveCursorTo(0, 0);
-                    break;
-            }
-        };
+        WireEscDispatch();
 
         _parser.OnOscDispatch = osc =>
         {
@@ -346,7 +326,69 @@ public sealed class TerminalSession : IDisposable
         int Param(int index, int defaultValue = 0) =>
             index < parameters.Count && parameters[index] != 0 ? parameters[index] : defaultValue;
 
-        bool isPrivate = qualifier.Contains('?');
+        // Split the qualifier into a private marker (? > = <) and intermediate bytes.
+        char prefix = qualifier.Length > 0 && qualifier[0] is '?' or '>' or '=' or '<' ? qualifier[0] : '\0';
+        string intermediates = prefix != '\0' ? qualifier[1..] : qualifier;
+
+        if (qualifier.Length == 0)
+        {
+            HandlePlainCsi(parameters, final);
+            return;
+        }
+
+        if (prefix == '?' && intermediates.Length == 0)
+        {
+            switch (final)
+            {
+                case 'h': // DECSET
+                    HandleMode(parameters, true, isPrivate: true);
+                    break;
+                case 'l': // DECRST
+                    HandleMode(parameters, false, isPrivate: true);
+                    break;
+                case 'J': // DECSED — selective erase, treated as ED
+                    Buffer.EraseInDisplay(Param(0));
+                    break;
+                case 'K': // DECSEL — selective erase, treated as EL
+                    Buffer.EraseInLine(Param(0));
+                    break;
+                case 'n' when DaemonWrite == null && Param(0) == 6: // DECXCPR
+                    Write($"\x1b[?{Buffer.ReportedCursorRow + 1};{Buffer.CursorCol + 1}R");
+                    break;
+            }
+            return;
+        }
+
+        if (prefix == '>' && intermediates.Length == 0 && final == 'c')
+        {
+            // DA2 — Secondary Device Attributes (VT220-ish, firmware version 10).
+            if (DaemonWrite == null && Param(0) == 0)
+                Write("\x1b[>1;10;0c");
+            return;
+        }
+
+        if (prefix == '\0' && intermediates == " " && final == 'q')
+        {
+            // DECSCUSR — cursor style
+            Buffer.CursorStyle = Param(0);
+            return;
+        }
+
+        if (prefix == '\0' && intermediates == "!" && final == 'p')
+        {
+            // DECSTR — soft terminal reset
+            Buffer.SoftReset();
+            return;
+        }
+
+        // Any other prefixed or intermediate sequence (XTMODKEYS, kitty keyboard, DECRQM,
+        // DECCARA, SL/SR, ...) is not supported and must not run the plain command.
+    }
+
+    private void HandlePlainCsi(List<int> parameters, char final)
+    {
+        int Param(int index, int defaultValue = 0) =>
+            index < parameters.Count && parameters[index] != 0 ? parameters[index] : defaultValue;
 
         switch (final)
         {
@@ -355,9 +397,11 @@ public sealed class TerminalSession : IDisposable
                 Buffer.MoveCursorUp(Param(0, 1));
                 break;
             case 'B': // CUD — Cursor Down
+            case 'e': // VPR — Vertical Position Relative
                 Buffer.MoveCursorDown(Param(0, 1));
                 break;
             case 'C': // CUF — Cursor Forward
+            case 'a': // HPR — Horizontal Position Relative
                 Buffer.MoveCursorForward(Param(0, 1));
                 break;
             case 'D': // CUB — Cursor Backward
@@ -372,14 +416,26 @@ public sealed class TerminalSession : IDisposable
                 Buffer.MoveCursorUp(Param(0, 1));
                 break;
             case 'G': // CHA — Cursor Horizontal Absolute
-                Buffer.MoveCursorTo(Buffer.CursorRow, Param(0, 1) - 1);
+            case '`': // HPA — Horizontal Position Absolute
+                Buffer.SetCursorColumn(Param(0, 1) - 1);
                 break;
             case 'H': // CUP — Cursor Position
             case 'f': // HVP — Horizontal Vertical Position
-                Buffer.MoveCursorTo(Param(0, 1) - 1, Param(1, 1) - 1);
+                Buffer.SetCursorPosition(Param(0, 1) - 1, Param(1, 1) - 1);
                 break;
             case 'd': // VPA — Vertical Position Absolute
-                Buffer.MoveCursorTo(Param(0, 1) - 1, Buffer.CursorCol);
+                Buffer.SetCursorRow(Param(0, 1) - 1);
+                break;
+
+            // Tabs
+            case 'I': // CHT — Cursor Horizontal Forward Tabulation
+                Buffer.Tab(Param(0, 1));
+                break;
+            case 'Z': // CBT — Cursor Backward Tabulation
+                Buffer.BackTab(Param(0, 1));
+                break;
+            case 'g': // TBC — Tab Clear
+                Buffer.ClearTabStop(Param(0));
                 break;
 
             // Erase
@@ -406,26 +462,22 @@ public sealed class TerminalSession : IDisposable
             case 'P': // DCH — Delete Characters
                 Buffer.DeleteChars(Param(0, 1));
                 break;
+            case 'b': // REP — Repeat preceding graphic character
+                Buffer.RepeatLastChar(Param(0, 1));
+                break;
 
             // Scroll
             case 'S': // SU — Scroll Up
                 Buffer.ScrollUp(Param(0, 1));
                 break;
-            case 'T': // SD — Scroll Down
-                Buffer.ScrollDown(Param(0, 1));
+            case 'T': // SD — Scroll Down (only the 1-parameter form; 5 params = mouse tracking)
+                if (parameters.Count <= 1)
+                    Buffer.ScrollDown(Param(0, 1));
                 break;
 
             // Scroll region
-            case 'r': // DECSTBM — Set Top and Bottom Margins
-                if (parameters.Count == 0)
-                {
-                    Buffer.ResetScrollRegion();
-                }
-                else
-                {
-                    Buffer.SetScrollRegion(Param(0, 1) - 1, Param(1, Buffer.Rows) - 1);
-                }
-                Buffer.MoveCursorTo(0, 0);
+            case 'r': // DECSTBM — Set Top and Bottom Margins (invalid ranges are ignored)
+                Buffer.SetMargins(Param(0, 1) - 1, Param(1, Buffer.Rows) - 1);
                 break;
 
             // SGR — Select Graphic Rendition
@@ -434,21 +486,19 @@ public sealed class TerminalSession : IDisposable
                 break;
 
             // Mode set/reset
-            case 'h': // SM / DECSET
-                HandleMode(parameters, true, isPrivate);
+            case 'h': // SM
+                HandleMode(parameters, true, isPrivate: false);
                 break;
-            case 'l': // RM / DECRST
-                HandleMode(parameters, false, isPrivate);
+            case 'l': // RM
+                HandleMode(parameters, false, isPrivate: false);
                 break;
 
             // Cursor save/restore
             case 's': // SCOSC — Save Cursor Position
-                if (!isPrivate)
-                    Buffer.SaveCursor();
+                Buffer.SaveCursor();
                 break;
             case 'u': // SCORC — Restore Cursor Position
-                if (!isPrivate)
-                    Buffer.RestoreCursor();
+                Buffer.RestoreCursor();
                 break;
 
             // Device status
@@ -459,16 +509,99 @@ public sealed class TerminalSession : IDisposable
                 break;
 
             case 'n': // DSR — Device Status Report
-                if (Param(0) == 6)
+                if (Param(0) == 5)
+                {
+                    // Operating status: OK
+                    Write("\x1b[0n");
+                }
+                else if (Param(0) == 6)
                 {
                     // CPR — Cursor Position Report
-                    Write($"\x1b[{Buffer.CursorRow + 1};{Buffer.CursorCol + 1}R");
+                    Write($"\x1b[{Buffer.ReportedCursorRow + 1};{Buffer.CursorCol + 1}R");
                 }
                 break;
 
             case 'c': // DA — Device Attributes
-                if (!isPrivate)
+                if (Param(0) == 0)
                     Write("\x1b[?1;0c");
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Wires ESC dispatch. Escapes with intermediates (ESC ( 0, ESC # 8) need the intermediate
+    /// bytes, which newer VtParser versions report via OnEscSequence(intermediates, final).
+    /// </summary>
+    private void WireEscDispatch()
+    {
+        // TODO(merge): OnEscSequence — once VtParser exposes it, replace this reflection with
+        //   _parser.OnEscSequence = (intermediates, final) => HandleEscSequence(intermediates, (char)final);
+        // and drop the OnEscDispatch fallback (OnEscSequence also fires for plain escapes).
+        var escSequence = typeof(VtParser).GetProperty("OnEscSequence");
+        if (escSequence != null && escSequence.PropertyType == typeof(Action<string, byte>))
+        {
+            escSequence.SetValue(_parser, (Action<string, byte>)((intermediates, final) => HandleEscSequence(intermediates, (char)final)));
+            return;
+        }
+
+        // Older parser: OnEscDispatch fires for every escape with only the final byte; the
+        // collected intermediates are still in the parser's private buffer at that point.
+        var intermediatesField = typeof(VtParser).GetField("_intermediates",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        _parser.OnEscDispatch = b =>
+        {
+            string intermediates = intermediatesField?.GetValue(_parser)?.ToString() ?? "";
+            HandleEscSequence(intermediates, (char)b);
+        };
+    }
+
+    /// <summary>
+    /// Executes an ESC sequence given its intermediate bytes and final character.
+    /// </summary>
+    public void HandleEscSequence(string intermediates, char final)
+    {
+        if (intermediates.Length == 0)
+        {
+            switch (final)
+            {
+                case '7': // DECSC — Save Cursor
+                    Buffer.SaveCursor();
+                    break;
+                case '8': // DECRC — Restore Cursor
+                    Buffer.RestoreCursor();
+                    break;
+                case 'M': // RI — Reverse Index
+                    Buffer.ReverseLineFeed();
+                    break;
+                case 'D': // IND — Index (line feed)
+                    Buffer.LineFeed();
+                    break;
+                case 'E': // NEL — Next Line
+                    Buffer.NewLine();
+                    break;
+                case 'H': // HTS — Horizontal Tab Set
+                    Buffer.SetTabStop();
+                    break;
+                case 'c': // RIS — Full Reset
+                    Buffer.Reset();
+                    break;
+            }
+            return;
+        }
+
+        if (intermediates.Length != 1)
+            return;
+
+        switch (intermediates[0])
+        {
+            case '(': // G0 designation
+                Buffer.DesignateCharset(0, final);
+                break;
+            case ')': // G1 designation
+                Buffer.DesignateCharset(1, final);
+                break;
+            case '#' when final == '8': // DECALN — Screen Alignment Test
+                Buffer.ScreenAlignmentTest();
                 break;
         }
     }
@@ -494,10 +627,11 @@ public sealed class TerminalSession : IDisposable
                 case 3: attr.Flags |= CellFlags.Italic; break;
                 case 4: attr.Flags |= CellFlags.Underline; break;
                 case 5: attr.Flags |= CellFlags.Blink; break;
+                case 6: attr.Flags |= CellFlags.Blink; break; // rapid blink
                 case 7: attr.Flags |= CellFlags.Inverse; break;
                 case 8: attr.Flags |= CellFlags.Hidden; break;
                 case 9: attr.Flags |= CellFlags.Strikethrough; break;
-                case 21: attr.Flags &= ~CellFlags.Bold; break;
+                case 21: attr.Flags |= CellFlags.Underline; break; // double underline (ECMA-48)
                 case 22: attr.Flags &= ~(CellFlags.Bold | CellFlags.Dim); break;
                 case 23: attr.Flags &= ~CellFlags.Italic; break;
                 case 24: attr.Flags &= ~CellFlags.Underline; break;
@@ -525,6 +659,12 @@ public sealed class TerminalSession : IDisposable
                     attr.Background = bg;
                     continue;
                 case 49: attr.Background = TerminalColor.Default; break;
+
+                // Underline color (not rendered): consume its arguments.
+                case 58:
+                    i = ParseExtendedColor(parameters, i, out _);
+                    continue;
+                case 59: break;
 
                 // Bright foreground
                 case >= 90 and <= 97:
@@ -585,8 +725,14 @@ public sealed class TerminalSession : IDisposable
                     case 1: // DECCKM -- Cursor Keys Mode
                         Buffer.ApplicationCursorKeys = set;
                         break;
-                    case 6: // DECOM — Origin Mode
-                        Buffer.OriginMode = set;
+                    case 6: // DECOM — Origin Mode (homes the cursor)
+                        Buffer.SetOriginMode(set);
+                        break;
+                    case 1048: // Save/restore cursor
+                        if (set)
+                            Buffer.SaveCursor();
+                        else
+                            Buffer.RestoreCursor();
                         break;
                     case 7: // DECAWM — Auto-wrap Mode
                         Buffer.AutoWrapMode = set;
