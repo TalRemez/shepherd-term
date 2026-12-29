@@ -91,7 +91,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Force -Launch
 2. `Ctrl+N` to create a workspace for a repo.
 3. `Ctrl+T` for another tab; `Ctrl+D` / `Ctrl+Shift+D` to split.
 4. `Ctrl+Shift+P` opens the command palette for everything else.
-5. `Ctrl+,` opens Settings: theme, font, cursor, default shell, Teams notifications.
+5. `Ctrl+,` opens Settings: theme, font, cursor, default shell, notifications (Teams).
 
 Close the window whenever you like: your shells keep running in the daemon and reattach next time.
 
@@ -194,7 +194,7 @@ cmux looks the URL up **fresh on every send** (`cmux.env` first, then the user e
 
 ### 3. Enable and test
 
-**Settings → Teams notifications**: turn it on, then **Send test notification**. Options:
+**Settings → Notifications**: turn on Teams forwarding, then **Send test notification**. Options:
 
 - **Only when cmux isn't focused** (default on): no pings for things you're already looking at.
 - **Only agent notifications**: skip everything except agent events.
@@ -236,7 +236,7 @@ The settings page shows where the URL came from, never the URL itself, plus the 
 | `cmux` command not found | Open a **new** terminal after installing (PATH change), or check `%LOCALAPPDATA%\Programs\cmux` is on your user PATH. |
 | `cmux …` says it isn't running | Start the app first. The CLI talks to the app, not the daemon. |
 | Teams card not arriving | In Teams Workflows open the workflow's **Run history**: a failed run shows why. Check the URL in `cmux.env` and the status line in Settings. |
-| Settings reset unexpectedly | `settings.json` had a syntax error. cmux keeps a backup next to it (`settings.json.bak*`); fix and copy it back. |
+| Settings reset unexpectedly | `settings.json` had a syntax error. cmux keeps a copy of the damaged file next to it (`settings.json.<timestamp>.bak`); fix and copy it back. |
 
 For deeper debugging see `%LOCALAPPDATA%\cmux\daemon-debug.log` and the transcripts under `logs\terminal\`.
 
