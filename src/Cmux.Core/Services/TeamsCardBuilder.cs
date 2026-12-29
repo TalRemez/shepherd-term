@@ -25,7 +25,8 @@ public static partial class TeamsCardBuilder
         TerminalNotification notification,
         TeamsNotificationContext context,
         bool includeWorkingDirectory,
-        int suppressedCount)
+        int suppressedCount,
+        string? replyCode = null)
     {
         var body = new JsonArray();
 
@@ -34,6 +35,10 @@ public static partial class TeamsCardBuilder
             title = "cmux notification";
 
         body.Add(TextBlock(title, weight: "Bolder", size: "Medium"));
+
+        // Several agents share one chat: the code is how a reply finds its way back to this pane.
+        if (!string.IsNullOrEmpty(replyCode))
+            body.Add(TextBlock(ReplyHint(replyCode), size: "Medium", color: "Accent"));
 
         var subtitle = Clean(notification.Subtitle, MaxFieldLength);
         if (!string.IsNullOrWhiteSpace(subtitle))
@@ -62,6 +67,17 @@ public static partial class TeamsCardBuilder
 
         body.Add(TextBlock(FormatTimestamp(notification.Timestamp), isSubtle: true, size: "Small"));
 
+        var fallback = string.IsNullOrEmpty(replyCode) ? title : $"#{replyCode} {title}";
+        return WrapCard(body, fallback);
+    }
+
+    /// <summary>"Reply with **#K7Q** …" line shown on cards that accept replies.</summary>
+    public static string ReplyHint(string replyCode) =>
+        $"Reply with **#{replyCode}** followed by your answer (or #{replyCode} !enter, !esc, !1…!9)";
+
+    /// <summary>Wraps card body elements into the Workflows webhook message payload.</summary>
+    public static JsonObject WrapCard(JsonArray body, string? fallbackText = null)
+    {
         var card = new JsonObject
         {
             ["$schema"] = "http://adaptivecards.io/schemas/adaptive-card.json",
@@ -69,6 +85,8 @@ public static partial class TeamsCardBuilder
             ["version"] = "1.4",
             ["body"] = body,
         };
+        if (!string.IsNullOrEmpty(fallbackText))
+            card["fallbackText"] = fallbackText;
 
         return new JsonObject
         {
@@ -89,8 +107,9 @@ public static partial class TeamsCardBuilder
         TerminalNotification notification,
         TeamsNotificationContext context,
         bool includeWorkingDirectory,
-        int suppressedCount) =>
-        Build(notification, context, includeWorkingDirectory, suppressedCount)
+        int suppressedCount,
+        string? replyCode = null) =>
+        Build(notification, context, includeWorkingDirectory, suppressedCount, replyCode)
             .ToJsonString(new JsonSerializerOptions { WriteIndented = false });
 
     /// <summary>"cmux • workspace • pane" (empty parts are skipped).</summary>
@@ -180,13 +199,14 @@ public static partial class TeamsCardBuilder
     private static string ToMarkdownParagraphs(string value) =>
         string.Join("\n\n", value.Split('\n').Select(l => l.TrimEnd()).Where(l => l.Length > 0));
 
-    private static JsonObject TextBlock(
+    public static JsonObject TextBlock(
         string text,
         string? weight = null,
         string? size = null,
         bool isSubtle = false,
         bool monospace = false,
-        string? spacing = null)
+        string? spacing = null,
+        string? color = null)
     {
         var block = new JsonObject
         {
@@ -199,6 +219,7 @@ public static partial class TeamsCardBuilder
         if (isSubtle) block["isSubtle"] = true;
         if (monospace) block["fontType"] = "Monospace";
         if (spacing != null) block["spacing"] = spacing;
+        if (color != null) block["color"] = color;
         return block;
     }
 

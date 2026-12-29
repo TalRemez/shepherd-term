@@ -42,6 +42,13 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private double _agentPanelWidth = 380;
 
+    /// <summary>Teams inbound replies are being watched (status bar indicator).</summary>
+    [ObservableProperty]
+    private bool _teamsInboundActive;
+
+    [ObservableProperty]
+    private string _teamsInboundTooltip = "";
+
     private readonly NotificationService _notificationService;
 
     public NotificationService NotificationService => _notificationService;

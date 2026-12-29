@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Threading;
 using Cmux.Core.Config;
 using Cmux.Core.Models;
 using Cmux.Core.Services;
@@ -9,7 +10,9 @@ namespace Cmux.Services;
 /// <summary>
 /// Wires <see cref="NotificationService"/> to <see cref="TeamsNotificationService"/>:
 /// resolves workspace/pane names, working directory, focus and agent state on the UI
-/// thread, then hands off to the (background) Teams sender.
+/// thread, then hands off to the (background) Teams sender. Also hosts the inbound side
+/// (<see cref="TeamsInboundService"/>): reply codes on outbound cards, and replies from the
+/// OneDrive inbox routed back into panes.
 /// </summary>
 public static class TeamsNotificationBridge
 {
@@ -24,6 +27,14 @@ public static class TeamsNotificationBridge
             SettingsService.Current,
             () => UrlResolver.Resolve().Url));
 
+    /// <summary>Inbound replies (off unless enabled in Settings and paired).</summary>
+    public static TeamsInboundService Inbound { get; } = new(
+        () => TeamsInboundOptions.FromSettings(SettingsService.Current),
+        new TeamsInboundPaneHost(() => _viewModel),
+        async (card, ct) => await Service.SendCardAsync(card, ct).ConfigureAwait(false),
+        TeamsInboundStateStore.DefaultPath,
+        TeamsInboundLog.DefaultPath);
+
     public static void Attach(MainViewModel viewModel)
     {
         _viewModel = viewModel;
@@ -31,6 +42,56 @@ public static class TeamsNotificationBridge
             return;
         _attached = true;
         App.NotificationService.NotificationAdded += OnNotificationAdded;
+
+        Service.ReplyCodeProvider = (notification, context) =>
+            string.IsNullOrEmpty(notification.PaneId)
+                ? null
+                : Inbound.IssueReplyCode(
+                    new TeamsPaneRef(notification.WorkspaceId, notification.SurfaceId, notification.PaneId),
+                    context.WorkspaceName,
+                    context.PaneTitle,
+                    string.IsNullOrWhiteSpace(notification.Body) ? notification.Title : $"{notification.Title}: {notification.Body}");
+
+        Inbound.Processor.StatusChanged += _ => UpdateIndicator();
+        SettingsService.SettingsChanged += ApplyInboundSettings;
+        if (Application.Current != null)
+            Application.Current.Exit += (_, _) => Inbound.Stop();
+        ApplyInboundSettings();
+    }
+
+    /// <summary>Starts/stops the inbox watcher to match the current settings (off the UI thread).</summary>
+    public static void ApplyInboundSettings()
+    {
+        _ = Task.Run(() =>
+        {
+            try { Inbound.Apply(); }
+            catch { /* inbound must never take the app down */ }
+            UpdateIndicator();
+        });
+    }
+
+    private static void UpdateIndicator()
+    {
+        try
+        {
+            var running = Inbound.IsRunning;
+            var pairing = Inbound.Processor.Pairing;
+            var tooltip = !running
+                ? ""
+                : pairing == null
+                    ? $"Teams replies on, not paired yet (Settings → Notifications). {Inbound.Processor.LastStatus}"
+                    : $"Teams replies on, paired with {pairing.DisplayName ?? "your account"}. {Inbound.Processor.LastStatus}";
+
+            Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            {
+                if (_viewModel == null) return;
+                _viewModel.TeamsInboundActive = running;
+                _viewModel.TeamsInboundTooltip = tooltip;
+            });
+        }
+        catch
+        {
+        }
     }
 
     private static void OnNotificationAdded(TerminalNotification notification)

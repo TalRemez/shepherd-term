@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Cmux.Core.Config;
 using Cmux.Core.Models;
@@ -118,6 +120,12 @@ public sealed partial class TeamsNotificationService
     public event Action<string>? StatusChanged;
 
     /// <summary>
+    /// Optional: returns the reply code (without '#') to show on a card that is about to be sent,
+    /// or null for no code. Called only for notifications that pass filters and rate limiting.
+    /// </summary>
+    public Func<TerminalNotification, TeamsNotificationContext, string?>? ReplyCodeProvider { get; set; }
+
+    /// <summary>
     /// Heuristic: does the notification text mention a known coding agent?
     /// (Used in addition to process-based agent detection.)
     /// </summary>
@@ -223,7 +231,11 @@ public sealed partial class TeamsNotificationService
                 state.LastSent = now;
             }
 
-            var json = TeamsCardBuilder.BuildJson(notification, context, options.IncludeWorkingDirectory, suppressed);
+            string? replyCode = null;
+            try { replyCode = ReplyCodeProvider?.Invoke(notification, context); }
+            catch { /* a broken code provider must not block the notification */ }
+
+            var json = TeamsCardBuilder.BuildJson(notification, context, options.IncludeWorkingDirectory, suppressed, replyCode);
             var result = await PostWithRetryAsync(options.WebhookUrl!.Trim(), json, cancellationToken).ConfigureAwait(false);
             return new(result.Success ? TeamsDispatchOutcome.Sent : TeamsDispatchOutcome.Failed, result);
         }
@@ -277,6 +289,30 @@ public sealed partial class TeamsNotificationService
             var msg = $"Last error: {ex.GetType().Name}";
             SetStatus(msg);
             return new TeamsSendResult(false, null, msg, 0);
+        }
+    }
+
+    /// <summary>
+    /// Posts a prebuilt card payload (inbound confirmations, help, status). Exempt from the focus and
+    /// agent filters and from the per-pane rate limit, but requires forwarding to be enabled with a
+    /// valid webhook URL. Never throws.
+    /// </summary>
+    public async Task<TeamsSendResult> SendCardAsync(JsonObject payload, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var options = _optionsProvider();
+            if (!options.Enabled)
+                return new TeamsSendResult(false, null, "Teams forwarding is disabled", 0);
+            if (!ValidateWebhookUrl(options.WebhookUrl, out var urlError))
+                return new TeamsSendResult(false, null, $"Last error: {urlError}", 0);
+
+            var json = payload.ToJsonString(new JsonSerializerOptions { WriteIndented = false });
+            return await PostWithRetryAsync(options.WebhookUrl!.Trim(), json, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            return new TeamsSendResult(false, null, $"Last error: {ex.GetType().Name}", 0);
         }
     }
 
