@@ -1,0 +1,159 @@
+# AGENTS.md: instructions for AI coding agents
+
+This file is for AI agents (Claude Code, Codex, Cursor, …) working in this repo. Humans: see [README.md](README.md).
+
+Read this whole file before changing code. The **Invariants** and **Safety rules** sections encode bugs that took real debugging to find. Don't reintroduce them.
+
+---
+
+## 1. What this is
+
+cmux for Windows: a WPF + ConPTY terminal multiplexer (workspaces, tabs, split panes) built for AI-agent workflows. It's a fork of `mkurman/cmux-windows`.
+
+Three executables plus tests:
+
+| Project | Output | Role |
+|---|---|---|
+| `src/Cmux` | `cmuxw.exe` | WPF app: windows, `TerminalControl` (renderer + keyboard input), view models, settings, notifications UI |
+| `src/Cmux.Core` | library | Terminal engine (`Terminal/`), IPC (`IPC/`), services (`Services/`), config (`Config/`), models (`Models/`) |
+| `src/Cmux.Daemon` | `cmux-daemon.exe` | Owns ConPTY shells so sessions survive app restarts; streams VT output to the app |
+| `src/Cmux.Cli` | `cmux.exe` | CLI → app over named pipe `\\.\pipe\cmux` (`cmux notify`, `cmux split right`, …) |
+| `tests/Cmux.Tests` | xUnit | Core, daemon, CLI, services (≈1,200 tests, ~5–25 s) |
+| `tests/Cmux.UiTests` | xUnit + WPF | Rendering pixel tests, input, fonts. Runs on STA threads offscreen |
+
+Data flow:
+
+```text
+shell ⇄ ConPTY ⇄ cmux-daemon ⇄ (pipe "cmux-daemon", JSON lines, base64 VT bytes) ⇄ DaemonClient
+      → TerminalSession.FeedOutput → VtParser → TerminalBuffer (cells) → TerminalControl.OnRender
+keys  → TerminalControl.HandleKey/HandleTextInput → TerminalSession.Write → DaemonWrite → daemon → ConPTY
+cmux.exe → pipe "cmux" → NamedPipeServer (in app) → handlers (notify, workspace, split, …)
+notifications (OSC 9/99/777, cmux notify) → panel / toast / TeamsNotificationService
+```
+
+If the daemon is unavailable, the app runs a local `TerminalSession.Start()` instead (no persistence).
+
+## 2. Key files
+
+| Area | File(s) |
+|---|---|
+| VT parsing (UTF-8, CSI/OSC/DCS/ESC, colon SGR normalisation) | `src/Cmux.Core/Terminal/VtParser.cs` |
+| Escape-sequence semantics, SGR, modes, replies (CPR/DA/DSR) | `src/Cmux.Core/Terminal/TerminalSession.cs` |
+| Cell grid, cursor, scroll regions, scrollback, alt screen, resize, snapshots, `SyncRoot`, `CopyViewport` | `src/Cmux.Core/Terminal/TerminalBuffer.cs` |
+| Cell/color types (`TerminalCell`, `TerminalColor` incl. palette indexes) | `src/Cmux.Core/Terminal/TerminalAttribute.cs` |
+| Character widths (must match ConPTY) | `src/Cmux.Core/Terminal/CharWidth.cs` (generated from Unicode 15.1 EastAsianWidth.txt) |
+| ConPTY + process creation | `src/Cmux.Core/Terminal/PseudoConsole.cs`, `TerminalProcess.cs`, `ConPtyInterop.cs` |
+| OSC handling (title, cwd OSC 7 / 9;9, notifications 9/99/777, OSC 133) | `src/Cmux.Core/Terminal/OscHandler.cs` |
+| Selection, URL detection | `src/Cmux.Core/Terminal/TerminalSelection.cs`, `UrlDetector.cs` |
+| Renderer + input | `src/Cmux/Controls/TerminalControl.cs`, `TerminalFontResolver.cs` |
+| Session wiring (daemon vs local, snapshots) | `src/Cmux/ViewModels/SurfaceViewModel.cs` |
+| App ↔ daemon client | `src/Cmux.Core/IPC/DaemonClient.cs`; server side `src/Cmux.Daemon/DaemonPipeServer.cs`, `DaemonSessionManager.cs` |
+| CLI ↔ app pipe | `src/Cmux.Core/IPC/NamedPipeServer.cs` (server + `NamedPipeClient`), `src/Cmux.Cli/Program.cs` |
+| Settings, themes, Ghostty config | `src/Cmux.Core/Config/` |
+| Teams forwarding | `src/Cmux.Core/Services/TeamsNotificationService.cs` (+ Settings window section) |
+
+## 3. Commands
+
+Run from the repo root (PowerShell or bash both fine):
+
+```powershell
+dotnet build Cmux.sln -c Debug                                           # must be warning-free (TreatWarningsAsErrors)
+dotnet test tests/Cmux.Tests --filter "Category!=Live&Status!=KnownBug"  # the gate: must be 100% green
+dotnet test tests/Cmux.Tests --filter "Category!=Live"                   # also shows KnownBug failures (expected)
+dotnet test tests/Cmux.UiTests                                           # WPF tests: must be green
+dotnet test tests/Cmux.Tests --filter "FullyQualifiedName~VtParser"      # focused run
+```
+
+Live tests (spawn a real shell under ConPTY with the user's profile; slow; opt-in):
+
+```powershell
+$env:CMUX_LIVE_TESTS = '1'
+dotnet test tests/Cmux.Tests --filter "Category=Live" --logger "console;verbosity=detailed"
+```
+
+Install for the user (only when asked; see Safety rules): `powershell -ExecutionPolicy Bypass -File scripts\install.ps1 [-Force] [-Launch]`.
+
+Toolchain: .NET 10 SDK, C# 14 (`LangVersion 14`), nullable enabled, implicit usings, `TreatWarningsAsErrors`, `WarningLevel 7` (see `Directory.Build.props`). The UI targets `net10.0-windows10.0.17763.0`; Core/tests `net10.0-windows`.
+
+## 4. Invariants (do not break)
+
+**ConPTY / processes**
+- `TerminalProcess` must set `STARTF_USESTDHANDLES` (with null handles) in `STARTUPINFOEX`. Without it, a shell spawned by a process whose stdio is redirected or absent (the daemon, test hosts) inherits those handles and writes its output **there instead of into ConPTY**. Symptom: missing output, only coloured prompt blocks visible.
+- ConPTY emits `CSI ?9001h` (win32-input-mode) and `CSI ?1004h` at start. We ignore them on purpose; ConPTY falls back to plain VT input.
+
+**Daemon-backed sessions**
+- The UI-side `TerminalSession` mirrors output the daemon's own session also parses. Only the daemon may answer terminal queries (CPR `CSI 6n`, DA, DSR…). When `DaemonWrite != null`, the UI session must **not** reply, or the shell receives duplicate replies.
+- The daemon outlives the app. After changing daemon or Core code, a running `cmux-daemon.exe` keeps the old code until it's stopped.
+
+**Cells and text**
+- A wide character occupies a `Width = 2` cell followed by a `Width = 0` continuation cell whose `Character` is `'\0'`. Never split a pair. Erase/insert/delete/resize must blank both halves.
+- Supplementary-plane characters (emoji, Nerd Font Material icons U+F0000+): `Character` = high surrogate, `LowSurrogate` = low surrogate. Zero-width marks (combining, ZWJ, VS16) are attached to the previous cell's `Combining` string.
+- Use `TerminalBuffer.AppendCellText` / `GetLineText` to turn cells into text. Code that needs column index == string index (URL detection, search) uses one char per cell (`UrlDetector.GetRowText`, placeholder `UrlDetector.WideContinuation`).
+- `CharWidth.Of` must agree with ConPTY: East Asian Wide/Fullwidth and emoji-presentation code points = 2; text-presentation emoji, ambiguous width and Private Use Area (Nerd Font icons) = 1. A mismatch shifts the cursor relative to the shell and garbles PSReadLine redraws (e.g. doubled characters).
+
+**Parser contract**
+- `VtParser.OnPrint(char)` receives UTF-16 units (surrogate pairs as two calls). Invalid UTF-8 prints U+FFFD.
+- `OnEscSequence(intermediates, final)` fires for **every** ESC sequence. `TerminalSession` wires only this one. `OnEscDispatch(byte)` fires only for intermediate-free escapes; don't wire both.
+- The CSI `qualifier` carries private markers (`? > = <`) and intermediates (`SP ! $ …`). Plain commands in `HandleCsi` run only when `qualifier == ""`.
+- Colon SGR sub-parameters (`38:2::r:g:b`, `4:3`) are normalised to semicolon form in the parser. `HandleSgr` only sees semicolons.
+- OSC strings end on BEL or `ESC \`; raw 0x9C is **not** ST (it's a UTF-8 continuation byte). OSC payloads are UTF-8 decoded.
+
+**Colors**
+- `default(TerminalAttribute)` / `default(TerminalColor)` means **explicit black**, not "default colour". Always initialise with `TerminalAttribute.Default` / `TerminalColor.Default` (this caused black-on-black text once).
+- Palette colours (SGR 30–37/40–47/90–97/100–107, `38;5;n`) are stored as **indexes** (`TerminalColor.FromPalette`) and resolved through the active theme's palette at render time (`Resolve(palette)`). Don't bake RGB at parse time. Truecolor stays RGB.
+
+**Threading**
+- The read thread mutates `TerminalBuffer` while the UI thread renders. Any UI-thread read of the buffer must hold `session.SyncRoot` (same object as `TerminalBuffer.SyncRoot`). The renderer copies the viewport under the lock (`CopyViewport`) and draws outside it.
+- Session events (title, cwd, bell, notifications, Redraw, OutputReceived) are raised **outside** the lock. Never call `Dispatcher.Invoke` while holding it.
+
+**Rendering**
+- Non-ASCII glyphs (icons, emoji, CJK, anything with `Combining`) are drawn individually at their grid column (fallback fonts have different advance widths). ASCII is batched into runs.
+- Terminal fonts go through `TerminalFontResolver.Resolve`: configured font → monospace fallback → installed Nerd Font (Mono preferred) → Segoe UI Symbol/Emoji. Fonts may be per-user installs (`%LOCALAPPDATA%\Microsoft\Windows\Fonts`), so don't check `C:\Windows\Fonts` only.
+
+## 5. Safety rules
+
+- **Never touch the user's real data** in tests or experiments: `%LOCALAPPDATA%\cmux\` (settings, sessions, logs, `cmux.env`). Use temp directories via the services' injectable storage paths.
+- **Never connect to, stop, or replace the user's running `cmux-daemon.exe` / `cmuxw.exe`** without explicit permission: stopping them closes the user's shells. Tests must use unique random pipe names and in-process servers.
+- **Secrets:** the Teams webhook URL lives in `%LOCALAPPDATA%\cmux\cmux.env` (`CMUX_TEAMS_WEBHOOK_URL=`) and/or the user environment variable of the same name. Anyone with it can post to the user's Teams. Never print, log, commit, or paste it (including in test output, commit messages, PR text). Tests must never send real HTTP requests. Use a fake `HttpMessageHandler`. `.gitignore` blocks `*.env`.
+- Don't push, open PRs, or install over the user's copy unless asked.
+
+## 6. Testing conventions
+
+- xUnit + FluentAssertions; match the style of existing tests. One behaviour per test; name `Thing_Condition_Expected`.
+- **Assert correct behaviour** (what xterm / Windows Terminal does), not what the code currently does.
+- A real bug you won't fix now: keep the failing test, tag `[Trait("Status", "KnownBug")]`, add a one-line comment saying what's wrong and where. When you fix it, remove the trait.
+- Real-shell tests: `[Trait("Category", "Live")]` and return early unless `CMUX_LIVE_TESTS=1`.
+- Terminal tests can drive a `TerminalSession` without a process: `session.FeedOutput(Encoding.UTF8.GetBytes("..."))`, then inspect `session.Buffer`. Write ESC as `\u001b` in C# literals (`"\x1b7"` parses as `\x1b7` = U+01B7).
+- Feed realistic output split at every byte boundary when testing the parser (ConPTY chunks arbitrarily).
+- UI tests: use the STA helper (`tests/Cmux.UiTests/Sta.cs`) and `TerminalHarness` (offscreen `RenderTargetBitmap`).
+- Every bug fix comes with a test that fails before and passes after.
+
+## 7. Code conventions
+
+- Match surrounding code: naming, comment density, file-scoped namespaces, `var` usage, expression-bodied members.
+- Comments explain *why* (protocol quirks, ConPTY behaviour), not *what*.
+- Keep `dotnet build` warning-free; don't suppress warnings to get there.
+- Repo stores LF line endings (git normalises; working copies may be CRLF). Don't mass-reformat files.
+
+## 8. Git workflow
+
+- Remotes: `origin` = `TalRemez/cmux_windows` (this fork), `upstream` = `mkurman/cmux-windows`.
+- Branches: `main` mirrors upstream (don't commit fixes there). Work goes on `fixes` or a feature branch off it.
+- Commit messages: imperative summary line, body explaining why. End with the co-author trailer your harness specifies.
+- **Parallel agents:** give each agent its own `git worktree` (`git worktree add ../cmux-wt-<name> -b swarm-<name> fixes`) and a disjoint set of files it owns. Parallel `dotnet build`s in one folder fight over `obj/`. Merge branches into `fixes` one at a time and run the full gate after each merge. Cross-agent API changes go through the coordinator.
+
+## 9. Debugging recipes
+
+- **What did the shell actually send?** Use the live repro test (`tests/Cmux.Tests/LiveShellRepro.cs`, `CMUX_LIVE_TESTS=1`). It dumps screen text, per-cell colours, and writes raw ConPTY bytes to `%TEMP%\cmux-raw.bin` (`od -c` it). Set `CMUX_REPRO_CMD` / `CMUX_REPRO_WAIT` (ms) to change the shell/wait.
+- **What does the window look like?** Capture the `cmuxw` window with `PrintWindow` (PowerShell + `user32.dll` `GetWindowRect`/`PrintWindow`, `SetProcessDPIAware` first) to a PNG and look at it. Crop and zoom regions to inspect cells.
+- **Daemon issues:** `%LOCALAPPDATA%\cmux\daemon-debug.log`. Transcripts at session close: `%LOCALAPPDATA%\cmux\logs\terminal\<date>\`. An empty transcript means the buffer was empty, i.e. output never reached the emulator.
+- **Swallowed exceptions:** `TerminalSession` catches parser exceptions per chunk and `TerminalControl` catches render exceptions (`RenderFailures` counter, `Debug.WriteLine`). Attach a `TraceListener` in tests to surface them.
+- **Compare against the original code:** `git worktree add ../cmux-orig <commit>` and run the same test there.
+
+## 10. Definition of done
+
+1. `dotnet build Cmux.sln` succeeds with no warnings.
+2. `dotnet test tests/Cmux.Tests --filter "Category!=Live&Status!=KnownBug"` and `dotnet test tests/Cmux.UiTests` are fully green.
+3. New behaviour and fixed bugs have tests; fixed `KnownBug` tests have their trait removed.
+4. No secrets, user data, or machine-specific paths in the diff.
+5. README.md / AGENTS.md updated if you changed install steps, commands, file locations, or an invariant above.
