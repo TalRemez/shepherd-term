@@ -529,30 +529,12 @@ public sealed class TerminalSession : IDisposable
     }
 
     /// <summary>
-    /// Wires ESC dispatch. Escapes with intermediates (ESC ( 0, ESC # 8) need the intermediate
-    /// bytes, which newer VtParser versions report via OnEscSequence(intermediates, final).
+    /// Wires ESC dispatch. OnEscSequence fires for every escape, with intermediates
+    /// (e.g. "(" for ESC ( 0, "#" for ESC # 8) so they aren't mistaken for the bare final.
     /// </summary>
     private void WireEscDispatch()
     {
-        // TODO(merge): OnEscSequence — once VtParser exposes it, replace this reflection with
-        //   _parser.OnEscSequence = (intermediates, final) => HandleEscSequence(intermediates, (char)final);
-        // and drop the OnEscDispatch fallback (OnEscSequence also fires for plain escapes).
-        var escSequence = typeof(VtParser).GetProperty("OnEscSequence");
-        if (escSequence != null && escSequence.PropertyType == typeof(Action<string, byte>))
-        {
-            escSequence.SetValue(_parser, (Action<string, byte>)((intermediates, final) => HandleEscSequence(intermediates, (char)final)));
-            return;
-        }
-
-        // Older parser: OnEscDispatch fires for every escape with only the final byte; the
-        // collected intermediates are still in the parser's private buffer at that point.
-        var intermediatesField = typeof(VtParser).GetField("_intermediates",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        _parser.OnEscDispatch = b =>
-        {
-            string intermediates = intermediatesField?.GetValue(_parser)?.ToString() ?? "";
-            HandleEscSequence(intermediates, (char)b);
-        };
+        _parser.OnEscSequence = (intermediates, final) => HandleEscSequence(intermediates, (char)final);
     }
 
     /// <summary>
