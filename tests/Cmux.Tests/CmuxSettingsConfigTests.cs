@@ -1,0 +1,181 @@
+using System.Text.Json;
+using Cmux.Core.Config;
+using FluentAssertions;
+using Xunit;
+
+namespace Cmux.Tests;
+
+/// <summary>
+/// SettingsService.Load/Save/Reset are hard-wired to %LOCALAPPDATA%\cmux\settings.json (static readonly,
+/// cannot be redirected), so they are NOT called. Load() is exactly
+/// "Deserialize(json, JsonOptions) ?? new(), catch => new()", which is mirrored here with the service's
+/// own JsonOptions to test how settings files of various shapes are interpreted.
+/// </summary>
+public class CmuxSettingsConfigTests
+{
+    private static JsonSerializerOptions Options =>
+        Priv.GetStaticField<JsonSerializerOptions>(typeof(SettingsService), "JsonOptions");
+
+    /// <summary>Mirror of SettingsService.Load() for a given file content.</summary>
+    private static CmuxSettings LoadLike(string json)
+    {
+        try { return JsonSerializer.Deserialize<CmuxSettings>(json, Options) ?? new CmuxSettings(); }
+        catch { return new CmuxSettings(); }
+    }
+
+    [Fact]
+    public void Defaults_Appearance()
+    {
+        var s = new CmuxSettings();
+        s.FontFamily.Should().Be("Cascadia Code");
+        s.FontSize.Should().Be(14);
+        s.ThemeName.Should().Be("Default Dark");
+        s.Opacity.Should().Be(1.0);
+        s.CursorStyle.Should().Be("bar");
+        s.CursorBlink.Should().BeTrue();
+        s.LineHeight.Should().Be(1.0);
+        s.UseCustomTerminalColors.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Defaults_TerminalAndBehavior()
+    {
+        var s = new CmuxSettings();
+        s.ScrollbackLines.Should().Be(10_000);
+        s.BracketedPaste.Should().BeTrue();
+        s.RestoreSessionOnStartup.Should().BeTrue();
+        s.AutoSaveIntervalSeconds.Should().BeGreaterThan(0);
+        s.CommandLogRetentionDays.Should().Be(90);
+        s.TranscriptRetentionDays.Should().Be(90);
+        s.WordSeparators.Should().Contain(" ").And.Contain("\t");
+        s.ShellProfiles.Should().BeEmpty();
+        s.KeyBindings.Should().BeEmpty();
+        s.Agent.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void Defaults_Agent()
+    {
+        var a = new CmuxSettings().Agent;
+        a.Enabled.Should().BeFalse();
+        a.ActiveProvider.Should().Be("openai");
+        a.OpenAi.ApiKeySecretName.Should().Be("agent.openai.apiKey");
+        a.Anthropic.ApiKeySecretName.Should().Be("agent.anthropic.apiKey");
+        a.CompactThresholdPercent.Should().BeInRange(1, 100);
+        a.KeepRecentMessagesOnCompaction.Should().BeLessThan(a.MaxContextMessages);
+    }
+
+    [Fact]
+    public void Defaults_CollectionsAreNotShared()
+    {
+        var a = new CmuxSettings();
+        var b = new CmuxSettings();
+        a.KeyBindings["x"] = "y";
+        a.RecentDirectories.Add("c:\\");
+        b.KeyBindings.Should().BeEmpty();
+        b.RecentDirectories.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ShellProfile_Defaults()
+    {
+        var p = new ShellProfile();
+        p.Id.Should().NotBeNullOrEmpty();
+        p.Name.Should().Be("Default");
+        p.IsDefault.Should().BeFalse();
+        p.ThemeOverride.Should().BeNull();
+    }
+
+    [Fact]
+    public void Json_RoundTrip_PreservesEverything()
+    {
+        var s = new CmuxSettings
+        {
+            FontFamily = "JetBrains Mono",
+            FontSize = 17,
+            Opacity = 0.85,
+            ThemeName = "Nord",
+            WordSeparators = " \t\"'`",
+            KeyBindings = { ["Ctrl+K"] = "clear" },
+            ShellProfiles = { new ShellProfile { Name = "pwsh", Environment = { ["A"] = "1" }, IsDefault = true } },
+            Agent = { Enabled = true, McpServers = { new AgentMcpServerConfig { Name = "fs" } } },
+        };
+        var json = JsonSerializer.Serialize(s, Options);
+        var back = JsonSerializer.Deserialize<CmuxSettings>(json, Options)!;
+        back.Should().BeEquivalentTo(s);
+    }
+
+    [Fact]
+    public void Json_UsesCamelCaseAndIsIndented()
+    {
+        var json = JsonSerializer.Serialize(new CmuxSettings(), Options);
+        json.Should().Contain("\"fontFamily\"").And.Contain("\"scrollbackLines\"").And.Contain("\n");
+        json.Should().NotContain("\"FontFamily\"");
+    }
+
+    [Fact]
+    public void Load_PartialJson_KeepsDefaultsForMissing()
+    {
+        var s = LoadLike("{\"fontSize\": 20, \"agent\": {\"enabled\": true}}");
+        s.FontSize.Should().Be(20);
+        s.FontFamily.Should().Be("Cascadia Code");
+        s.Agent.Enabled.Should().BeTrue();
+        s.Agent.OpenAi.Model.Should().Be("gpt-4o-mini");
+    }
+
+    [Fact]
+    public void Load_UnknownKeys_Ignored()
+    {
+        LoadLike("{\"fontSize\": 20, \"removedSetting\": {\"x\": [1,2]}}").FontSize.Should().Be(20);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("{")]
+    [InlineData("not json")]
+    [InlineData("[1,2,3]")]
+    public void Load_Corrupt_ReturnsDefaults(string json)
+    {
+        LoadLike(json).Should().BeEquivalentTo(new CmuxSettings(), o => o.Excluding(x => x.ShellProfiles));
+    }
+
+    [Fact]
+    public void Load_JsonNull_ReturnsDefaults()
+    {
+        LoadLike("null").FontSize.Should().Be(14);
+    }
+
+    [Fact]
+    public void Load_ExplicitNullCollection_BecomesNull()
+    {
+        // Characterization: "keyBindings": null overrides the default empty dictionary with null.
+        LoadLike("{\"keyBindings\": null}").KeyBindings.Should().BeNull();
+    }
+
+    [Fact]
+    [Trait("Status", "KnownBug")]
+    public void Load_NumberWrittenAsString_DoesNotDiscardAllSettings()
+    {
+        // BUG: JsonOptions lacks NumberHandling.AllowReadingFromString; a single "fontSize": "16" makes Load()
+        // throw and silently reset EVERY setting (theme, profiles, keybindings, API config) to defaults.
+        var s = LoadLike("{\"themeName\": \"Nord\", \"fontSize\": \"16\"}");
+        s.ThemeName.Should().Be("Nord");
+    }
+
+    [Fact]
+    [Trait("Status", "KnownBug")]
+    public void Load_TrailingCommaOrComment_DoesNotDiscardAllSettings()
+    {
+        // BUG: hand-edited settings.json with a trailing comma or // comment resets ALL settings to defaults
+        // (JsonOptions has no AllowTrailingCommas / ReadCommentHandling.Skip).
+        var s = LoadLike("{\n  // my theme\n  \"themeName\": \"Nord\",\n}");
+        s.ThemeName.Should().Be("Nord");
+    }
+
+    [Fact]
+    public void Load_PascalCaseKeys_AreIgnored()
+    {
+        // Characterization: property matching is case-sensitive camelCase.
+        LoadLike("{\"FontSize\": 30}").FontSize.Should().Be(14);
+    }
+}
