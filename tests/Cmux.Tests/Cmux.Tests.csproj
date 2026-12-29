@@ -9,6 +9,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Cmux.Core\Cmux.Core.csproj" />
+    <ProjectReference Include="..\..\src\Cmux.Cli\Cmux.Cli.csproj" />
+    <ProjectReference Include="..\..\src\Cmux.Daemon\Cmux.Daemon.csproj" />
   </ItemGroup>
 
   <ItemGroup>
