@@ -73,6 +73,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         daemon.SessionExited += OnDaemonSessionExited;
         daemon.BellReceived += OnDaemonBellReceived;
         daemon.Disconnected += OnDaemonDisconnected;
+        daemon.Detached += OnDaemonDetached;
 
         // Start terminal sessions for all leaf nodes
         foreach (var leaf in _rootNode.GetLeaves())
@@ -136,9 +137,9 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
 
     private void OnDaemonDisconnected()
     {
-        // The client also raises Disconnected when the app itself disposes it on exit; spawning
-        // replacement local shells then would just leak short-lived processes.
-        if (_disposed || App.IsShuttingDown)
+        // DaemonClient only raises Disconnected for unexpected loss (never for its own Dispose on
+        // app exit), so this is a real daemon crash/kill.
+        if (_disposed)
             return;
 
         // Daemon died — fall back all daemon sessions to local ConPTY
@@ -167,6 +168,20 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         }
 
         ClearDaemonPanes();
+    }
+
+    private void OnDaemonDetached(string paneId)
+    {
+        // Another cmux window attached this pane and took it over: stop driving it from here.
+        if (_disposed || !RemoveDaemonPane(paneId)) return;
+        if (!_sessions.TryGetValue(paneId, out var session)) return;
+
+        DaemonLog($"[DaemonDetached] {paneId} taken over by another client");
+        session.DaemonWrite = static _ => Task.CompletedTask; // swallow input: no local shell, no daemon
+        session.DaemonResize = static (_, _) => Task.CompletedTask;
+        const string notice = "[cmux] This pane was opened in another cmux window and is detached here.";
+        session.FeedOutput(System.Text.Encoding.UTF8.GetBytes(
+            "\r\n" + (char)27 + "[33m" + notice + (char)27 + "[0m\r\n"));
     }
 
     public TerminalSession? GetSession(string paneId)
@@ -675,6 +690,11 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         daemon.SessionExited -= OnDaemonSessionExited;
         daemon.BellReceived -= OnDaemonBellReceived;
         daemon.Disconnected -= OnDaemonDisconnected;
+        daemon.Detached -= OnDaemonDetached;
+
+        // Release pane ownership on the daemon without killing the shells (they persist).
+        foreach (var paneId in SnapshotDaemonPanes())
+            daemon.DetachSession(paneId);
 
         foreach (var session in _sessions.Values)
             session.Dispose();

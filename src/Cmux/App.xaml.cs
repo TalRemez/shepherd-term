@@ -49,21 +49,16 @@ public partial class App : Application
 
         // Daemon connect: try existing daemon first, then start one if needed.
         // Sessions wait for this task before deciding local vs daemon mode.
+        // Connects to a running daemon (or starts one) and applies the version policy: an outdated
+        // daemon with no live sessions is shut down and replaced by the current exe; an outdated
+        // daemon with live sessions is kept (DaemonClient.IsDaemonOutdated / StatusMessage).
         DaemonConnectTask = Task.Run(() =>
         {
-            DaemonLog("[App] Phase 1: Quick daemon check (300ms)...");
-            if (DaemonClient.TryConnect(300))
-            {
-                DaemonLog("[App] Phase 1: Daemon connected!");
-                DaemonClient.RaiseConnected();
-                return true;
-            }
-            DaemonLog("[App] Phase 1: Daemon not available, starting daemon...");
-
-            var connected = DaemonClient.StartDaemonAndConnect();
+            DaemonLog("[App] Connecting to daemon...");
+            var connected = DaemonClient.ConnectOrStartDaemon(300);
             DaemonLog(connected
-                ? "[App] Phase 2: Daemon started and connected"
-                : "[App] Phase 2: Daemon failed to start");
+                ? $"[App] Daemon connected (outdated={DaemonClient.IsDaemonOutdated}, legacy={DaemonClient.IsLegacyDaemon})"
+                : "[App] Daemon unavailable; sessions will run locally");
             if (connected) DaemonClient.RaiseConnected();
             return connected;
         });
@@ -85,6 +80,8 @@ public partial class App : Application
     {
         IsShuttingDown = true;
         _pipeServer?.Dispose();
+        // Intentional dispose: DaemonClient does not raise Disconnected, so no local fallback
+        // shells are spawned during shutdown.
         DaemonClient.Dispose();
         AgentRuntime.Dispose();
         base.OnExit(e);

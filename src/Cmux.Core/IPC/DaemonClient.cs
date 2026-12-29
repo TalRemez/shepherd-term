@@ -1,122 +1,342 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
+using Microsoft.Win32.SafeHandles;
 
 namespace Cmux.Core.IPC;
 
+/// <summary>
+/// Client side of the cmux-daemon pipe protocol (see <see cref="DaemonMessageTypes"/>).
+///
+/// <list type="bullet">
+/// <item>All outgoing messages go through one channel drained by a single writer task, so the pipe
+/// is never written concurrently and input ordering is preserved.</item>
+/// <item>Input writes and resizes are fire-and-forget; consecutive queued writes to the same pane are
+/// coalesced into one message.</item>
+/// <item>Requests carry an id; responses are matched by id. Late responses (after a timeout) are dropped.
+/// Legacy (v1) daemons that do not echo ids are matched FIFO, which is exact because they answer every
+/// line in order.</item>
+/// <item>An intentional <see cref="Dispose"/> does not raise <see cref="Disconnected"/>.</item>
+/// </list>
+/// </summary>
 public sealed class DaemonClient : IDisposable
 {
-    private const string PipeName = "cmux-daemon";
-    private NamedPipeClientStream? _pipe;
-    private StreamReader? _reader;
-    private volatile bool _connected; // set after pipe + reader are ready
-    private CancellationTokenSource? _listenCts;
+    private const int MaxCoalescedWriteBytes = 64 * 1024;
+    private const int MaxBatchBytes = 1024 * 1024;
+
+    private enum ProtocolMode { Unknown, Legacy, Modern }
+
+    private sealed class Outgoing
+    {
+        public required DaemonRequest Request;
+        public byte[]? WriteData; // non-null => SESSION_WRITE payload (coalescable)
+    }
+
+    private sealed class Connection(NamedPipeClientStream pipe)
+    {
+        public readonly NamedPipeClientStream Pipe = pipe;
+        public readonly Channel<Outgoing> Outbox = Channel.CreateUnbounded<Outgoing>(
+            new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+        public readonly ConcurrentDictionary<long, TaskCompletionSource<DaemonResponse?>> Pending = new();
+        /// <summary>Ids (0 = no waiter) of lines sent while the daemon may answer untagged, in send order.</summary>
+        public readonly ConcurrentQueue<long> UntaggedFifo = new();
+        public readonly CancellationTokenSource Cts = new();
+        public volatile ProtocolMode Mode = ProtocolMode.Unknown;
+        public volatile bool Intentional;
+        public int Lost;
+        public Task WriterTask = Task.CompletedTask;
+    }
+
+    private readonly object _connLock = new();
+    private Connection? _conn;
+    private volatile bool _connected; // handshake done
     private volatile bool _disposed;
+    private long _nextId;
+    private readonly ConcurrentDictionary<string, byte> _attachedPanes = new(StringComparer.Ordinal);
 
-    // Synchronization: only one request at a time, listen loop feeds response back via TCS
-    private readonly SemaphoreSlim _requestLock = new(1, 1);
-    private TaskCompletionSource<DaemonResponse?>? _pendingResponse;
+    private long _droppedResponses;
+    private long _timedOutRequests;
+    private long _malformedLines;
+    private long _writeLinesSent;
 
-    public bool IsConnected => _pipe?.IsConnected == true && _connected;
+    public DaemonClient() : this(DaemonProtocol.DefaultPipeName) { }
+
+    public DaemonClient(string pipeName)
+    {
+        PipeName = pipeName;
+    }
+
+    public string PipeName { get; }
+
+    /// <summary>Default timeout for request/response round trips.</summary>
+    public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromSeconds(3);
+
+    /// <summary>Timeout for SESSION_SNAPSHOT (large payloads).</summary>
+    public TimeSpan SnapshotTimeout { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>Timeout for the HELLO handshake on connect.</summary>
+    public TimeSpan HandshakeTimeout { get; set; } = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// Returns the build id of the daemon exe this app would launch (null = unknown, compare protocol
+    /// version only). Overridable for tests.
+    /// </summary>
+    public Func<string?> ExpectedBuildIdProvider { get; set; } = DefaultExpectedBuildId;
+
+    /// <summary>
+    /// Launches the daemon process. Returns the process (or null on failure). Overridable for tests,
+    /// which must never start a real daemon.
+    /// </summary>
+    public Func<Process?>? DaemonLauncher { get; set; }
+
+    public bool IsConnected => _connected && _conn is { } c && c.Pipe.IsConnected;
+
+    /// <summary>HELLO info of the connected daemon; null when disconnected or for a legacy daemon.</summary>
+    public DaemonHelloInfo? DaemonInfo { get; private set; }
+
+    /// <summary>True when the connected daemon does not speak protocol v2 (no ids, replies to writes).</summary>
+    public bool IsLegacyDaemon => _conn?.Mode == ProtocolMode.Legacy;
+
+    /// <summary>True when the connected daemon runs different code than the one shipped with this app.</summary>
+    public bool IsDaemonOutdated { get; private set; }
+
+    /// <summary>Human-readable status for the UI (e.g. status bar tooltip); null when all is well.</summary>
+    public string? StatusMessage { get; private set; }
+
+    public long DroppedResponseCount => Interlocked.Read(ref _droppedResponses);
+    public long TimedOutRequestCount => Interlocked.Read(ref _timedOutRequests);
+    public long MalformedLineCount => Interlocked.Read(ref _malformedLines);
+    /// <summary>Number of SESSION_WRITE lines put on the wire (after coalescing).</summary>
+    public long WriteLinesSent => Interlocked.Read(ref _writeLinesSent);
+
+    /// <summary>Panes this client has attached (dedupe guard).</summary>
+    public IReadOnlyCollection<string> AttachedPanes => _attachedPanes.Keys.ToList();
 
     public event Action<string, byte[]>? RawOutputReceived;  // paneId, VT bytes
     public event Action<string, int>? SessionExited;          // paneId, exitCode
     public event Action<string, string>? TitleChanged;        // paneId, title
     public event Action<string, string>? CwdChanged;          // paneId, directory
     public event Action<string>? BellReceived;                // paneId
+    /// <summary>Another client attached to this pane; it no longer receives our input or sends us output.</summary>
+    public event Action<string>? Detached;                    // paneId
     public event Action? Connected;
+    /// <summary>Raised when the connection is lost unexpectedly. Never raised by <see cref="Dispose"/>.</summary>
     public event Action? Disconnected;
+    public event Action? StatusChanged;
+
+    /// <summary>Test/diagnostic override for <see cref="LogDaemon"/>.</summary>
+    public static Action<string>? LogOverride { get; set; }
+
+    // ───────────────────────────── Connect / handshake ─────────────────────────────
 
     /// <summary>
-    /// Tries to connect to the daemon pipe synchronously.
-    /// Must be called from a background thread (not the UI thread).
-    /// Returns true if connected.
+    /// Connects to the daemon pipe and performs the HELLO handshake. Blocking; call from a
+    /// background thread. Returns true if connected.
     /// </summary>
     public bool TryConnect(int timeoutMs = 300)
     {
+        if (_disposed) return false;
         if (IsConnected) return true;
 
+        NamedPipeClientStream? pipe = null;
         try
         {
-            // Use PipeOptions.Asynchronous (overlapped I/O) so that reads and writes
-            // can proceed concurrently on the same handle. With PipeOptions.None, Windows
-            // serializes all I/O on non-overlapped handles — the listen loop's blocking
-            // Read prevents WriteToPipe from completing, causing a deadlock.
-            var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
-            LogDaemon($"[Connect] Calling pipe.Connect({timeoutMs})...");
+            // Asynchronous (overlapped) so the reader and writer can use the handle concurrently.
+            pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            LogDaemon($"[Connect] Connecting to {PipeName} ({timeoutMs}ms)...");
             pipe.Connect(timeoutMs);
-            LogDaemon($"[Connect] pipe.Connect returned OK, IsConnected={pipe.IsConnected}");
-
-            _pipe = pipe;
-            _reader = new StreamReader(_pipe, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
-            _connected = true;
-            StartListening();
-            LogDaemon("[Connect] Pipe connected, reader ready.");
-            return true;
-        }
-        catch (TimeoutException)
-        {
-            LogDaemon($"[Connect] Timeout after {timeoutMs}ms");
-            return false;
         }
         catch (Exception ex)
         {
-            LogDaemon($"[Connect] Error: {ex.GetType().Name}: {ex.Message}");
+            LogDaemon($"[Connect] {ex.GetType().Name}: {ex.Message}");
+            pipe?.Dispose();
             return false;
         }
+
+        var c = new Connection(pipe);
+        lock (_connLock)
+        {
+            if (_disposed) { pipe.Dispose(); return false; }
+            _conn = c;
+        }
+        c.WriterTask = Task.Run(() => WriterLoopAsync(c));
+        var thread = new Thread(() => ListenLoop(c)) { IsBackground = true, Name = "DaemonClient-Listen" };
+        thread.Start();
+
+        DaemonResponse? hello;
+        try
+        {
+            hello = SendRequestCoreAsync(c, new DaemonRequest { Type = DaemonMessageTypes.Hello }, HandshakeTimeout)
+                .GetAwaiter().GetResult();
+        }
+        catch { hello = null; }
+
+        if (hello == null)
+        {
+            LogDaemon("[Connect] Handshake got no response; closing.");
+            CloseConnection(c, intentional: true);
+            return false;
+        }
+
+        DaemonHelloInfo? info = null;
+        if (c.Mode == ProtocolMode.Modern && hello.Success && hello.Data != null)
+        {
+            try { info = JsonSerializer.Deserialize<DaemonHelloInfo>(hello.Data); } catch { }
+        }
+
+        DaemonInfo = info;
+        string? expected = null;
+        try { expected = ExpectedBuildIdProvider(); } catch { }
+        SetOutdated(DaemonVersionPolicy.IsOutdated(info, expected));
+        _connected = true;
+        LogDaemon(info != null
+            ? $"[Connect] Connected: protocol={info.ProtocolVersion} version={info.Version} build={info.BuildId} expected={expected ?? "?"} pid={info.ProcessId} sessions={info.LiveSessions} clients={info.Clients}"
+            : "[Connect] Connected to LEGACY daemon (no HELLO support)");
+        return true;
     }
 
     /// <summary>Fires the Connected event. Call after TryConnect succeeds.</summary>
     public void RaiseConnected() => Connected?.Invoke();
 
     /// <summary>
-    /// Starts the daemon process and waits for it to become available.
-    /// Must be called from a background thread.
+    /// Full startup path: connect to a running daemon (or start one), then apply the version policy:
+    /// an outdated idle daemon is shut down and replaced; an outdated busy one is kept and flagged.
+    /// Blocking; call from a background thread.
+    /// </summary>
+    public bool ConnectOrStartDaemon(int quickTimeoutMs = 300)
+    {
+        if (!TryConnect(quickTimeoutMs))
+            return StartDaemonAndConnect();
+
+        var decision = EvaluateVersionDecision();
+        LogDaemon($"[Connect] Version decision: {decision}");
+        if (decision != DaemonVersionDecision.Restart)
+            return true;
+
+        if (RestartDaemon())
+            return true;
+
+        // Restart failed: use whatever is reachable.
+        return IsConnected || TryConnect(1000) || StartDaemonAndConnect();
+    }
+
+    /// <summary>Applies <see cref="DaemonVersionPolicy"/> to the current connection.</summary>
+    public DaemonVersionDecision EvaluateVersionDecision()
+    {
+        if (!IsConnected) return DaemonVersionDecision.Compatible;
+        string? expected = null;
+        try { expected = ExpectedBuildIdProvider(); } catch { }
+
+        var info = DaemonInfo;
+        int live, others;
+        if (info != null)
+        {
+            live = info.LiveSessions;
+            others = Math.Max(0, info.Clients - 1);
+        }
+        else
+        {
+            var sessions = ListSessionsAsync().GetAwaiter().GetResult();
+            live = sessions.Count(s => s.IsRunning);
+            others = 0; // unknown for legacy daemons
+        }
+        return DaemonVersionPolicy.Decide(info, expected, live, others);
+    }
+
+    /// <summary>
+    /// Shuts down the connected (idle) daemon and starts the current exe. Blocking.
+    /// </summary>
+    public bool RestartDaemon()
+    {
+        var c = _conn;
+        if (c == null || !IsConnected) return false;
+
+        int? pid = GetServerProcessId(c.Pipe) ?? DaemonInfo?.ProcessId;
+        bool ownProcess = pid == Environment.ProcessId;
+
+        if (c.Mode == ProtocolMode.Modern)
+        {
+            // Mark intentional first: the daemon closes the pipe right after acknowledging.
+            c.Intentional = true;
+            var resp = SendRequestAsync(new DaemonRequest { Type = DaemonMessageTypes.Shutdown }).GetAwaiter().GetResult();
+            if (resp?.Success != true)
+            {
+                c.Intentional = false;
+                LogDaemon($"[Restart] Daemon refused shutdown: {resp?.Error ?? "(no response)"}");
+                return false;
+            }
+            CloseConnection(c, intentional: true);
+        }
+        else
+        {
+            // Legacy daemons have no SHUTDOWN; terminate the exact pipe server process.
+            if (pid == null || ownProcess) return false;
+            CloseConnection(c, intentional: true);
+            try
+            {
+                using var p = Process.GetProcessById(pid.Value);
+                if (!string.Equals(p.ProcessName, "cmux-daemon", StringComparison.OrdinalIgnoreCase))
+                {
+                    LogDaemon($"[Restart] Pipe server pid {pid} is '{p.ProcessName}', not killing");
+                    return false;
+                }
+                LogDaemon($"[Restart] Killing legacy daemon pid {pid}");
+                p.Kill();
+            }
+            catch (Exception ex)
+            {
+                LogDaemon($"[Restart] Kill failed: {ex.Message}");
+            }
+        }
+
+        if (pid != null && !ownProcess)
+        {
+            try
+            {
+                using var p = Process.GetProcessById(pid.Value);
+                p.WaitForExit(5000);
+            }
+            catch { /* already gone */ }
+        }
+
+        return StartDaemonAndConnect();
+    }
+
+    /// <summary>
+    /// Starts the daemon process and waits for it to become available. Blocking.
     /// </summary>
     public bool StartDaemonAndConnect(int maxRetries = 20, int retryDelayMs = 500)
     {
+        if (_disposed) return false;
         try
         {
-            var exePath = FindDaemonExecutable();
-            LogDaemon($"[TryStart] FindDaemonExecutable: {exePath ?? "(null)"}");
-            if (exePath == null) return false;
-
-            var psi = new ProcessStartInfo
-            {
-                FileName = exePath,
-                CreateNoWindow = true,
-                UseShellExecute = false,
-                WindowStyle = ProcessWindowStyle.Hidden,
-            };
-
-            var proc = Process.Start(psi);
-            LogDaemon($"[TryStart] Process.Start: pid={proc?.Id}, exited={proc?.HasExited}");
-
+            var proc = DaemonLauncher != null ? DaemonLauncher() : LaunchDaemonProcess();
             if (proc == null)
             {
-                LogDaemon("[TryStart] Process.Start returned null");
+                LogDaemon("[TryStart] Launch failed");
                 return false;
             }
 
-            // Retry connecting until daemon is ready
             for (int attempt = 0; attempt < maxRetries; attempt++)
             {
-                // Try connecting first, then sleep (daemon might be ready already)
                 if (TryConnect(1000))
                 {
                     LogDaemon($"[TryStart] Connected on attempt {attempt + 1}");
                     return true;
                 }
 
-                // Check if daemon process crashed
                 if (proc.HasExited)
                 {
+                    // The new process may have exited because an old instance still held the
+                    // mutex; one more connect attempt covers "someone else started it".
                     LogDaemon($"[TryStart] Daemon process exited with code {proc.ExitCode}");
-                    return false;
+                    return TryConnect(500);
                 }
 
-                LogDaemon($"[TryStart] Attempt {attempt + 1}/{maxRetries} — not yet connectable, waiting {retryDelayMs}ms...");
                 Thread.Sleep(retryDelayMs);
             }
 
@@ -130,16 +350,45 @@ public sealed class DaemonClient : IDisposable
         }
     }
 
-    private static string? FindDaemonExecutable()
+    private Process? LaunchDaemonProcess()
+    {
+        var exePath = FindDaemonExecutable();
+        LogDaemon($"[TryStart] FindDaemonExecutable: {exePath ?? "(null)"}");
+        if (exePath == null) return null;
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = exePath,
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            WindowStyle = ProcessWindowStyle.Hidden,
+        };
+        if (PipeName != DaemonProtocol.DefaultPipeName)
+        {
+            psi.ArgumentList.Add("--pipe");
+            psi.ArgumentList.Add(PipeName);
+        }
+
+        var proc = Process.Start(psi);
+        LogDaemon($"[TryStart] Process.Start: pid={proc?.Id}");
+        return proc;
+    }
+
+    private static string? DefaultExpectedBuildId()
+    {
+        var exe = FindDaemonExecutable();
+        return exe == null ? null : DaemonBuildInfo.ComputeBuildId(Path.GetDirectoryName(exe));
+    }
+
+    public static string? FindDaemonExecutable()
     {
         var appDir = AppContext.BaseDirectory;
-        LogDaemon($"[FindDaemon] AppContext.BaseDirectory: {appDir}");
 
-        // 1. Look next to the current executable (deployed/published scenario)
+        // 1. Next to the current executable (deployed/published scenario)
         var candidate = Path.Combine(appDir, "cmux-daemon.exe");
         if (File.Exists(candidate)) return candidate;
 
-        // 2. Look in sibling project build output (dev build scenario)
+        // 2. Sibling project build output (dev build scenario)
         //    appDir is e.g. .../src/Cmux/bin/Debug/net10.0-windows10.0.17763.0/
         //    daemon is at   .../src/Cmux.Daemon/bin/Debug/net10.0-windows/cmux-daemon.exe
         try
@@ -147,8 +396,6 @@ public sealed class DaemonClient : IDisposable
             var dir = new DirectoryInfo(appDir);
             while (dir != null && !string.Equals(dir.Name, "src", StringComparison.OrdinalIgnoreCase))
                 dir = dir.Parent;
-
-            LogDaemon($"[FindDaemon] Traversed to src dir: {dir?.FullName ?? "(null)"}");
 
             if (dir != null)
             {
@@ -179,90 +426,225 @@ public sealed class DaemonClient : IDisposable
         return null;
     }
 
-    private void StartListening()
-    {
-        _listenCts = new CancellationTokenSource();
-        // Use a dedicated background thread for reading — not Task.Run —
-        // because ReadLine blocks the calling thread.
-        var thread = new Thread(() => ListenLoop(_listenCts.Token))
-        {
-            IsBackground = true,
-            Name = "DaemonClient-Listen",
-        };
-        thread.Start();
-    }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint serverProcessId);
 
-    private void ListenLoop(CancellationToken ct)
+    private static int? GetServerProcessId(NamedPipeClientStream pipe)
     {
         try
         {
-            while (!ct.IsCancellationRequested && _reader != null)
-            {
-                var line = _reader.ReadLine();
-                if (line == null) break;
-
-                // Try to parse as a DaemonResponse first (if a request is pending)
-                if (_pendingResponse != null)
-                {
-                    try
-                    {
-                        var response = JsonSerializer.Deserialize<DaemonResponse>(line);
-                        if (response != null && _pendingResponse != null)
-                        {
-                            // Responses have Success property; events have Type property
-                            // Check if this looks like a response (has Success field)
-                            if (line.Contains("\"Success\"", StringComparison.OrdinalIgnoreCase))
-                            {
-                                var tcs = _pendingResponse;
-                                _pendingResponse = null;
-                                tcs.TrySetResult(response);
-                                continue;
-                            }
-                        }
-                    }
-                    catch { }
-                }
-
-                // Try as event
-                try
-                {
-                    var evt = JsonSerializer.Deserialize<DaemonEvent>(line);
-                    if (evt != null && !string.IsNullOrEmpty(evt.Type))
-                    {
-                        DispatchEvent(evt);
-                    }
-                }
-                catch { }
-            }
+            return GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var pid) ? (int)pid : null;
         }
-        catch (IOException) { }
-        catch (OperationCanceledException) { }
-        finally
+        catch
         {
-            _connected = false; // Prevent new requests from entering SendRequestAsync
-            _pendingResponse?.TrySetResult(null);
-            Disconnected?.Invoke();
+            return null;
         }
     }
 
-    private void DispatchEvent(DaemonEvent evt)
+    private void SetOutdated(bool outdated)
+    {
+        IsDaemonOutdated = outdated;
+        StatusMessage = outdated ? "Daemon outdated — restart to update" : null;
+        if (outdated)
+            LogDaemon("[Connect] WARNING: connected daemon is outdated (different build/protocol); it has live sessions or other clients, so it is kept running.");
+        try { StatusChanged?.Invoke(); } catch { }
+    }
+
+    // ───────────────────────────── Writer ─────────────────────────────
+
+    private async Task WriterLoopAsync(Connection c)
+    {
+        var batch = new MemoryStream();
+        var writeData = new MemoryStream();
+        string? writePane = null;
+        var reader = c.Outbox.Reader;
+
+        void FlushPendingWrite()
+        {
+            if (writePane == null) return;
+            var req = new DaemonRequest
+            {
+                Type = DaemonMessageTypes.SessionWrite,
+                PaneId = writePane,
+                Data = Convert.ToBase64String(writeData.GetBuffer(), 0, (int)writeData.Length),
+                NoReply = true,
+            };
+            AppendLine(c, batch, req, waiterId: 0);
+            Interlocked.Increment(ref _writeLinesSent);
+            writePane = null;
+            writeData.SetLength(0);
+        }
+
+        try
+        {
+            while (await reader.WaitToReadAsync(c.Cts.Token).ConfigureAwait(false))
+            {
+                batch.SetLength(0);
+                while (batch.Length < MaxBatchBytes && reader.TryRead(out var msg))
+                {
+                    if (msg.WriteData != null)
+                    {
+                        var pane = msg.Request.PaneId!;
+                        if (writePane != null &&
+                            (!string.Equals(writePane, pane, StringComparison.Ordinal)
+                             || writeData.Length + msg.WriteData.Length > MaxCoalescedWriteBytes))
+                        {
+                            FlushPendingWrite();
+                        }
+                        writePane = pane;
+                        writeData.Write(msg.WriteData, 0, msg.WriteData.Length);
+                        continue;
+                    }
+
+                    FlushPendingWrite();
+                    AppendLine(c, batch, msg.Request, msg.Request.Id ?? 0);
+                }
+                FlushPendingWrite();
+
+                if (batch.Length > 0)
+                    await c.Pipe.WriteAsync(batch.GetBuffer().AsMemory(0, (int)batch.Length), c.Cts.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (!c.Intentional)
+                LogDaemon($"[Writer] {ex.GetType().Name}: {ex.Message}");
+            // Unblock the listen loop so the loss is reported.
+            try { c.Pipe.Dispose(); } catch { }
+        }
+    }
+
+    private static void AppendLine(Connection c, MemoryStream batch, DaemonRequest req, long waiterId)
+    {
+        // A v1 daemon answers every line, untagged and in order: remember who is waiting.
+        if (c.Mode != ProtocolMode.Modern)
+            c.UntaggedFifo.Enqueue(waiterId);
+        var json = JsonSerializer.SerializeToUtf8Bytes(req);
+        batch.Write(json, 0, json.Length);
+        batch.WriteByte((byte)'\n');
+    }
+
+    // ───────────────────────────── Reader ─────────────────────────────
+
+    private void ListenLoop(Connection c)
+    {
+        try
+        {
+            var reader = new PipeLineReader(c.Pipe);
+            while (!c.Cts.IsCancellationRequested)
+            {
+                var line = reader.ReadLine();
+                if (line == null) break;
+                if (line.Length == 0) continue;
+                HandleLine(c, line);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException or InvalidOperationException)
+        {
+        }
+        catch (Exception ex)
+        {
+            LogDaemon($"[Listen] Unexpected {ex.GetType().Name}: {ex.Message}");
+        }
+        finally
+        {
+            OnConnectionLost(c);
+        }
+    }
+
+    private void HandleLine(Connection c, string line)
+    {
+        DaemonWireMessage? msg;
+        try
+        {
+            msg = JsonSerializer.Deserialize<DaemonWireMessage>(line);
+        }
+        catch (JsonException)
+        {
+            Interlocked.Increment(ref _malformedLines);
+            return;
+        }
+        if (msg == null)
+        {
+            Interlocked.Increment(ref _malformedLines);
+            return;
+        }
+
+        if (msg.Success.HasValue)
+        {
+            HandleResponse(c, msg);
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(msg.Type))
+        {
+            try { DispatchEvent(msg); }
+            catch (Exception ex) { LogDaemon($"[Listen] Event handler threw: {ex.GetType().Name}: {ex.Message}"); }
+        }
+        else
+        {
+            Interlocked.Increment(ref _malformedLines);
+        }
+    }
+
+    private void HandleResponse(Connection c, DaemonWireMessage msg)
+    {
+        long waiter;
+        if (msg.Id is long id)
+        {
+            if (c.Mode == ProtocolMode.Unknown)
+            {
+                c.Mode = ProtocolMode.Modern;
+                c.UntaggedFifo.Clear();
+            }
+            waiter = id;
+        }
+        else if (c.Mode == ProtocolMode.Modern)
+        {
+            Interlocked.Increment(ref _droppedResponses);
+            return;
+        }
+        else
+        {
+            if (c.Mode == ProtocolMode.Unknown)
+                c.Mode = ProtocolMode.Legacy;
+            if (!c.UntaggedFifo.TryDequeue(out waiter))
+            {
+                Interlocked.Increment(ref _droppedResponses);
+                return;
+            }
+        }
+
+        if (waiter != 0 && c.Pending.TryRemove(waiter, out var tcs))
+        {
+            tcs.TrySetResult(new DaemonResponse { Id = msg.Id, Success = msg.Success!.Value, Error = msg.Error, Data = msg.Data });
+        }
+        else
+        {
+            Interlocked.Increment(ref _droppedResponses); // late (timed out) or fire-and-forget ack
+        }
+    }
+
+    private void DispatchEvent(DaemonWireMessage evt)
     {
         switch (evt.Type)
         {
             case DaemonMessageTypes.EventOutput:
                 if (evt.PaneId != null && evt.Data != null)
                 {
-                    try
-                    {
-                        var bytes = Convert.FromBase64String(evt.Data);
-                        RawOutputReceived?.Invoke(evt.PaneId, bytes);
-                    }
-                    catch { }
+                    byte[] bytes;
+                    try { bytes = Convert.FromBase64String(evt.Data); }
+                    catch (FormatException) { Interlocked.Increment(ref _malformedLines); return; }
+                    RawOutputReceived?.Invoke(evt.PaneId, bytes);
                 }
                 break;
             case DaemonMessageTypes.EventExited:
                 if (evt.PaneId != null)
+                {
+                    _attachedPanes.TryRemove(evt.PaneId, out _);
                     SessionExited?.Invoke(evt.PaneId, int.TryParse(evt.Data, out var code) ? code : -1);
+                }
                 break;
             case DaemonMessageTypes.EventTitleChanged:
                 if (evt.PaneId != null && evt.Data != null)
@@ -276,80 +658,151 @@ public sealed class DaemonClient : IDisposable
                 if (evt.PaneId != null)
                     BellReceived?.Invoke(evt.PaneId);
                 break;
+            case DaemonMessageTypes.EventDetached:
+                if (evt.PaneId != null)
+                {
+                    _attachedPanes.TryRemove(evt.PaneId, out _);
+                    LogDaemon($"[Listen] Pane {evt.PaneId} was taken over by another client");
+                    Detached?.Invoke(evt.PaneId);
+                }
+                break;
         }
     }
 
-    /// <summary>
-    /// Writes a JSON line directly to the pipe as raw bytes.
-    /// This avoids StreamWriter.Flush() → FlushFileBuffers which blocks on synchronous pipes.
-    /// Stream.Write() puts data in the pipe buffer immediately without blocking.
-    /// </summary>
-    private void WriteToPipe(string line)
+    // ───────────────────────────── Connection teardown ─────────────────────────────
+
+    private void CloseConnection(Connection c, bool intentional)
     {
-        if (_pipe == null) return;
-        var bytes = Encoding.UTF8.GetBytes(line + "\n");
-        _pipe.Write(bytes, 0, bytes.Length);
-    }
-
-    private async Task<DaemonResponse?> SendRequestAsync(DaemonRequest request)
-    {
-        if (!IsConnected || _pipe == null)
+        if (intentional) c.Intentional = true;
+        lock (_connLock)
         {
-            LogDaemon($"[SendRequest] Bail: IsConnected={IsConnected}, pipe={(_pipe != null ? "set" : "null")}");
-            return null;
-        }
-
-        await _requestLock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            var tcs = new TaskCompletionSource<DaemonResponse?>();
-            _pendingResponse = tcs;
-
-            var json = JsonSerializer.Serialize(request);
-            if (request.Type != DaemonMessageTypes.SessionWrite)
-                LogDaemon($"[SendRequest] Writing: {json[..Math.Min(json.Length, 200)]}");
-
-            try
+            if (_conn == c)
             {
-                WriteToPipe(json);
-            }
-            catch (IOException)
-            {
+                _conn = null;
                 _connected = false;
-                _pendingResponse = null;
-                return null;
             }
-
-            // Wait for listen loop to deliver the response (3s timeout)
-            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            timeoutCts.Token.Register(() => tcs.TrySetResult(null));
-
-            var response = await tcs.Task.ConfigureAwait(false);
-            LogDaemon($"[SendRequest] Response: Success={response?.Success}, Error={response?.Error}, DataLen={response?.Data?.Length}");
-            return response;
         }
-        catch (Exception ex)
+
+        // Let queued messages (e.g. a final close/detach) reach the daemon, briefly.
+        c.Outbox.Writer.TryComplete();
+        try { c.WriterTask.Wait(500); } catch { }
+        try { c.Cts.Cancel(); } catch { }
+        try { c.Pipe.Dispose(); } catch { }
+        FailPending(c);
+    }
+
+    private void OnConnectionLost(Connection c)
+    {
+        if (Interlocked.Exchange(ref c.Lost, 1) != 0) return;
+
+        bool wasCurrent;
+        lock (_connLock)
         {
-            LogDaemon($"[SendRequest] Exception: {ex.GetType().Name}: {ex.Message}");
-            _pendingResponse = null;
+            wasCurrent = _conn == c;
+            if (wasCurrent)
+            {
+                _conn = null;
+                _connected = false;
+            }
+        }
+
+        c.Outbox.Writer.TryComplete();
+        try { c.Cts.Cancel(); } catch { }
+        try { c.Pipe.Dispose(); } catch { }
+        FailPending(c);
+
+        if (c.Intentional || _disposed || !wasCurrent)
+            return;
+
+        _attachedPanes.Clear();
+        DaemonInfo = null;
+        LogDaemon("[Listen] Connection to daemon lost.");
+        try { Disconnected?.Invoke(); }
+        catch (Exception ex) { LogDaemon($"[Listen] Disconnected handler threw: {ex.Message}"); }
+    }
+
+    private static void FailPending(Connection c)
+    {
+        foreach (var key in c.Pending.Keys)
+        {
+            if (c.Pending.TryRemove(key, out var tcs))
+                tcs.TrySetResult(null);
+        }
+        c.UntaggedFifo.Clear();
+    }
+
+    // ───────────────────────────── Requests ─────────────────────────────
+
+    private Task<DaemonResponse?> SendRequestAsync(DaemonRequest request, TimeSpan? timeout = null)
+    {
+        var c = _conn;
+        if (c == null || !_connected)
+        {
+            LogDaemon($"[SendRequest] Not connected; dropping {request.Type}");
+            return Task.FromResult<DaemonResponse?>(null);
+        }
+        return SendRequestCoreAsync(c, request, timeout ?? RequestTimeout);
+    }
+
+    private async Task<DaemonResponse?> SendRequestCoreAsync(Connection c, DaemonRequest request, TimeSpan timeout)
+    {
+        long id = Interlocked.Increment(ref _nextId);
+        request.Id = id;
+        request.NoReply = null;
+        var tcs = new TaskCompletionSource<DaemonResponse?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        c.Pending[id] = tcs;
+
+        if (!c.Outbox.Writer.TryWrite(new Outgoing { Request = request }))
+        {
+            c.Pending.TryRemove(id, out _);
             return null;
         }
-        finally
+        if (Volatile.Read(ref c.Lost) != 0)
         {
-            _requestLock.Release();
+            // Lost between registration and FailPending: make sure we do not wait for the timeout.
+            if (c.Pending.TryRemove(id, out _)) return null;
         }
+
+        using var timeoutCts = new CancellationTokenSource(timeout);
+        using var reg = timeoutCts.Token.Register(() =>
+        {
+            if (c.Pending.TryRemove(id, out var t))
+            {
+                Interlocked.Increment(ref _timedOutRequests);
+                t.TrySetResult(null);
+            }
+        });
+
+        var response = await tcs.Task.ConfigureAwait(false);
+        if (request.Type != DaemonMessageTypes.Ping)
+            LogDaemon($"[SendRequest] {request.Type} #{id} -> Success={response?.Success}, Error={response?.Error}, DataLen={response?.Data?.Length}");
+        return response;
+    }
+
+    /// <summary>Enqueues a fire-and-forget message (no response expected).</summary>
+    private bool Post(DaemonRequest request, byte[]? writeData = null)
+    {
+        var c = _conn;
+        if (c == null || !_connected) return false;
+        request.NoReply = true;
+        return c.Outbox.Writer.TryWrite(new Outgoing { Request = request, WriteData = writeData });
     }
 
     public static void LogDaemon(string message)
     {
+        var over = LogOverride;
+        if (over != null)
+        {
+            try { over(message); } catch { }
+            return;
+        }
         try
         {
             var logDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux");
             Directory.CreateDirectory(logDir);
             var logPath = Path.Combine(logDir, "daemon-debug.log");
-            // Use FileShare.ReadWrite so daemon and client can write concurrently
-            // without blocking each other (File.AppendAllText uses FileShare.Read which blocks).
+            // FileShare.ReadWrite so daemon and client can append concurrently.
             using var fs = new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
             using var sw = new StreamWriter(fs);
             sw.Write($"[{DateTime.Now:HH:mm:ss.fff}] {message}\n");
@@ -357,8 +810,19 @@ public sealed class DaemonClient : IDisposable
         catch { }
     }
 
+    /// <summary>
+    /// Creates or attaches to a daemon session. Attaching takes the pane over from any other client.
+    /// Returns null on failure, or when this client already attached the pane (never attach twice).
+    /// </summary>
     public async Task<DaemonSessionInfo?> CreateSessionAsync(string paneId, int cols, int rows, string? workingDirectory = null, string? command = null)
     {
+        if (!IsConnected) return null;
+        if (!_attachedPanes.TryAdd(paneId, 0))
+        {
+            LogDaemon($"[CreateSession] {paneId} is already attached by this client; refusing duplicate attach");
+            return null;
+        }
+
         var response = await SendRequestAsync(new DaemonRequest
         {
             Type = DaemonMessageTypes.SessionCreate,
@@ -367,46 +831,59 @@ public sealed class DaemonClient : IDisposable
             Rows = rows,
             WorkingDirectory = workingDirectory,
             Command = command,
-        });
+        }).ConfigureAwait(false);
 
+        DaemonSessionInfo? info = null;
         if (response?.Success == true && response.Data != null)
-            return JsonSerializer.Deserialize<DaemonSessionInfo>(response.Data);
-        return null;
-    }
-
-    public async Task WriteAsync(string paneId, byte[] data)
-    {
-        await SendRequestAsync(new DaemonRequest
         {
-            Type = DaemonMessageTypes.SessionWrite,
-            PaneId = paneId,
-            Data = Convert.ToBase64String(data),
-        });
-    }
+            try { info = JsonSerializer.Deserialize<DaemonSessionInfo>(response.Data); } catch { }
+        }
 
-    public async Task WriteAsync(string paneId, string text)
-    {
-        await WriteAsync(paneId, Encoding.UTF8.GetBytes(text));
-    }
-
-    public async Task ResizeAsync(string paneId, int cols, int rows)
-    {
-        await SendRequestAsync(new DaemonRequest
+        if (info == null)
         {
-            Type = DaemonMessageTypes.SessionResize,
-            PaneId = paneId,
-            Cols = cols,
-            Rows = rows,
-        });
+            _attachedPanes.TryRemove(paneId, out _);
+            // The daemon may have attached us after a timeout; release ownership so it does not
+            // keep routing that pane's output here.
+            Post(new DaemonRequest { Type = DaemonMessageTypes.SessionDetach, PaneId = paneId });
+        }
+        return info;
+    }
+
+    /// <summary>Fire-and-forget input write. Ordered with all other messages; coalesced per pane.</summary>
+    public Task WriteAsync(string paneId, byte[] data)
+    {
+        if (data.Length == 0) return Task.CompletedTask;
+        Post(new DaemonRequest { Type = DaemonMessageTypes.SessionWrite, PaneId = paneId }, data.ToArray());
+        return Task.CompletedTask;
+    }
+
+    public Task WriteAsync(string paneId, string text) => WriteAsync(paneId, Encoding.UTF8.GetBytes(text));
+
+    /// <summary>Fire-and-forget resize.</summary>
+    public Task ResizeAsync(string paneId, int cols, int rows)
+    {
+        Post(new DaemonRequest { Type = DaemonMessageTypes.SessionResize, PaneId = paneId, Cols = cols, Rows = rows });
+        return Task.CompletedTask;
     }
 
     public async Task CloseSessionAsync(string paneId)
     {
+        _attachedPanes.TryRemove(paneId, out _);
         await SendRequestAsync(new DaemonRequest
         {
             Type = DaemonMessageTypes.SessionClose,
             PaneId = paneId,
-        });
+        }).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Stops receiving events for a pane without closing its session (it keeps running in the
+    /// daemon and can be attached again later).
+    /// </summary>
+    public void DetachSession(string paneId)
+    {
+        if (_attachedPanes.TryRemove(paneId, out _))
+            Post(new DaemonRequest { Type = DaemonMessageTypes.SessionDetach, PaneId = paneId });
     }
 
     public async Task<List<DaemonSessionInfo>> ListSessionsAsync()
@@ -414,10 +891,13 @@ public sealed class DaemonClient : IDisposable
         var response = await SendRequestAsync(new DaemonRequest
         {
             Type = DaemonMessageTypes.SessionList,
-        });
+        }).ConfigureAwait(false);
 
         if (response?.Success == true && response.Data != null)
-            return JsonSerializer.Deserialize<List<DaemonSessionInfo>>(response.Data) ?? [];
+        {
+            try { return JsonSerializer.Deserialize<List<DaemonSessionInfo>>(response.Data) ?? []; }
+            catch (JsonException) { }
+        }
         return [];
     }
 
@@ -427,7 +907,7 @@ public sealed class DaemonClient : IDisposable
         {
             Type = DaemonMessageTypes.SessionSnapshot,
             PaneId = paneId,
-        });
+        }, SnapshotTimeout).ConfigureAwait(false);
 
         return response?.Success == true ? response.Data : null;
     }
@@ -437,20 +917,25 @@ public sealed class DaemonClient : IDisposable
         var response = await SendRequestAsync(new DaemonRequest
         {
             Type = DaemonMessageTypes.Ping,
-        });
+        }).ConfigureAwait(false);
         return response?.Success == true;
     }
 
+    /// <summary>Sends a raw request (diagnostics/tests).</summary>
+    public Task<DaemonResponse?> SendRawRequestAsync(DaemonRequest request, TimeSpan? timeout = null)
+        => SendRequestAsync(request, timeout);
+
+    /// <summary>
+    /// Closes the connection. Intentional: does NOT raise <see cref="Disconnected"/>, so the UI
+    /// never mistakes app shutdown for a daemon crash. Pending requests complete with null.
+    /// </summary>
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        _connected = false;
-
-        _listenCts?.Cancel();
-        _reader?.Dispose();
-        _pipe?.Dispose();
-        _listenCts?.Dispose();
-        _requestLock.Dispose();
+        var c = _conn;
+        if (c != null)
+            CloseConnection(c, intentional: true);
+        _attachedPanes.Clear();
     }
 }
