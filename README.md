@@ -188,7 +188,7 @@ or as a Windows user environment variable:
 [Environment]::SetEnvironmentVariable('CMUX_TEAMS_WEBHOOK_URL', '<url>', 'User')
 ```
 
-cmux looks the URL up **fresh on every send** (`cmux.env` first, then the user environment variable), so changes apply without restarting.
+cmux looks the URL up **fresh on every send**, first match wins: `cmux.env`, then the user environment variable, then a URL pasted into Settings (stored encrypted with Windows DPAPI). Changes apply without restarting.
 
 > ⚠️ Anyone with the URL can post into that chat/channel. Don't commit it, paste it into issues, or share screenshots of it. This repo's `.gitignore` blocks `*.env` files as a safety net.
 
