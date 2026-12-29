@@ -235,7 +235,6 @@ public class Utf8DecodingTests
         s.Buffer.CellAt(0, col).Attribute.Foreground.Should().Be(TerminalColor.FromIndex(1));
     }
 
-    [Trait("Status", "KnownBug")] // VtParser prints stray/overlong/out-of-range bytes as Latin-1/garbage chars (or drops them) instead of U+FFFD
     [Theory]
     [InlineData("80")]          // stray continuation byte
     [InlineData("BF")]          // stray continuation byte
@@ -336,7 +335,6 @@ public class EscapeSequenceParsingTests
         }
     }
 
-    [Trait("Status", "KnownBug")] // ProcessDcs treats UTF-8 continuation byte 0x9C as 8-bit ST, so the rest of the DCS payload leaks to screen
     [Fact]
     public void DcsWithUtf8Payload_DoesNotLeakToScreen()
     {
@@ -389,7 +387,6 @@ public class EscapeSequenceParsingTests
         attr.Background.Should().Be(TerminalColor.FromIndex(2));
     }
 
-    [Trait("Status", "KnownBug")] // VtParser.ParseCsiParams: int.TryParse overflow yields 0 -> default 1, instead of clamping to a large value
     [Fact]
     public void HugeParameter_IsClampedNotTreatedAsDefault()
     {
@@ -494,7 +491,6 @@ public class OscSequenceTests
         s.Line(0).Should().Be("ab");
     }
 
-    [Trait("Status", "KnownBug")] // VtParser.ProcessByte handles ESC as an "anywhere" transition before ProcessOscString runs, so OSC terminated by ESC \ (ST) is never dispatched (title/cwd/notifications lost)
     [Theory]
     [InlineData("0;my title")]
     [InlineData("2;my title")]
@@ -506,7 +502,6 @@ public class OscSequenceTests
         s.Title.Should().Be("my title");
     }
 
-    [Trait("Status", "KnownBug")] // Same root cause: OSC 133 prompt markers terminated by ST are dropped
     [Fact]
     public void Osc133_TerminatedBySt_RaisesPromptMarker()
     {
@@ -531,7 +526,6 @@ public class OscSequenceTests
         }
     }
 
-    [Trait("Status", "KnownBug")] // VtParser only decodes UTF-8 in Ground state; OSC payload bytes are appended as Latin-1 chars (mojibake)
     [Fact]
     public void OscTitle_WithUtf8_IsDecoded()
     {
@@ -541,7 +535,6 @@ public class OscSequenceTests
         s.Title.Should().Be("José 中文");
     }
 
-    [Trait("Status", "KnownBug")] // VtParser.ProcessOscString treats UTF-8 continuation byte 0x9C (e.g. in '✓' E2 9C 93) as 8-bit ST, ending the OSC early and printing the rest of the title as text
     [Fact]
     public void OscTitle_ContainingCheckmark_DoesNotLeakOntoScreen()
     {
@@ -552,7 +545,6 @@ public class OscSequenceTests
         s.Title.Should().Be("✓ done");
     }
 
-    [Trait("Status", "KnownBug")] // OSC payload is not UTF-8 decoded, so OSC 7 working directory with non-ASCII chars is garbled
     [Fact]
     public void Osc7_WithNonAsciiPath_IsDecoded()
     {
