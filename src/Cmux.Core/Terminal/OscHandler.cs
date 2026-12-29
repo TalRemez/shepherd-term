@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Cmux.Core.Terminal;
 
 /// <summary>
@@ -11,6 +13,9 @@ public class OscHandler
     public event Action<string>? WorkingDirectoryChanged;
     public event Action<string, string?, string>? NotificationReceived; // title, subtitle, body
     public event Action<char, string?>? ShellPromptMarker;
+
+    // Pending OSC 99 (kitty) chunks keyed by notification id, for d=0 (not done) sequences.
+    private readonly Dictionary<string, (string? Title, string? Body)> _pendingKitty = new();
 
     /// <summary>
     /// Processes an OSC string (without the ESC ] prefix and BEL/ST terminator).
@@ -35,7 +40,7 @@ public class OscHandler
             payload = "";
         }
 
-        if (!int.TryParse(codeStr, out int code))
+        if (!int.TryParse(codeStr, System.Globalization.NumberStyles.None, null, out int code))
             return;
 
         switch (code)
@@ -49,10 +54,8 @@ public class OscHandler
                 HandleWorkingDirectory(payload);
                 break;
 
-            case 9: // Terminal notification (body text)
-                // OSC 9 ; <body> ST
-                // Used by many terminal emulators for simple notifications
-                NotificationReceived?.Invoke("Terminal", null, payload);
+            case 9: // Terminal notification (body text) or ConEmu subcommand
+                HandleOsc9(payload);
                 break;
 
             case 99: // Extended notification (key=value pairs)
@@ -82,45 +85,139 @@ public class OscHandler
         }
     }
 
+    /// <summary>
+    /// OSC 9. ConEmu/Windows Terminal define numeric subcommands (9;1 sleep, 9;2 message box,
+    /// 9;3 tab title, 9;4 progress, 9;5 wait, 9;6 GuiMacro, 9;7 run, 9;8 env, 9;9 cwd, 9;10..9;12)
+    /// which must not be shown as notifications. oh-my-posh emits <c>OSC 9;9;"&lt;cwd&gt;"</c> on
+    /// every prompt. Anything else is a plain (iTerm2/growl-style) notification body.
+    /// </summary>
+    private void HandleOsc9(string payload)
+    {
+        if (TryParseConEmuSubcommand(payload, out int sub, out string args))
+        {
+            if (sub == 9)
+            {
+                var dir = Unquote(args.Trim());
+                if (dir.Length > 0)
+                    WorkingDirectoryChanged?.Invoke(dir);
+            }
+            return;
+        }
+
+        NotificationReceived?.Invoke("Terminal", null, payload);
+    }
+
+    private static bool TryParseConEmuSubcommand(string payload, out int sub, out string args)
+    {
+        sub = 0;
+        args = "";
+        int i = 0;
+        while (i < payload.Length && i < 3 && payload[i] is >= '0' and <= '9')
+            i++;
+        if (i == 0 || (i < payload.Length && payload[i] != ';'))
+            return false;
+        sub = int.Parse(payload.AsSpan(0, i));
+        if (sub is < 1 or > 12)
+            return false;
+        args = i < payload.Length ? payload[(i + 1)..] : "";
+        return true;
+    }
+
+    private static string Unquote(string s)
+    {
+        if (s.Length >= 2 && s[0] == '"' && s[^1] == '"')
+            return s[1..^1];
+        if (s.Length >= 1 && s[0] == '"')
+            return s[1..];
+        return s;
+    }
+
     private void HandleWorkingDirectory(string payload)
     {
-        // Format: file://hostname/path or just a path
-        if (payload.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                var uri = new Uri(payload);
-                var path = uri.LocalPath;
-                if (!string.IsNullOrEmpty(path))
-                    WorkingDirectoryChanged?.Invoke(path);
-            }
-            catch (UriFormatException)
-            {
-                // Try as plain path
-                var path = payload["file://".Length..];
-                int slashIndex = path.IndexOf('/');
-                if (slashIndex >= 0)
-                {
-                    path = path[slashIndex..];
-                    WorkingDirectoryChanged?.Invoke(path);
-                }
-            }
-        }
-        else if (!string.IsNullOrEmpty(payload))
-        {
-            WorkingDirectoryChanged?.Invoke(payload);
-        }
+        var path = ParseWorkingDirectory(payload);
+        if (!string.IsNullOrEmpty(path))
+            WorkingDirectoryChanged?.Invoke(path);
     }
 
     /// <summary>
+    /// Parses an OSC 7 payload: <c>file://host/path</c> (percent-encoded) or a bare path.
+    /// Windows drive paths (<c>file://host/C:/Users/x</c>, <c>file:///C:/x</c>) become <c>C:\Users\x</c>.
+    /// </summary>
+    public static string? ParseWorkingDirectory(string payload)
+    {
+        if (string.IsNullOrEmpty(payload))
+            return null;
+
+        string? rest = null;
+        foreach (var scheme in new[] { "file://", "kitty-shell-cwd://" })
+        {
+            if (payload.StartsWith(scheme, StringComparison.OrdinalIgnoreCase))
+            {
+                rest = payload[scheme.Length..];
+                break;
+            }
+        }
+
+        if (rest == null)
+            return payload;
+
+        // The host part is informational; the path is reported as-is.
+        string path;
+        if (IsDrivePrefix(rest, 0))
+        {
+            path = rest; // file://C:/x (no host)
+        }
+        else
+        {
+            int slash = rest.IndexOf('/');
+            if (slash < 0)
+                return null;
+            path = rest[slash..];
+        }
+
+        try
+        {
+            path = Uri.UnescapeDataString(path);
+        }
+        catch (Exception)
+        {
+            // keep the raw path
+        }
+
+        // "/C:/Users/x" -> "C:\Users\x"
+        if (path.Length >= 3 && path[0] == '/' && IsDrivePrefix(path, 1))
+            path = path[1..];
+        if (IsDrivePrefix(path, 0))
+        {
+            path = path.Replace('/', '\\');
+            if (path.Length == 2)
+                path += "\\";
+            return path;
+        }
+
+        return path.Length > 0 ? path : null;
+    }
+
+    private static bool IsDrivePrefix(string s, int i) =>
+        s.Length >= i + 2 && char.IsAsciiLetter(s[i]) && s[i + 1] == ':'
+        && (s.Length == i + 2 || s[i + 2] is '/' or '\\');
+
+    /// <summary>
     /// OSC 99: Extended notification format.
-    /// Format: key=value;key=value
-    /// Keys: i (id), d (icon), t (title), b (body), p (progress)
-    /// Some implementations use: OSC 99 ; title ; body
+    /// Kitty format: <c>99 ; key=value:key=value ; payload</c> (keys: i id, d done, p payload type, e base64).
+    /// Legacy format: <c>key=value;key=value</c> with t (title), b (body), s (subtitle).
+    /// Plain format: <c>99 ; body</c>.
     /// </summary>
     private void HandleOsc99(string payload)
     {
-        // Try key=value format first
+        var parts = payload.Split(';', 2);
+        if (parts.Length == 2 && IsKittyMetadata(parts[0]) && !IsLegacyKeyValue(parts[1]))
+        {
+            HandleKittyNotification(parts[0], parts[1]);
+            return;
+        }
+
+        // Legacy key=value format
         if (payload.Contains('='))
         {
             string? title = null;
@@ -150,29 +247,86 @@ public class OscHandler
                     body ?? title ?? "");
             }
         }
-        else
+        else if (payload.Length > 0)
         {
             // Simpler format: OSC 99 ; body
             NotificationReceived?.Invoke("Terminal", null, payload);
         }
     }
 
+    private static bool IsKittyMetadata(string meta)
+    {
+        if (meta.Length == 0) return true;
+        foreach (var item in meta.Split(':'))
+        {
+            if (item.Length < 2 || !char.IsAsciiLetterLower(item[0]) || item[1] != '=')
+                return false;
+        }
+        return true;
+    }
+
+    private static bool IsLegacyKeyValue(string s) =>
+        s.Length >= 2 && s[0] is 't' or 'b' or 's' && s[1] == '=';
+
+    private void HandleKittyNotification(string meta, string text)
+    {
+        string id = "";
+        bool done = true;
+        string kind = "title";
+        bool base64 = false;
+        foreach (var item in meta.Split(':', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var key = item[0];
+            var value = item[2..];
+            switch (key)
+            {
+                case 'i': id = value; break;
+                case 'd': done = value != "0"; break;
+                case 'p': kind = value; break;
+                case 'e': base64 = value == "1"; break;
+            }
+        }
+
+        // Queries, close requests, icons, buttons etc. are not displayable text.
+        if (kind is not ("title" or "body"))
+            return;
+
+        if (base64)
+        {
+            try { text = Encoding.UTF8.GetString(Convert.FromBase64String(text)); }
+            catch (FormatException) { return; }
+        }
+
+        _pendingKitty.TryGetValue(id, out var pending);
+        if (kind == "title") pending.Title = (pending.Title ?? "") + text;
+        else pending.Body = (pending.Body ?? "") + text;
+
+        if (!done)
+        {
+            _pendingKitty[id] = pending;
+            return;
+        }
+
+        _pendingKitty.Remove(id);
+        if (pending.Body == null)
+            NotificationReceived?.Invoke("Terminal", null, pending.Title ?? "");
+        else
+            NotificationReceived?.Invoke(pending.Title ?? "Terminal", null, pending.Body);
+    }
+
     /// <summary>
     /// OSC 777: notify;title;body format.
-    /// Used by rxvt-unicode and adopted by other terminals.
+    /// Used by rxvt-unicode and adopted by other terminals. Other 777 subcommands
+    /// (precmd/preexec/container markers) are not notifications.
     /// </summary>
     private void HandleOsc777(string payload)
     {
         var parts = payload.Split(';', 3);
-        if (parts.Length >= 1 && parts[0] == "notify")
-        {
-            string title = parts.Length >= 2 ? parts[1] : "Terminal";
-            string body = parts.Length >= 3 ? parts[2] : "";
-            NotificationReceived?.Invoke(title, null, body);
-        }
-        else
-        {
-            NotificationReceived?.Invoke("Terminal", null, payload);
-        }
+        if (parts[0] != "notify")
+            return;
+
+        string title = parts.Length >= 2 ? parts[1] : "Terminal";
+        string body = parts.Length >= 3 ? parts[2] : "";
+        NotificationReceived?.Invoke(title, null, body);
     }
 }
