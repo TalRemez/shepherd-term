@@ -109,6 +109,11 @@ public struct TerminalCell
     public char Character;
     /// <summary>Low surrogate when Character is a high surrogate (code points above U+FFFF).</summary>
     public char LowSurrogate;
+    /// <summary>
+    /// Zero-width code units attached to this cell (combining marks, ZWJ, variation selectors),
+    /// or null. Rendered and copied after Character/LowSurrogate.
+    /// </summary>
+    public string? Combining;
     public TerminalAttribute Attribute;
     public bool IsDirty;
     public int Width; // 1 for normal, 2 for wide chars

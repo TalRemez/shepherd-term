@@ -396,7 +396,6 @@ public class EscapeSequenceParsingTests
         s.Buffer.CursorCol.Should().Be(19);
     }
 
-    [Trait("Status", "KnownBug")] // TerminalSession.HandleCsi ignores the '>' / '=' prefix: CSI > 1 u (kitty kbd push) is executed as SCORC restore-cursor
     [Theory]
     [InlineData("\u001b[>1u")]
     [InlineData("\u001b[=5;1u")]
@@ -408,7 +407,6 @@ public class EscapeSequenceParsingTests
         s.Line(0).Should().Be("abcd");
     }
 
-    [Trait("Status", "KnownBug")] // HandleCsi ignores '>' prefix: CSI > 4;1 m (XTMODKEYS) is applied as SGR underline+bold
     [Fact]
     public void XtModKeys_IsNotTreatedAsSgr()
     {
@@ -418,7 +416,6 @@ public class EscapeSequenceParsingTests
         s.Buffer.CellAt(0, 0).Attribute.Flags.Should().Be(CellFlags.None);
     }
 
-    [Trait("Status", "KnownBug")] // HandleCsi ignores intermediates: CSI 1 SP @ (SL) runs ICH, CSI 1 SP A (SR) runs CUU, CSI 1 $ r (DECCARA) runs DECSTBM
     [Theory]
     [InlineData("\u001b[1 @")]
     [InlineData("\u001b[1 A")]
@@ -433,7 +430,6 @@ public class EscapeSequenceParsingTests
         s.Line(2).Should().Be("abcdf");
     }
 
-    [Trait("Status", "KnownBug")] // ESC ( 0 (DEC Special Graphics) is not implemented; line-drawing chars print as ASCII letters
     [Fact]
     public void DecSpecialGraphics_MapsLineDrawingCharacters()
     {
@@ -443,7 +439,6 @@ public class EscapeSequenceParsingTests
         s.Line(0).Should().Be("┌─┐│q");
     }
 
-    [Trait("Status", "KnownBug")] // ESC # 8 (DECALN) is dispatched as final '8' only, i.e. executed as DECRC (restore cursor)
     [Fact]
     public void Decaln_FillsScreenWithE_AndIsNotRestoreCursor()
     {
@@ -644,7 +639,6 @@ public class ConPtyOutputTests
         s.Buffer.CursorCol.Should().Be(2);
     }
 
-    [Trait("Status", "KnownBug")] // TerminalBuffer.EraseInDisplay(3) also clears the visible screen; xterm ED 3 only erases scrollback
     [Fact]
     public void Ed3_ClearsScrollbackOnly()
     {
@@ -701,7 +695,6 @@ public class ConPtyOutputTests
         s.Line(1).Should().Be("bc");
     }
 
-    [Trait("Status", "KnownBug")] // Erase/scroll operations fill with TerminalCell.Empty (default bg); xterm/WT use the current SGR background (BCE)
     [Theory]
     [InlineData("\u001b[K", 0, 5)]
     [InlineData("\u001b[5X", 0, 4)]
@@ -765,7 +758,6 @@ public class CursorMovementTests
         s.Buffer.CursorCol.Should().Be(col);
     }
 
-    [Trait("Status", "KnownBug")] // TerminalBuffer.MoveCursorUp clamps to ScrollTop even when the cursor is above the region, pulling it DOWN into the region
     [Fact]
     public void Cuu_AboveScrollRegion_ClampsAtTopOfScreen()
     {
@@ -775,7 +767,6 @@ public class CursorMovementTests
         s.Buffer.CursorRow.Should().Be(0);
     }
 
-    [Trait("Status", "KnownBug")] // TerminalBuffer.MoveCursorDown clamps to ScrollBottom even when cursor is below the region, pulling it UP
     [Fact]
     public void Cud_BelowScrollRegion_ClampsAtBottomOfScreen()
     {
@@ -794,7 +785,6 @@ public class CursorMovementTests
         s.Buffer.CursorRow.Should().Be(2);
     }
 
-    [Trait("Status", "KnownBug")] // TerminalBuffer.MoveCursorTo ignores OriginMode; CUP should be relative to the top margin
     [Fact]
     public void OriginMode_CupIsRelativeToTopMargin()
     {
@@ -804,7 +794,6 @@ public class CursorMovementTests
         s.Buffer.CursorRow.Should().Be(2);
     }
 
-    [Trait("Status", "KnownBug")] // MoveCursorTo ignores OriginMode; CUP should clamp to the bottom margin
     [Fact]
     public void OriginMode_CupClampsToBottomMargin()
     {
@@ -814,7 +803,6 @@ public class CursorMovementTests
         s.Buffer.CursorRow.Should().Be(3);
     }
 
-    [Trait("Status", "KnownBug")] // DECSTBM always homes to (0,0); with DECOM set it must home to the top margin
     [Fact]
     public void OriginMode_DecstbmHomesToTopMargin()
     {
@@ -825,7 +813,6 @@ public class CursorMovementTests
         s.Buffer.CursorCol.Should().Be(0);
     }
 
-    [Trait("Status", "KnownBug")] // Setting DECOM (CSI ? 6 h) must home the cursor to the top-left of the margins; HandleMode only sets the flag
     [Fact]
     public void SettingOriginMode_HomesCursor()
     {
@@ -908,7 +895,6 @@ public class CursorMovementTests
         s.Line(0).Should().Be("");
     }
 
-    [Trait("Status", "KnownBug")] // TerminalBuffer.RestoreCursor (and SwitchToMainScreen) do not clear _wrapPending, so the next char wraps to the wrong line (oh-my-posh rprompt ending at last column)
     [Fact]
     public void WrapPending_ThenDecrc_NextCharGoesToRestoredPosition()
     {
@@ -952,7 +938,6 @@ public class CursorMovementTests
         s.Line(0).Should().Be("abcdefghXj");
     }
 
-    [Trait("Status", "KnownBug")] // ESC H (HTS) is not implemented; Tab() uses fixed 8-column stops
     [Fact]
     public void Hts_SetsCustomTabStop()
     {
@@ -962,7 +947,6 @@ public class CursorMovementTests
         s.Buffer.CellAt(0, 3).Character.Should().Be('X');
     }
 
-    [Trait("Status", "KnownBug")] // CSI 3 g (TBC clear all tab stops) is not implemented
     [Fact]
     public void Tbc_ClearsAllTabStops()
     {
@@ -972,7 +956,6 @@ public class CursorMovementTests
         s.Buffer.CellAt(0, 19).Character.Should().Be('X');
     }
 
-    [Trait("Status", "KnownBug")] // HandleCsi lacks CBT (Z), CHT (I), HPA (`), HPR (a), VPR (e); they are silently ignored
     [Theory]
     [InlineData("\u001b[12G\u001b[Z", 0, 8)]
     [InlineData("\u001b[2I", 0, 16)]
@@ -988,7 +971,6 @@ public class CursorMovementTests
         s.Buffer.CursorCol.Should().Be(col);
     }
 
-    [Trait("Status", "KnownBug")] // CSI b (REP, repeat preceding graphic char) not implemented
     [Fact]
     public void Rep_RepeatsPrecedingCharacter()
     {
@@ -998,7 +980,6 @@ public class CursorMovementTests
         s.Line(0).Should().Be("aaaa");
     }
 
-    [Trait("Status", "KnownBug")] // RestoreCursor does not clamp the saved position after a resize; cursor ends up outside the grid
     [Fact]
     public void DecrcAfterShrink_ClampsCursorToNewBounds()
     {
@@ -1021,7 +1002,6 @@ public class CursorMovementTests
         s.Buffer.CursorCol.Should().Be(0);
     }
 
-    [Trait("Status", "KnownBug")] // TerminalBuffer._savedAttribute starts as default(TerminalAttribute) whose colors have IsDefault=false, i.e. black-on-black: DECRC/SCORC (or misrouted CSI > 1 u / ESC # 8) before any save makes all following text invisible
     [Fact]
     public void DecrcWithoutSave_UsesDefaultColors()
     {
@@ -1130,7 +1110,6 @@ public class EraseInsertDeleteTests
         return s;
     }
 
-    [Trait("Status", "KnownBug")] // TerminalBuffer.InsertLines temporarily sets ScrollBottom = Rows-1, ignoring the scroll region bottom margin
     [Fact]
     public void Il_InsideScrollRegion_OnlyShiftsRegion()
     {
@@ -1149,7 +1128,6 @@ public class EraseInsertDeleteTests
         s.Screen().Should().Be("L0\nL2\nL3\n\nL4\nL5");
     }
 
-    [Trait("Status", "KnownBug")] // TerminalBuffer.DeleteLines does not check that the cursor is inside the scroll region; it blanks the bottom-margin line
     [Fact]
     public void Dl_CursorBelowScrollRegion_DoesNothing()
     {
@@ -1159,7 +1137,6 @@ public class EraseInsertDeleteTests
         s.Screen().Should().Be("L0\nL1\nL2\nL3\nL4\nL5");
     }
 
-    [Trait("Status", "KnownBug")] // TerminalBuffer.InsertLines does not check that the cursor is inside the scroll region
     [Fact]
     public void Il_CursorAboveScrollRegion_DoesNothing()
     {
@@ -1169,7 +1146,6 @@ public class EraseInsertDeleteTests
         s.Screen().Should().Be("L0\nL1\nL2\nL3\nL4\nL5");
     }
 
-    [Trait("Status", "KnownBug")] // IL/DL must move the cursor to column 1 (VT/xterm); InsertLines/DeleteLines leave CursorCol unchanged
     [Theory]
     [InlineData("L")]
     [InlineData("M")]
@@ -1190,7 +1166,6 @@ public class EraseInsertDeleteTests
         s.Screen().Should().Be("L0\nL1\n\n\n\n");
     }
 
-    [Trait("Status", "KnownBug")] // TerminalBuffer.InsertChars is not wide-char aware: inserting inside a wide char leaves an orphaned lead/continuation cell
     [Fact]
     public void Ich_InsideWideChar_LeavesNoHalfGlyph()
     {
@@ -1200,7 +1175,6 @@ public class EraseInsertDeleteTests
         Vt.AssertWideInvariant(s.Buffer);
     }
 
-    [Trait("Status", "KnownBug")] // TerminalBuffer.DeleteChars is not wide-char aware: deleting a wide char's lead leaves an orphaned continuation cell (text vanishes)
     [Fact]
     public void Dch_OnWideCharLead_LeavesNoHalfGlyph()
     {
@@ -1211,7 +1185,6 @@ public class EraseInsertDeleteTests
         s.Line(0).Should().Be("a b");
     }
 
-    [Trait("Status", "KnownBug")] // EraseInLine is not wide-char aware: erasing from a continuation cell leaves a wide lead with no continuation
     [Fact]
     public void El_FromContinuationCell_LeavesNoHalfGlyph()
     {
@@ -1221,7 +1194,6 @@ public class EraseInsertDeleteTests
         Vt.AssertWideInvariant(s.Buffer);
     }
 
-    [Trait("Status", "KnownBug")] // EraseChars is not wide-char aware: erasing only the lead leaves an orphaned continuation cell
     [Fact]
     public void Ech_OnWideCharLead_LeavesNoHalfGlyph()
     {
@@ -1412,7 +1384,6 @@ public class SgrTests
         a.Foreground.Should().Be(TerminalColor.FromIndex(1));
     }
 
-    [Trait("Status", "KnownBug")] // SGR 58 (underline color) not consumed: its ";2;r;g;b" args are applied as Dim and SGR 0 (reset)
     [Fact]
     public void UnderlineColor58_DoesNotClobberOtherAttributes()
     {
@@ -1421,7 +1392,6 @@ public class SgrTests
         a.Foreground.Should().Be(TerminalColor.FromIndex(1));
     }
 
-    [Trait("Status", "KnownBug")] // SGR 58;5;N (indexed underline color) not consumed: the index is applied as an SGR code
     [Fact]
     public void UnderlineColor58Indexed_DoesNotClobberOtherAttributes()
     {
@@ -1430,7 +1400,6 @@ public class SgrTests
         a.Foreground.Should().Be(TerminalColor.FromIndex(2));
     }
 
-    [Trait("Status", "KnownBug")] // SGR 21 is doubly-underlined in xterm/WT (ECMA-48); HandleSgr treats it as "bold off"
     [Fact]
     public void Sgr21_IsDoubleUnderline()
     {
@@ -1556,7 +1525,6 @@ public class ScrollingTests
         s.Buffer.ScrollBottom.Should().Be(4);
     }
 
-    [Trait("Status", "KnownBug")] // SetScrollRegion swaps top/bottom; xterm ignores DECSTBM when top >= bottom
     [Fact]
     public void Decstbm_InvalidRange_IsIgnored()
     {
@@ -1629,7 +1597,6 @@ public class AlternateScreenEmulationTests
         Vt.ScrollbackText(s.Buffer, 0).Should().Be("a");
     }
 
-    [Trait("Status", "KnownBug")] // TerminalBuffer.ScrollUp pushes alt-screen lines into scrollback (only discarded on exit); alt screen must have no scrollback
     [Fact]
     public void AltScreen_DoesNotAccumulateScrollback()
     {
@@ -1639,7 +1606,6 @@ public class AlternateScreenEmulationTests
         s.Buffer.ScrollbackCount.Should().Be(0);
     }
 
-    [Trait("Status", "KnownBug")] // Resize() does not resize _savedMainCells; after leaving alt screen the grid has stale dimensions -> IndexOutOfRange in WriteChar, rest of chunk dropped (missing text)
     [Fact]
     public void ResizeWhileInAltScreen_ThenExit_MainScreenIsUsable()
     {
@@ -1654,7 +1620,6 @@ public class AlternateScreenEmulationTests
         s.Line(0).Should().Be("main");
     }
 
-    [Trait("Status", "KnownBug")] // SwitchToMainScreen does not clear _wrapPending, so the first char after leaving alt screen wraps to the next line
     [Fact]
     public void WrapPendingInAltScreen_DoesNotLeakToMainScreen()
     {
@@ -1694,7 +1659,6 @@ public class ResizeEmulationTests
         s.Buffer.CursorCol.Should().BeLessThan(5);
     }
 
-    [Trait("Status", "KnownBug")] // TerminalBuffer.Resize drops bottom rows when shrinking; xterm/WT push top lines to scrollback so the cursor line stays visible
     [Fact]
     public void ShrinkRows_KeepsCursorLineVisible()
     {
@@ -1730,7 +1694,6 @@ public class ResizeEmulationTests
         s.Buffer.ScrollBottom.Should().Be(7);
     }
 
-    [Trait("Status", "KnownBug")] // Resize truncates columns without fixing a wide char cut in half at the new right edge (dangling Width=2 cell)
     [Fact]
     public void ShrinkCols_ThroughWideChar_LeavesNoHalfGlyph()
     {
@@ -1851,7 +1814,6 @@ public class WideGlyphTests
         s.Line(1).Should().Be("X");
     }
 
-    [Trait("Status", "KnownBug")] // TerminalBuffer.WriteChar drops zero-width chars (combining marks) instead of attaching them to the previous cell; text is lost
     [Fact]
     public void CombiningMark_IsPreservedWithBaseChar()
     {
@@ -1862,7 +1824,6 @@ public class WideGlyphTests
         s.Buffer.CellAt(0, 1).Character.Should().Be('x');
     }
 
-    [Trait("Status", "KnownBug")] // ZWJ and VS16 are dropped by WriteChar, so emoji ZWJ sequences cannot round-trip (copy/paste loses them)
     [Fact]
     public void ZwjSequence_TextIsPreserved()
     {
@@ -1982,7 +1943,6 @@ public class TerminalReplyTests
         }
     }
 
-    [Trait("Status", "KnownBug")] // HandleCsi only checks for '?'; CSI > c (DA2) is answered with a DA1 reply
     [Fact]
     public void Da2_RepliesWithSecondaryAttributes()
     {
@@ -1994,7 +1954,6 @@ public class TerminalReplyTests
         }
     }
 
-    [Trait("Status", "KnownBug")] // CSI 5 n (DSR operating status) is not answered; should reply CSI 0 n
     [Fact]
     public void Dsr5_RepliesOk()
     {
@@ -2186,7 +2145,6 @@ public class PsReadLineScenarioTests
 
 public class ModeAndResetTests
 {
-    [Trait("Status", "KnownBug")] // ESC c (RIS) only clears the grid/SGR/region; cursor visibility, IRM, DECAWM, DECOM are not reset
     [Fact]
     public void Ris_ResetsModes()
     {
@@ -2199,7 +2157,6 @@ public class ModeAndResetTests
         s.Buffer.OriginMode.Should().BeFalse();
     }
 
-    [Trait("Status", "KnownBug")] // RIS does not leave the alternate screen
     [Fact]
     public void Ris_ReturnsToMainScreen()
     {
@@ -2220,7 +2177,6 @@ public class ModeAndResetTests
         s.Buffer.CellAt(0, 0).Attribute.Foreground.IsDefault.Should().BeTrue();
     }
 
-    [Trait("Status", "KnownBug")] // CSI ! p (DECSTR soft reset) is not implemented: IRM, SGR, cursor visibility persist
     [Fact]
     public void Decstr_SoftReset()
     {
@@ -2310,7 +2266,6 @@ public class SnapshotEmulationTests
         t.Screen().Should().Be("c\nd");
     }
 
-    [Trait("Status", "KnownBug")] // TerminalBuffer.LineToText uses only Cell.Character: drops LowSurrogate (broken UTF-16) and emits a space for wide continuation cells
     [Fact]
     public void Snapshot_PreservesEmoji()
     {
@@ -2320,7 +2275,6 @@ public class SnapshotEmulationTests
         s.CreateBufferSnapshot().ScreenLines[0].Should().Be("\U0001F680x");
     }
 
-    [Trait("Status", "KnownBug")] // LineToText emits a space for each wide continuation cell ("中 文" instead of "中文")
     [Fact]
     public void Snapshot_PreservesCjkWithoutExtraSpaces()
     {
@@ -2330,7 +2284,6 @@ public class SnapshotEmulationTests
         s.CreateBufferSnapshot().ScreenLines[0].Should().Be("中文");
     }
 
-    [Trait("Status", "KnownBug")] // RestoreSnapshot writes each UTF-16 char as a width-1 cell; wide chars/surrogates lose their layout
     [Fact]
     public void RestoreSnapshot_LaysOutWideCharsAsTwoCells()
     {
@@ -2344,7 +2297,6 @@ public class SnapshotEmulationTests
         t.Buffer.CellAt(0, 2).Character.Should().Be('x');
     }
 
-    [Trait("Status", "KnownBug")] // ExportPlainText (via LineToText) breaks surrogate pairs and adds spaces after wide chars
     [Fact]
     public void ExportPlainText_PreservesWideAndEmoji()
     {
