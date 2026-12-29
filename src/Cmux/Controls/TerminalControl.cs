@@ -68,7 +68,9 @@ public class TerminalControl : FrameworkElement
     private Typeface? _typefaceItalic;
     private Typeface? _typefaceBoldItalic;
     private readonly StringBuilder _textRunBuffer = new();
-    private bool _suppressNextEnterTextInput;
+    private TerminalCell[] _rowCells = [];
+    private Color[] _rowFg = [];
+    private Color?[] _rowBg = [];
 
     /// <summary>Fired when the pane wants focus.</summary>
     public event Action? FocusRequested;
@@ -170,11 +172,17 @@ public class TerminalControl : FrameworkElement
 
         _session = session;
         _inputLineBuffer.Clear();
+        _selection.ClearSelection();
         _scrollOffset = 0;
         _followOutput = true;
         _lastScrollbackCount = _session.Buffer.ScrollbackCount;
         _session.Redraw += OnRedraw;
         _session.BellReceived += OnBell;
+
+        // Always push this control's grid size to the newly attached session: a control that
+        // is already laid out would otherwise keep a stale _cols/_rows and never resize it.
+        _cols = 0;
+        _rows = 0;
         CalculateTerminalSize();
         Render();
     }
@@ -300,8 +308,14 @@ public class TerminalControl : FrameworkElement
             Brushes.White,
             VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
-        _cellWidth = formattedText.WidthIncludingTrailingWhitespace;
-        _cellHeight = formattedText.Height;
+        // Guard against degenerate metrics (e.g. a font that failed to load) so the grid math
+        // below never divides by zero or produces an absurd number of columns.
+        _cellWidth = formattedText.WidthIncludingTrailingWhitespace > 0.5
+            ? formattedText.WidthIncludingTrailingWhitespace
+            : Math.Max(1, _fontSize * 0.6);
+        _cellHeight = formattedText.Height > 0.5
+            ? formattedText.Height
+            : Math.Max(1, _fontSize * 1.2);
     }
 
     private void CalculateTerminalSize()
@@ -325,6 +339,25 @@ public class TerminalControl : FrameworkElement
         CalculateTerminalSize();
         RequestRender(System.Windows.Threading.DispatcherPriority.Render);
     }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        // Glyph metrics are snapped per pixelsPerDip; re-measure when moving between monitors.
+        CalculateCellSize();
+        CalculateTerminalSize();
+        RequestRender(System.Windows.Threading.DispatcherPriority.Render);
+    }
+
+    // --- Test/diagnostic accessors ---
+    internal double CellWidth => _cellWidth;
+    internal double CellHeight => _cellHeight;
+    internal int Columns => _cols;
+    internal int VisibleRows => _rows;
+    internal Typeface PrimaryTypeface => _typeface;
+    internal string CurrentInputLine => _inputLineBuffer.ToString();
+    internal TerminalSession? Session => _session;
+    internal TerminalSelection Selection => _selection;
 
     // --- Rendering ---
 
@@ -355,7 +388,102 @@ public class TerminalControl : FrameworkElement
         return _typefaceBoldItalic ??= new Typeface(TerminalFontResolver.Resolve(_theme.FontFamily), FontStyles.Italic, FontWeights.Bold, FontStretches.Normal);
     }
 
-    private void Render()
+    // Fallbacks used when a theme leaves its base colors unset (IsDefault).
+    private static readonly Color FallbackBackground = Color.FromRgb(30, 30, 30);
+    private static readonly Color FallbackForeground = Color.FromRgb(204, 204, 204);
+
+    /// <summary>Theme background as an opaque WPF color.</summary>
+    internal Color EffectiveBackground =>
+        _theme.Background.IsDefault ? FallbackBackground : Color.FromRgb(_theme.Background.R, _theme.Background.G, _theme.Background.B);
+
+    /// <summary>
+    /// Theme foreground, guaranteed to be readable on the theme background so default-attribute
+    /// text can never end up black-on-black (e.g. a theme with unset/identical colors).
+    /// </summary>
+    internal Color EffectiveForeground
+    {
+        get
+        {
+            var bg = EffectiveBackground;
+            var fg = _theme.Foreground.IsDefault ? FallbackForeground : Color.FromRgb(_theme.Foreground.R, _theme.Foreground.G, _theme.Foreground.B);
+            return ContrastRatio(fg, bg) >= 1.5 ? fg : ContrastingColor(bg);
+        }
+    }
+
+    private static double RelativeLuminance(Color c)
+    {
+        static double Channel(byte v)
+        {
+            double s = v / 255.0;
+            return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        }
+
+        return 0.2126 * Channel(c.R) + 0.7152 * Channel(c.G) + 0.0722 * Channel(c.B);
+    }
+
+    internal static double ContrastRatio(Color a, Color b)
+    {
+        double la = RelativeLuminance(a), lb = RelativeLuminance(b);
+        return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+    }
+
+    private static Color ContrastingColor(Color bg) =>
+        RelativeLuminance(bg) > 0.4 ? Color.FromRgb(0x1E, 0x1E, 0x1E) : Color.FromRgb(0xE6, 0xE6, 0xE6);
+
+    /// <summary>
+    /// Resolves a cell's final colors: default fg/bg come from the theme, SGR 7 swaps them,
+    /// and selection uses the theme selection colors (or inverts when the theme has none).
+    /// A null background means "theme background" (nothing extra to paint).
+    /// </summary>
+    internal (Color Fg, Color? Bg) ResolveCellColors(TerminalAttribute attr, bool isSelected)
+    {
+        var themeBg = EffectiveBackground;
+        var themeFg = EffectiveForeground;
+
+        Color fg = attr.Foreground.IsDefault ? themeFg : ToWpfColor(attr.Foreground);
+        Color? bg = attr.Background.IsDefault ? null : ToWpfColor(attr.Background);
+
+        if (attr.Flags.HasFlag(CellFlags.Inverse))
+        {
+            var swappedFg = bg ?? themeBg;
+            bg = fg;
+            fg = swappedFg;
+        }
+
+        if (isSelected)
+        {
+            if (_theme.SelectionBackground is { IsDefault: false } selBg)
+            {
+                bg = ToWpfColor(selBg);
+                if (_theme.SelectionForeground is { IsDefault: false } selFg)
+                    fg = ToWpfColor(selFg);
+                else if (ContrastRatio(fg, bg.Value) < 2.0)
+                    fg = ContrastingColor(bg.Value);
+            }
+            else
+            {
+                var swappedFg = bg ?? themeBg;
+                bg = fg;
+                fg = swappedFg;
+            }
+        }
+
+        return (fg, bg);
+    }
+
+    private static TerminalCell GetViewCell(TerminalBuffer buffer, TerminalCell[]? scrollbackLine, bool isScrollback, int bufferRow, int col)
+    {
+        if (isScrollback)
+            return scrollbackLine != null && col < scrollbackLine.Length ? scrollbackLine[col] : TerminalCell.Empty;
+
+        if (bufferRow >= 0 && bufferRow < buffer.Rows && col < buffer.Cols)
+            return buffer.CellAt(bufferRow, col);
+
+        return TerminalCell.Empty;
+    }
+
+    /// <summary>Renders the terminal immediately (normally scheduled via the dispatcher).</summary>
+    internal void Render()
     {
         if (_session == null) return;
 
@@ -366,31 +494,7 @@ public class TerminalControl : FrameworkElement
             var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 
             // Background
-            var bgColor = ToWpfColor(_theme.Background);
-            dc.DrawRectangle(GetCachedBrush(bgColor), null, new Rect(0, 0, ActualWidth, ActualHeight));
-
-            // Visual bell flash
-            if (DateTime.UtcNow < _bellFlashUntil)
-            {
-                dc.DrawRectangle(GetCachedBrush(Color.FromArgb(25, 255, 255, 255)), null,
-                    new Rect(0, 0, ActualWidth, ActualHeight));
-            }
-
-            // Notification ring
-            if (HasNotification)
-            {
-                var notifPen = new Pen(GetCachedBrush(Color.FromArgb(180, 0x63, 0x66, 0xF1)), 2);
-                notifPen.Freeze();
-                dc.DrawRoundedRectangle(null, notifPen, new Rect(1, 1, ActualWidth - 2, ActualHeight - 2), 4, 4);
-            }
-
-            // Focused pane indicator
-            if (IsPaneFocused)
-            {
-                var focusPen = new Pen(GetCachedBrush(Color.FromArgb(50, 0x81, 0x8C, 0xF8)), 1);
-                focusPen.Freeze();
-                dc.DrawRectangle(null, focusPen, new Rect(0, 0, ActualWidth, ActualHeight));
-            }
+            dc.DrawRectangle(GetCachedBrush(EffectiveBackground), null, new Rect(0, 0, ActualWidth, ActualHeight));
 
             // Calculate scrollback offset
             int scrollbackCount = buffer.ScrollbackCount;
@@ -403,20 +507,67 @@ public class TerminalControl : FrameworkElement
             var searchMatchBrush = searchMatchSet.Count > 0 ? GetCachedBrush(Color.FromArgb(100, 0xFB, 0xBF, 0x24)) : null;
             var currentMatchBrush = currentMatchSet.Count > 0 ? GetCachedBrush(Color.FromArgb(180, 0xFB, 0x92, 0x3C)) : null;
 
-            // Render visible rows with batched text
+            if (_rowCells.Length < _cols)
+            {
+                _rowCells = new TerminalCell[_cols];
+                _rowFg = new Color[_cols];
+                _rowBg = new Color?[_cols];
+            }
+
             for (int visRow = 0; visRow < _rows; visRow++)
             {
                 int virtualLine = viewStartLine + visRow;
                 bool isScrollback = virtualLine < scrollbackCount;
                 int bufferRow = virtualLine - scrollbackCount;
-
-                TerminalCell[]? scrollbackLine = null;
-                if (isScrollback)
-                    scrollbackLine = buffer.GetScrollbackLine(virtualLine);
-
+                var scrollbackLine = isScrollback ? buffer.GetScrollbackLine(virtualLine) : null;
                 double y = visRow * _cellHeight;
 
-                // Text run state for batching
+                // Pass 1: resolve colors and paint backgrounds merged into runs (also avoids
+                // hairline seams between adjacent cells at fractional cell widths).
+                int bgRunStart = -1;
+                Color? bgRunColor = null;
+                for (int c = 0; c < _cols; c++)
+                {
+                    var cell = GetViewCell(buffer, scrollbackLine, isScrollback, bufferRow, c);
+                    _rowCells[c] = cell;
+                    var (fg, bg) = ResolveCellColors(cell.Attribute, _selection.IsSelected(visRow, c));
+                    _rowFg[c] = fg;
+                    _rowBg[c] = bg;
+
+                    if (bg != bgRunColor)
+                    {
+                        if (bgRunColor is { } runColor)
+                            DrawCellRect(dc, GetCachedBrush(runColor), bgRunStart, c - bgRunStart, y);
+                        bgRunStart = c;
+                        bgRunColor = bg;
+                    }
+                }
+                if (bgRunColor is { } lastRunColor)
+                    DrawCellRect(dc, GetCachedBrush(lastRunColor), bgRunStart, _cols - bgRunStart, y);
+
+                // Search match highlight (behind text)
+                if (currentMatchBrush != null || searchMatchBrush != null)
+                {
+                    for (int c = 0; c < _cols; c++)
+                    {
+                        if (currentMatchBrush != null && currentMatchSet.Contains((visRow, c)))
+                            DrawCellRect(dc, currentMatchBrush, c, 1, y);
+                        else if (searchMatchBrush != null && searchMatchSet.Contains((visRow, c)))
+                            DrawCellRect(dc, searchMatchBrush, c, 1, y);
+                    }
+                }
+
+                // URL hover highlight
+                if (_hoveredUrl is { } url && visRow == url.row)
+                {
+                    var urlPen = new Pen(GetCachedBrush(Color.FromRgb(0x81, 0x8C, 0xF8)), 1);
+                    urlPen.Freeze();
+                    dc.DrawLine(urlPen,
+                        new Point(url.startCol * _cellWidth, y + _cellHeight - 1),
+                        new Point((url.endCol + 1) * _cellWidth, y + _cellHeight - 1));
+                }
+
+                // Pass 2: text, batched into runs of ASCII with identical style.
                 int runStartCol = -1;
                 Color runFgColor = default;
                 bool runBold = false, runItalic = false, runDim = false;
@@ -425,128 +576,71 @@ public class TerminalControl : FrameworkElement
 
                 for (int c = 0; c < _cols; c++)
                 {
-                    TerminalCell cell;
-                    if (isScrollback)
-                    {
-                        cell = (scrollbackLine != null && c < scrollbackLine.Length)
-                            ? scrollbackLine[c]
-                            : TerminalCell.Empty;
-                    }
-                    else if (bufferRow >= 0 && bufferRow < buffer.Rows && c < buffer.Cols)
-                    {
-                        cell = buffer.CellAt(bufferRow, c);
-                    }
-                    else
-                    {
-                        cell = TerminalCell.Empty;
-                    }
+                    var cell = _rowCells[c];
+                    var flags = cell.Attribute.Flags;
 
-                    double x = c * _cellWidth;
-                    var attr = cell.Attribute;
-                    bool isSelected = _selection.IsSelected(visRow, c);
-                    bool isInverse = attr.Flags.HasFlag(CellFlags.Inverse) != isSelected;
-
-                    // Cell colors
-                    TerminalColor cellBg, cellFg;
-                    if (isInverse)
+                    // Hidden (SGR 8) and blank cells draw no glyphs; wide-char continuation
+                    // cells ('\0', width 0) are covered by the glyph in the previous cell.
+                    bool hasChar = cell.Character != '\0' && cell.Character != ' ' && !flags.HasFlag(CellFlags.Hidden);
+                    if (!hasChar)
                     {
-                        cellBg = attr.Foreground.IsDefault ? _theme.Foreground : attr.Foreground;
-                        cellFg = attr.Background.IsDefault ? _theme.Background : attr.Background;
-                    }
-                    else
-                    {
-                        cellBg = attr.Background;
-                        cellFg = attr.Foreground;
-                    }
-
-                    if (isSelected && _theme.SelectionBackground.HasValue)
-                        cellBg = _theme.SelectionBackground.Value;
-
-                    // Draw cell background
-                    if (!cellBg.IsDefault)
-                    {
-                        dc.DrawRectangle(GetCachedBrush(ToWpfColor(cellBg)), null,
-                            new Rect(x, y, _cellWidth, _cellHeight));
-                    }
-
-                    // Search match highlight (behind text)
-                    bool isSearchMatch = searchMatchSet.Contains((visRow, c));
-                    bool isCurrentMatch = currentMatchSet.Contains((visRow, c));
-                    if (isCurrentMatch)
-                        dc.DrawRectangle(currentMatchBrush, null, new Rect(x, y, _cellWidth, _cellHeight));
-                    else if (isSearchMatch)
-                        dc.DrawRectangle(searchMatchBrush, null, new Rect(x, y, _cellWidth, _cellHeight));
-
-                    // URL hover highlight
-                    if (_hoveredUrl is { } url && visRow == url.row && c >= url.startCol && c <= url.endCol)
-                    {
-                        var urlPen = new Pen(GetCachedBrush(Color.FromRgb(0x81, 0x8C, 0xF8)), 1);
-                        urlPen.Freeze();
-                        dc.DrawLine(urlPen, new Point(x, y + _cellHeight - 1), new Point(x + _cellWidth, y + _cellHeight - 1));
-                    }
-
-                    // Text batching: group consecutive characters with same visual style
-                    bool hasChar = cell.Character != '\0' && cell.Character != ' ';
-                    if (hasChar)
-                    {
-                        var fgColor = cellFg.IsDefault ? ToWpfColor(_theme.Foreground) : ToWpfColor(cellFg);
-                        bool bold = attr.Flags.HasFlag(CellFlags.Bold);
-                        bool italic = attr.Flags.HasFlag(CellFlags.Italic);
-                        bool dim = attr.Flags.HasFlag(CellFlags.Dim);
-                        bool underline = attr.Flags.HasFlag(CellFlags.Underline);
-                        bool strikethrough = attr.Flags.HasFlag(CellFlags.Strikethrough);
-
-                        // Non-ASCII glyphs (icons, emoji, CJK) often come from fallback fonts with
-                        // different advance widths, so draw each one on its own at its grid column
-                        // instead of letting it shift the rest of the run.
-                        if (cell.Character > '\x7E' || cell.Width == 2)
+                        if (runStartCol >= 0)
                         {
-                            if (runStartCol >= 0)
-                            {
-                                FlushTextRun(dc, dpi, y, runStartCol, runFgColor, runBold, runItalic, runDim, runUnderline, runStrikethrough);
-                                runStartCol = -1;
-                            }
-
-                            _textRunBuffer.Clear();
-                            _textRunBuffer.Append(cell.Character);
-                            if (cell.LowSurrogate != '\0')
-                                _textRunBuffer.Append(cell.LowSurrogate);
-                            FlushTextRun(dc, dpi, y, c, fgColor, bold, italic, dim, underline, strikethrough,
-                                cellCount: Math.Max(1, cell.Width));
-                            _textRunBuffer.Clear();
-                            continue;
+                            FlushTextRun(dc, dpi, y, runStartCol, runFgColor, runBold, runItalic, runDim, runUnderline, runStrikethrough);
+                            runStartCol = -1;
                         }
+                        continue;
+                    }
 
-                        // Style changed? Flush the current run first
-                        if (runStartCol >= 0 && (fgColor != runFgColor || bold != runBold ||
-                            italic != runItalic || dim != runDim ||
-                            underline != runUnderline || strikethrough != runStrikethrough))
+                    var fgColor = _rowFg[c];
+                    bool bold = flags.HasFlag(CellFlags.Bold);
+                    bool italic = flags.HasFlag(CellFlags.Italic);
+                    bool dim = flags.HasFlag(CellFlags.Dim);
+                    bool underline = flags.HasFlag(CellFlags.Underline);
+                    bool strikethrough = flags.HasFlag(CellFlags.Strikethrough);
+
+                    // Non-ASCII glyphs (icons, emoji, CJK, combining sequences) often come from
+                    // fallback fonts with different advance widths, so draw each one on its own
+                    // at its grid column instead of letting it shift the rest of the run.
+                    if (cell.Character > '\x7E' || cell.Width == 2 || cell.Combining != null)
+                    {
+                        if (runStartCol >= 0)
                         {
                             FlushTextRun(dc, dpi, y, runStartCol, runFgColor, runBold, runItalic, runDim, runUnderline, runStrikethrough);
                             runStartCol = -1;
                         }
 
-                        // Start new run or continue existing
-                        if (runStartCol < 0)
-                        {
-                            runStartCol = c;
-                            runFgColor = fgColor;
-                            runBold = bold;
-                            runItalic = italic;
-                            runDim = dim;
-                            runUnderline = underline;
-                            runStrikethrough = strikethrough;
-                            _textRunBuffer.Clear();
-                        }
-
-                        _textRunBuffer.Append(cell.Character);
+                        _textRunBuffer.Clear();
+                        AppendGlyphText(_textRunBuffer, cell);
+                        FlushTextRun(dc, dpi, y, c, fgColor, bold, italic, dim, underline, strikethrough,
+                            cellCount: Math.Max(1, cell.Width), singleGlyph: true);
+                        _textRunBuffer.Clear();
+                        continue;
                     }
-                    else if (runStartCol >= 0)
+
+                    // Style changed? Flush the current run first
+                    if (runStartCol >= 0 && (fgColor != runFgColor || bold != runBold ||
+                        italic != runItalic || dim != runDim ||
+                        underline != runUnderline || strikethrough != runStrikethrough))
                     {
-                        // Empty cell — flush the current run
                         FlushTextRun(dc, dpi, y, runStartCol, runFgColor, runBold, runItalic, runDim, runUnderline, runStrikethrough);
                         runStartCol = -1;
                     }
+
+                    // Start new run or continue existing
+                    if (runStartCol < 0)
+                    {
+                        runStartCol = c;
+                        runFgColor = fgColor;
+                        runBold = bold;
+                        runItalic = italic;
+                        runDim = dim;
+                        runUnderline = underline;
+                        runStrikethrough = strikethrough;
+                        _textRunBuffer.Clear();
+                    }
+
+                    _textRunBuffer.Append(cell.Character);
                 }
 
                 // Flush final run for this row
@@ -555,27 +649,29 @@ public class TerminalControl : FrameworkElement
             }
 
             // Cursor (only when viewing live buffer)
-            if (!isScrolledBack && buffer.CursorVisible && IsPaneFocused && (_cursorVisible || !_cursorBlink))
-            {
-                double cx = buffer.CursorCol * _cellWidth;
-                double cy = buffer.CursorRow * _cellHeight;
-                var cursorColor = _theme.CursorColor.HasValue
-                    ? ToWpfColor(_theme.CursorColor.Value)
-                    : ToWpfColor(_theme.Foreground);
-                var cursorBrush = GetCachedBrush(Color.FromArgb(200, cursorColor.R, cursorColor.G, cursorColor.B));
+            if (!isScrolledBack && buffer.CursorVisible)
+                DrawCursor(dc, buffer, dpi);
 
-                switch ((_cursorStyle ?? "bar").ToLowerInvariant())
-                {
-                    case "block":
-                        dc.DrawRectangle(cursorBrush, null, new Rect(cx, cy, _cellWidth, _cellHeight));
-                        break;
-                    case "underline":
-                        dc.DrawRectangle(cursorBrush, null, new Rect(cx, cy + _cellHeight - 2, _cellWidth, 2));
-                        break;
-                    default:
-                        dc.DrawRectangle(cursorBrush, null, new Rect(cx, cy, 2, _cellHeight));
-                        break;
-                }
+            // Visual bell flash
+            if (DateTime.UtcNow < _bellFlashUntil)
+            {
+                dc.DrawRectangle(GetCachedBrush(Color.FromArgb(25, 255, 255, 255)), null,
+                    new Rect(0, 0, ActualWidth, ActualHeight));
+            }
+
+            // Notification ring / focus indicator (drawn last so cell backgrounds can't cover them)
+            if (HasNotification)
+            {
+                var notifPen = new Pen(GetCachedBrush(Color.FromArgb(180, 0x63, 0x66, 0xF1)), 2);
+                notifPen.Freeze();
+                dc.DrawRoundedRectangle(null, notifPen, new Rect(1, 1, Math.Max(0, ActualWidth - 2), Math.Max(0, ActualHeight - 2)), 4, 4);
+            }
+
+            if (IsPaneFocused)
+            {
+                var focusPen = new Pen(GetCachedBrush(Color.FromArgb(50, 0x81, 0x8C, 0xF8)), 1);
+                focusPen.Freeze();
+                dc.DrawRectangle(null, focusPen, new Rect(0, 0, ActualWidth, ActualHeight));
             }
 
             // Scrollback indicator
@@ -606,11 +702,115 @@ public class TerminalControl : FrameworkElement
         }
     }
 
+    private static void AppendGlyphText(StringBuilder sb, TerminalCell cell)
+    {
+        sb.Append(cell.Character);
+        if (cell.LowSurrogate != '\0')
+            sb.Append(cell.LowSurrogate);
+        if (cell.Combining != null)
+            sb.Append(cell.Combining);
+    }
+
+    private void DrawCellRect(DrawingContext dc, Brush brush, int col, int count, double y) =>
+        dc.DrawRectangle(brush, null, new Rect(col * _cellWidth, y, count * _cellWidth, _cellHeight));
+
+    /// <summary>Effective cursor shape: an app's DECSCUSR request wins over the user setting.</summary>
+    private (string Shape, bool Blink) GetCursorShape(TerminalBuffer buffer) => buffer.CursorStyle switch
+    {
+        1 => ("block", true),
+        2 => ("block", false),
+        3 => ("underline", true),
+        4 => ("underline", false),
+        5 => ("bar", true),
+        6 => ("bar", false),
+        _ => ((_cursorStyle ?? "bar").ToLowerInvariant(), _cursorBlink),
+    };
+
+    /// <summary>Cursor cell rectangle in DIPs (covers both cells of a wide character).</summary>
+    internal Rect? GetCursorRect()
+    {
+        if (_session == null) return null;
+        var buffer = _session.Buffer;
+        if (buffer.Rows <= 0 || buffer.Cols <= 0) return null;
+
+        int row = Math.Clamp(buffer.CursorRow, 0, buffer.Rows - 1);
+        int col = Math.Clamp(buffer.CursorCol, 0, buffer.Cols - 1);
+
+        var cell = buffer.CellAt(row, col);
+        if (cell.Width == 0 && cell.Character == '\0' && col > 0 && buffer.CellAt(row, col - 1).Width == 2)
+        {
+            col--;
+            cell = buffer.CellAt(row, col);
+        }
+
+        int span = cell.Width == 2 && col + 1 < buffer.Cols ? 2 : 1;
+        return new Rect(col * _cellWidth, row * _cellHeight, span * _cellWidth, _cellHeight);
+    }
+
+    private void DrawCursor(DrawingContext dc, TerminalBuffer buffer, double dpi)
+    {
+        if (GetCursorRect() is not { } rect)
+            return;
+
+        int row = (int)Math.Round(rect.Y / _cellHeight);
+        int col = (int)Math.Round(rect.X / _cellWidth);
+        if (row >= _rows || col >= _cols)
+            return;
+
+        var cell = buffer.CellAt(row, col);
+        int cellSpan = (int)Math.Round(rect.Width / _cellWidth);
+        var cursorColor = _theme.CursorColor is { IsDefault: false } cc ? ToWpfColor(cc) : EffectiveForeground;
+
+        if (!IsPaneFocused)
+        {
+            // Unfocused panes show a hollow block so the cursor position stays visible.
+            var pen = new Pen(GetCachedBrush(Color.FromArgb(160, cursorColor.R, cursorColor.G, cursorColor.B)), 1);
+            pen.Freeze();
+            dc.DrawRectangle(null, pen, new Rect(rect.X + 0.5, rect.Y + 0.5, Math.Max(0, rect.Width - 1), Math.Max(0, rect.Height - 1)));
+            return;
+        }
+
+        var (shape, blink) = GetCursorShape(buffer);
+        if (blink && !_cursorVisible)
+            return;
+
+        var cursorBrush = GetCachedBrush(cursorColor);
+        switch (shape)
+        {
+            case "block":
+                dc.DrawRectangle(cursorBrush, null, rect);
+                // Redraw the glyph under the block in the cell's background color so it stays legible.
+                if (cell.Character != '\0' && cell.Character != ' ' && !cell.Attribute.Flags.HasFlag(CellFlags.Hidden))
+                {
+                    var (_, cellBg) = ResolveCellColors(cell.Attribute, isSelected: false);
+                    var textColor = cellBg ?? EffectiveBackground;
+                    if (ContrastRatio(textColor, cursorColor) < 1.5)
+                        textColor = ContrastingColor(cursorColor);
+                    var flags = cell.Attribute.Flags;
+                    _textRunBuffer.Clear();
+                    AppendGlyphText(_textRunBuffer, cell);
+                    FlushTextRun(dc, dpi, rect.Y, col, textColor, flags.HasFlag(CellFlags.Bold), flags.HasFlag(CellFlags.Italic),
+                        dim: false, underline: false, strikethrough: false, cellCount: cellSpan, singleGlyph: true);
+                    _textRunBuffer.Clear();
+                }
+                break;
+            case "underline":
+                dc.DrawRectangle(cursorBrush, null, new Rect(rect.X, rect.Bottom - 2, rect.Width, 2));
+                break;
+            default:
+                dc.DrawRectangle(cursorBrush, null, new Rect(rect.X, rect.Y, 2, rect.Height));
+                break;
+        }
+    }
+
     /// <summary>
     /// Draws a batched text run and its decorations (underline/strikethrough).
+    /// Single glyphs are fitted into their cells: fallback-font icons/emoji wider than the
+    /// cell are scaled down, and wide glyphs are centered in their two cells.
     /// </summary>
     private void FlushTextRun(DrawingContext dc, double dpi, double y, int startCol,
-        Color fgColor, bool bold, bool italic, bool dim, bool underline, bool strikethrough, int cellCount = -1)
+        Color fgColor, bool bold, bool italic, bool dim, bool underline, bool strikethrough,
+        int cellCount = -1, bool singleGlyph = false)
     {
         if (_textRunBuffer.Length == 0) return;
 
@@ -628,9 +828,28 @@ public class TerminalControl : FrameworkElement
             dpi);
 
         double x = startCol * _cellWidth;
-        dc.DrawText(text, new Point(x, y));
-
         double runWidth = (cellCount > 0 ? cellCount : _textRunBuffer.Length) * _cellWidth;
+
+        if (singleGlyph)
+        {
+            double glyphWidth = text.WidthIncludingTrailingWhitespace;
+            if (glyphWidth > runWidth + 0.5)
+            {
+                double scale = runWidth / glyphWidth;
+                dc.PushTransform(new ScaleTransform(scale, scale, x, y + _cellHeight / 2));
+                dc.DrawText(text, new Point(x, y));
+                dc.Pop();
+            }
+            else
+            {
+                double offset = cellCount == 2 ? Math.Max(0, (runWidth - glyphWidth) / 2) : 0;
+                dc.DrawText(text, new Point(x + offset, y));
+            }
+        }
+        else
+        {
+            dc.DrawText(text, new Point(x, y));
+        }
 
         if (underline)
         {
@@ -694,7 +913,7 @@ public class TerminalControl : FrameworkElement
         RequestRender(System.Windows.Threading.DispatcherPriority.Render);
     }
 
-    private void TrackInputText(string text)
+    internal void TrackInputText(string text)
     {
         if (string.IsNullOrEmpty(text))
             return;
@@ -738,7 +957,6 @@ public class TerminalControl : FrameworkElement
         if (allowInterception && TryInterceptCommand(command))
         {
             _suppressNextEnterToShell = true;
-            _suppressNextEnterTextInput = true;
 
             // The command text has already been sent character-by-character to the shell.
             // Cancel the current input line so a subsequent newline from agent output
@@ -791,30 +1009,50 @@ public class TerminalControl : FrameworkElement
     {
         if (_session == null) return;
 
-        var modifiers = Keyboard.Modifiers;
+        // Alt combos and F10 arrive as Key.System with the real key in SystemKey.
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+        // Keys consumed by an IME or a dead-key composition produce TextInput later; never
+        // forward them here as well, or the character would be sent twice.
+        if (key is Key.ImeProcessed or Key.DeadCharProcessed or Key.None)
+            return;
+
+        if (HandleKey(key, Keyboard.Modifiers))
+            e.Handled = true;
+    }
+
+    /// <summary>
+    /// Translates a key press into terminal input. Returns true when the key was consumed (in
+    /// which case WPF will not raise TextInput for it). Printable characters return false and
+    /// are delivered once, via <see cref="OnTextInput"/>.
+    /// </summary>
+    internal bool HandleKey(Key key, ModifierKeys modifiers)
+    {
+        if (_session == null) return false;
+
         bool ctrl = modifiers.HasFlag(ModifierKeys.Control);
         bool shift = modifiers.HasFlag(ModifierKeys.Shift);
         bool alt = modifiers.HasFlag(ModifierKeys.Alt);
 
         // Let application-level shortcuts bubble to MainWindow.
-        // Ctrl+Alt combos (pane focus), Ctrl+Tab (surface cycling),
-        // and Ctrl+Shift combos (split, zoom, search, etc.) are app-level.
-        if (ctrl && alt) return;
-        if (ctrl && shift) return;
-        if (ctrl && e.Key == Key.Tab) return;
+        // Ctrl+Alt combos (pane focus, and AltGr characters which arrive via TextInput),
+        // Ctrl+Tab (surface cycling), Ctrl+Shift combos (split, zoom, search, etc.) and Alt+F4.
+        if (ctrl && alt) return false;
+        if (ctrl && shift) return false;
+        if (ctrl && key == Key.Tab) return false;
+        if (alt && key == Key.F4) return false;
 
         // Ctrl+Backspace: delete previous word (send Ctrl+W / unix-word-rubout)
-        if (ctrl && e.Key == Key.Back)
+        if (ctrl && key == Key.Back)
         {
             _inputLineBuffer.Clear();
             EnsureLiveView();
             _session.Write("\x17");
-            e.Handled = true;
-            return;
+            return true;
         }
 
         // Terminal shortcuts
-        if (ctrl && e.Key == Key.C)
+        if (ctrl && key == Key.C)
         {
             if (!CopySelectionToClipboard())
             {
@@ -824,100 +1062,99 @@ public class TerminalControl : FrameworkElement
                 _session.Write("\x03");
             }
 
-            e.Handled = true;
-            return;
+            return true;
         }
 
-        if ((ctrl && e.Key == Key.V) || (shift && e.Key == Key.Insert))
+        if ((ctrl && key == Key.V) || (shift && key == Key.Insert))
         {
             PasteFromClipboard();
-            e.Handled = true;
-            return;
+            return true;
         }
 
-        if (ctrl && e.Key == Key.Insert)
+        if (ctrl && key == Key.Insert)
         {
             _ = CopySelectionToClipboard();
-            e.Handled = true;
-            return;
+            return true;
         }
 
         // Forward Ctrl+letter as control bytes (e.g. Ctrl+X => 0x18) for TUI apps like nano.
-        if (ctrl && !modifiers.HasFlag(ModifierKeys.Alt) && TryGetCtrlLetterSequence(e.Key, out var ctrlSequence))
+        if (ctrl && TryGetCtrlLetterSequence(key, out var ctrlSequence))
         {
             _inputLineBuffer.Clear();
             EnsureLiveView();
             _session.Write(ctrlSequence);
-            e.Handled = true;
-            return;
+            return true;
+        }
+
+        // Alt+letter/digit => ESC prefix (meta), e.g. PSReadLine/readline word commands.
+        if (alt && !ctrl && TryGetAltSequence(key, shift, out var altSequence))
+        {
+            EnsureLiveView();
+            _session.Write(altSequence);
+            return true;
         }
 
         bool appCursor = _session.Buffer.ApplicationCursorKeys;
-        string? sequence = KeyToVtSequence(e.Key, modifiers, appCursor);
-        if (sequence != null)
-        {
-            if (e.Key == Key.Back)
-                TrackInputText("\b");
-            else if (e.Key == Key.Enter)
-            {
-                SubmitBufferedCommand(allowInterception: true);
-                if (_suppressNextEnterToShell)
-                {
-                    _suppressNextEnterToShell = false;
-                    e.Handled = true;
-                    return;
-                }
-            }
+        string? sequence = KeyToVtSequence(key, modifiers, appCursor);
+        if (sequence == null)
+            return false;
 
-            EnsureLiveView();
-            _session.Write(sequence);
-            e.Handled = true;
+        if (key == Key.Back)
+        {
+            TrackInputText("\b");
         }
+        else if (key == Key.Enter)
+        {
+            SubmitBufferedCommand(allowInterception: true);
+            if (_suppressNextEnterToShell)
+            {
+                _suppressNextEnterToShell = false;
+                return true;
+            }
+        }
+
+        EnsureLiveView();
+        _session.Write(sequence);
+        _selection.ClearSelection();
+        return true;
     }
 
     protected override void OnTextInput(TextCompositionEventArgs e)
     {
         if (_session == null || string.IsNullOrEmpty(e.Text)) return;
+        e.Handled = true;
+        HandleTextInput(e.Text);
+    }
 
-        // KeyDown handles Enter; suppress the trailing TextInput CR/LF when
-        // an intercepted command consumed the shell submission.
-        if (_suppressNextEnterTextInput && (e.Text.Contains('\r') || e.Text.Contains('\n')))
-        {
-            _suppressNextEnterTextInput = false;
-            e.Handled = true;
+    /// <summary>
+    /// Sends typed text to the shell. Enter, Backspace, Tab, Escape and Ctrl+letters are
+    /// written by <see cref="HandleKey"/>; their TextInput echoes are dropped here so each
+    /// key reaches the shell exactly once.
+    /// </summary>
+    internal void HandleTextInput(string text)
+    {
+        if (_session == null || string.IsNullOrEmpty(text)) return;
+
+        // KeyDown handles Enter (including intercepted commands); never send CR/LF twice.
+        if (text.Contains('\r') || text.Contains('\n'))
             return;
+
+        // Control characters (Ctrl+letter, Backspace, Tab, Escape) were already sent from
+        // KeyDown; only printable text is forwarded from here.
+        var printable = new StringBuilder(text.Length);
+        foreach (var ch in text)
+        {
+            if (!char.IsControl(ch))
+                printable.Append(ch);
         }
 
-        // Prevent duplicate newline writes from TextInput path.
-        if (e.Text.Contains('\r') || e.Text.Contains('\n'))
-        {
-            e.Handled = true;
+        if (printable.Length == 0)
             return;
-        }
 
-        // Handle Ctrl+C (copy when selection exists)
-        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Text == "\x03")
-        {
-            if (_selection.HasSelection)
-            {
-                var text = _selection.GetSelectedText(_session.Buffer, _scrollOffset);
-                if (!string.IsNullOrEmpty(text))
-                    Clipboard.SetText(text);
-                _selection.ClearSelection();
-                return;
-            }
-        }
-
-        // Handle Ctrl+V (paste)
-        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Text == "\x16")
-        {
-            PasteFromClipboard();
-            return;
-        }
-
+        var toSend = printable.ToString();
         EnsureLiveView();
-        TrackInputText(e.Text);
-        _session.Write(e.Text);
+        TrackInputText(toSend);
+        _session.Write(toSend);
         _selection.ClearSelection();
     }
 
@@ -1457,7 +1694,7 @@ public class TerminalControl : FrameworkElement
     {
         if (_session == null) return;
 
-        _session.Buffer.EraseInDisplay(3);
+        _session.Buffer.ClearScreenAndScrollback();
         _session.Buffer.MoveCursorTo(0, 0);
         _scrollOffset = 0;
         _followOutput = true;
@@ -1501,62 +1738,112 @@ public class TerminalControl : FrameworkElement
     protected override int VisualChildrenCount => 1;
     protected override Visual GetVisualChild(int index) => _visual;
 
-    private static bool TryGetCtrlLetterSequence(Key key, out string sequence)
+    internal static bool TryGetCtrlLetterSequence(Key key, out string sequence)
     {
         sequence = "";
-        if (key < Key.A || key > Key.Z)
+        char? code = key switch
+        {
+            >= Key.A and <= Key.Z => (char)(key - Key.A + 1),
+            Key.Space => '\0',                    // Ctrl+Space => NUL (PSReadLine MenuComplete)
+            Key.OemOpenBrackets => '\x1b',        // Ctrl+[
+            Key.Oem5 => '\x1c',                   // Ctrl+\ (US layout)
+            Key.OemCloseBrackets => '\x1d',       // Ctrl+]
+            _ => null,
+        };
+
+        if (code == null)
             return false;
 
-        var controlCode = (char)(key - Key.A + 1);
-        sequence = controlCode.ToString();
+        sequence = code.Value.ToString();
         return true;
     }
 
-    private static string? KeyToVtSequence(Key key, ModifierKeys modifiers, bool appCursor)
+    /// <summary>Alt+letter/digit as ESC-prefixed meta sequences (xterm "metaSendsEscape").</summary>
+    internal static bool TryGetAltSequence(Key key, bool shift, out string sequence)
     {
-        if (appCursor)
+        sequence = "";
+        if (key is >= Key.A and <= Key.Z)
         {
-            var appSeq = key switch
-            {
-                Key.Up => "\x1bOA",
-                Key.Down => "\x1bOB",
-                Key.Right => "\x1bOC",
-                Key.Left => "\x1bOD",
-                Key.Home => "\x1bOH",
-                Key.End => "\x1bOF",
-                _ => (string?)null,
-            };
-            if (appSeq != null) return appSeq;
+            var ch = (char)((shift ? 'A' : 'a') + (key - Key.A));
+            sequence = "\x1b" + ch;
+            return true;
         }
 
+        if (key is >= Key.D0 and <= Key.D9 && !shift)
+        {
+            sequence = "\x1b" + (char)('0' + (key - Key.D0));
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Maps non-text keys to xterm VT input sequences. Modified cursor/editing/function keys
+    /// use the xterm "CSI 1;m X" / "CSI n;m ~" forms (m = 1 + Shift + 2*Alt + 4*Ctrl), which
+    /// ConPTY translates back into the modified key events PSReadLine expects (Ctrl+Left etc.).
+    /// </summary>
+    internal static string? KeyToVtSequence(Key key, ModifierKeys modifiers, bool appCursor)
+    {
+        int mod = 1
+            + (modifiers.HasFlag(ModifierKeys.Shift) ? 1 : 0)
+            + (modifiers.HasFlag(ModifierKeys.Alt) ? 2 : 0)
+            + (modifiers.HasFlag(ModifierKeys.Control) ? 4 : 0);
+        bool hasMod = mod > 1;
+
+        char? cursorFinal = key switch
+        {
+            Key.Up => 'A',
+            Key.Down => 'B',
+            Key.Right => 'C',
+            Key.Left => 'D',
+            Key.Home => 'H',
+            Key.End => 'F',
+            _ => null,
+        };
+        if (cursorFinal is { } cf)
+        {
+            if (hasMod) return $"\x1b[1;{mod}{cf}";
+            return appCursor ? $"\x1bO{cf}" : $"\x1b[{cf}";
+        }
+
+        char? ss3Final = key switch
+        {
+            Key.F1 => 'P',
+            Key.F2 => 'Q',
+            Key.F3 => 'R',
+            Key.F4 => 'S',
+            _ => null,
+        };
+        if (ss3Final is { } sf)
+            return hasMod ? $"\x1b[1;{mod}{sf}" : $"\x1bO{sf}";
+
+        int? tildeCode = key switch
+        {
+            Key.Insert => 2,
+            Key.Delete => 3,
+            Key.PageUp => 5,
+            Key.PageDown => 6,
+            Key.F5 => 15,
+            Key.F6 => 17,
+            Key.F7 => 18,
+            Key.F8 => 19,
+            Key.F9 => 20,
+            Key.F10 => 21,
+            Key.F11 => 23,
+            Key.F12 => 24,
+            _ => null,
+        };
+        if (tildeCode is { } tc)
+            return hasMod ? $"\x1b[{tc};{mod}~" : $"\x1b[{tc}~";
+
+        bool alt = modifiers.HasFlag(ModifierKeys.Alt);
         return key switch
         {
-            Key.Enter => "\r",
+            Key.Enter => alt ? "\x1b\r" : "\r",
             Key.Escape => "\x1b",
-            Key.Back => "\x7f",
+            Key.Back => alt ? "\x1b\x7f" : "\x7f",
             Key.Tab => modifiers.HasFlag(ModifierKeys.Shift) ? "\x1b[Z" : "\t",
-            Key.Up => "\x1b[A",
-            Key.Down => "\x1b[B",
-            Key.Right => "\x1b[C",
-            Key.Left => "\x1b[D",
-            Key.Home => "\x1b[H",
-            Key.End => "\x1b[F",
-            Key.Insert => "\x1b[2~",
-            Key.Delete => "\x1b[3~",
-            Key.PageUp => "\x1b[5~",
-            Key.PageDown => "\x1b[6~",
-            Key.F1 => "\x1bOP",
-            Key.F2 => "\x1bOQ",
-            Key.F3 => "\x1bOR",
-            Key.F4 => "\x1bOS",
-            Key.F5 => "\x1b[15~",
-            Key.F6 => "\x1b[17~",
-            Key.F7 => "\x1b[18~",
-            Key.F8 => "\x1b[19~",
-            Key.F9 => "\x1b[20~",
-            Key.F10 => "\x1b[21~",
-            Key.F11 => "\x1b[23~",
-            Key.F12 => "\x1b[24~",
             _ => null,
         };
     }

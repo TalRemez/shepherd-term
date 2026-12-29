@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Media;
 
 namespace Cmux.Controls;
@@ -10,10 +11,10 @@ namespace Cmux.Controls;
 /// </summary>
 internal static class TerminalFontResolver
 {
-    private static readonly string[] MonospaceFallbacks =
+    internal static readonly string[] MonospaceFallbacks =
         ["Cascadia Mono", "Cascadia Code", "Consolas", "Lucida Console", "Courier New"];
 
-    private static readonly string[] SymbolFallbacks = ["Segoe UI Symbol", "Segoe UI Emoji"];
+    internal static readonly string[] SymbolFallbacks = ["Segoe UI Symbol", "Segoe UI Emoji"];
 
     private static HashSet<string>? _installed;
     private static string? _nerdFont;
@@ -30,29 +31,9 @@ internal static class TerminalFontResolver
 
             EnsureFontList();
 
-            var chain = new List<string>();
-
-            // The setting itself may already be a comma-separated fallback list.
-            foreach (var name in requested.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            {
-                if (IsInstalled(name))
-                    chain.Add(name);
-            }
-
-            if (chain.Count == 0)
-            {
-                var mono = MonospaceFallbacks.FirstOrDefault(IsInstalled);
-                if (mono != null)
-                    chain.Add(mono);
-            }
-
-            if (_nerdFont != null)
-                chain.Add(_nerdFont);
-
-            chain.AddRange(SymbolFallbacks.Where(IsInstalled));
-
+            var chain = BuildChain(requested, _installed!, _nerdFont, CanWpfResolve);
             var family = chain.Count > 0
-                ? new FontFamily(string.Join(", ", chain.Distinct(StringComparer.OrdinalIgnoreCase)))
+                ? new FontFamily(string.Join(", ", chain))
                 : new FontFamily(requested.Length > 0 ? requested : "Consolas");
 
             Cache[requested] = family;
@@ -60,26 +41,136 @@ internal static class TerminalFontResolver
         }
     }
 
-    private static bool IsInstalled(string name) => _installed!.Contains(name);
+    /// <summary>
+    /// Pure chain builder: requested (installed) families first, then a monospace fallback if none
+    /// of the requested ones exist, then the preferred Nerd Font, then symbol/emoji fonts.
+    /// </summary>
+    internal static List<string> BuildChain(
+        string? requested,
+        ISet<string> installed,
+        string? nerdFont,
+        Func<string, bool>? extraResolver = null)
+    {
+        var chain = new List<string>();
+
+        void Add(string name)
+        {
+            if (!chain.Contains(name, StringComparer.OrdinalIgnoreCase))
+                chain.Add(name);
+        }
+
+        // The setting itself may already be a comma-separated fallback list.
+        foreach (var name in (requested ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var resolved = ResolveName(name, installed, extraResolver);
+            if (resolved != null)
+                Add(resolved);
+        }
+
+        if (chain.Count == 0)
+        {
+            var mono = MonospaceFallbacks.FirstOrDefault(installed.Contains);
+            if (mono != null)
+                Add(mono);
+        }
+
+        if (nerdFont != null)
+            Add(nerdFont);
+
+        foreach (var symbol in SymbolFallbacks.Where(installed.Contains))
+            Add(symbol);
+
+        return chain;
+    }
+
+    /// <summary>
+    /// Maps a configured family name to one WPF can load. Handles the abbreviated Nerd Font
+    /// names used by Windows Terminal / GDI ("MesloLGM NF", "... NFM", "... NFP"), which WPF
+    /// does not know: it only sees the typographic family ("MesloLGM Nerd Font Mono").
+    /// </summary>
+    internal static string? ResolveName(string name, ISet<string> installed, Func<string, bool>? extraResolver = null)
+    {
+        if (installed.Contains(name))
+            return name;
+
+        foreach (var (suffix, replacement) in new[] { (" NFM", " Nerd Font Mono"), (" NFP", " Nerd Font Propo"), (" NF", " Nerd Font") })
+        {
+            if (name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                var expanded = name[..^suffix.Length] + replacement;
+                if (installed.Contains(expanded))
+                    return expanded;
+            }
+        }
+
+        if (extraResolver != null && extraResolver(name))
+            return name;
+
+        return null;
+    }
+
+    /// <summary>Picks the best Nerd Font: a "Nerd Font Mono" family (single-width icons) first.</summary>
+    internal static string? PickNerdFont(IEnumerable<string> installed) =>
+        installed
+            .Where(n => n.Contains("Nerd Font", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(n => n.Contains("Nerd Font Mono", StringComparison.OrdinalIgnoreCase) ? 0
+                : n.Contains("Nerd Font Propo", StringComparison.OrdinalIgnoreCase) ? 2 : 1)
+            .ThenBy(n => n.Length)
+            .ThenBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
+
+    /// <summary>Installed family names as WPF sees them (includes per-user fonts).</summary>
+    internal static IReadOnlySet<string> InstalledFamilies
+    {
+        get
+        {
+            lock (Cache)
+            {
+                EnsureFontList();
+                return _installed!;
+            }
+        }
+    }
+
+    internal static string? NerdFont
+    {
+        get
+        {
+            lock (Cache)
+            {
+                EnsureFontList();
+                return _nerdFont;
+            }
+        }
+    }
+
+    private static bool CanWpfResolve(string name)
+    {
+        try
+        {
+            var typeface = new Typeface(new FontFamily(name), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+            return typeface.TryGetGlyphTypeface(out _);
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     private static void EnsureFontList()
     {
         if (_installed != null)
             return;
 
-        _installed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var installed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var family in Fonts.SystemFontFamilies)
         {
             foreach (var name in family.FamilyNames.Values)
-                _installed.Add(name);
-            _installed.Add(family.Source);
+                installed.Add(name);
+            installed.Add(family.Source);
         }
 
-        // Prefer a "Nerd Font Mono" family (single-width icons), then any Nerd Font.
-        _nerdFont = _installed
-            .Where(n => n.Contains("Nerd Font", StringComparison.OrdinalIgnoreCase))
-            .OrderBy(n => n.Contains("Nerd Font Mono", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-            .ThenBy(n => n.Length)
-            .FirstOrDefault();
+        _nerdFont = PickNerdFont(installed);
+        _installed = installed;
     }
 }

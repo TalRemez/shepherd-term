@@ -18,7 +18,15 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
     private readonly Dictionary<string, TerminalSession> _sessions = [];
     private readonly Dictionary<string, List<string>> _paneCommandHistory = [];
     private readonly Dictionary<string, string?> _paneShells = [];
+    // Accessed from the UI thread, the daemon listen thread and session-create tasks.
     private readonly HashSet<string> _daemonPanes = [];
+    private volatile bool _disposed;
+
+    private bool IsDaemonPane(string paneId) { lock (_daemonPanes) return _daemonPanes.Contains(paneId); }
+    private bool AddDaemonPane(string paneId) { lock (_daemonPanes) return _daemonPanes.Add(paneId); }
+    private bool RemoveDaemonPane(string paneId) { lock (_daemonPanes) return _daemonPanes.Remove(paneId); }
+    private List<string> SnapshotDaemonPanes() { lock (_daemonPanes) return _daemonPanes.ToList(); }
+    private void ClearDaemonPanes() { lock (_daemonPanes) _daemonPanes.Clear(); }
     private readonly HashSet<string> _daemonOutputLogged = [];
     private static readonly object _daemonWaitLock = new();
     private static bool _daemonWaitDone;
@@ -95,14 +103,14 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
 
     private void OnDaemonRawOutput(string paneId, byte[] data)
     {
-        if (!_daemonPanes.Contains(paneId)) return;
+        if (!IsDaemonPane(paneId)) return;
         if (_sessions.TryGetValue(paneId, out var session))
             session.FeedOutput(data);
     }
 
     private void OnDaemonCwdChanged(string paneId, string dir)
     {
-        if (!_daemonPanes.Contains(paneId)) return;
+        if (!IsDaemonPane(paneId)) return;
         // Update the session's WorkingDirectory so it's captured in snapshots
         if (_sessions.TryGetValue(paneId, out var session))
             session.WorkingDirectory = dir;
@@ -112,24 +120,29 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
 
     private void OnDaemonTitleChanged(string paneId, string title)
     {
-        if (!_daemonPanes.Contains(paneId)) return;
+        if (!IsDaemonPane(paneId)) return;
     }
 
     private void OnDaemonSessionExited(string paneId, int exitCode)
     {
-        if (!_daemonPanes.Contains(paneId)) return;
-        _daemonPanes.Remove(paneId);
+        if (!IsDaemonPane(paneId)) return;
+        RemoveDaemonPane(paneId);
     }
 
     private void OnDaemonBellReceived(string paneId)
     {
-        if (!_daemonPanes.Contains(paneId)) return;
+        if (!IsDaemonPane(paneId)) return;
     }
 
     private void OnDaemonDisconnected()
     {
+        // The client also raises Disconnected when the app itself disposes it on exit; spawning
+        // replacement local shells then would just leak short-lived processes.
+        if (_disposed || App.IsShuttingDown)
+            return;
+
         // Daemon died — fall back all daemon sessions to local ConPTY
-        var paneIds = _daemonPanes.ToList();
+        var paneIds = SnapshotDaemonPanes();
         if (paneIds.Count == 0) return;
 
         DaemonLog($"[DaemonDisconnected] Falling back {paneIds.Count} sessions to local ConPTY");
@@ -153,7 +166,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
             }
         }
 
-        _daemonPanes.Clear();
+        ClearDaemonPanes();
     }
 
     public TerminalSession? GetSession(string paneId)
@@ -384,13 +397,18 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         var session = new TerminalSession(paneId, initCols, initRows);
         WireSessionEvents(session, paneId);
 
+        // Restore the app-side snapshot before any daemon output or the async daemon snapshot
+        // can arrive, so this stale copy never overwrites newer live state.
+        if (restoredState?.BufferSnapshot != null)
+            session.RestoreBufferSnapshot(restoredState.BufferSnapshot);
+
         // Set daemon delegates so Write/Resize route through daemon
         var daemon = App.DaemonClient;
         session.DaemonWrite = data => daemon.WriteAsync(paneId, data);
         session.DaemonResize = (cols, rows) => daemon.ResizeAsync(paneId, cols, rows);
 
         _sessions[paneId] = session;
-        _daemonPanes.Add(paneId);
+        AddDaemonPane(paneId);
 
         var effectiveCwd = workingDirectory ?? restoredState?.WorkingDirectory;
 
@@ -406,7 +424,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
                 if (result == null)
                 {
                     DaemonLog($"[DaemonSession:{paneId}] CreateSessionAsync returned NULL — falling back to local");
-                    _daemonPanes.Remove(paneId);
+                    RemoveDaemonPane(paneId);
                     session.DaemonWrite = null;
                     session.DaemonResize = null;
                     session.Start(command: shell, workingDirectory: effectiveCwd);
@@ -445,25 +463,20 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
                         DaemonLog($"[DaemonSession:{paneId}] GetSnapshotAsync returned null");
                     }
 
-                    // Send Enter after a brief delay to force the shell to print a fresh prompt.
-                    // The snapshot restores scrollback but the prompt line may be missing
-                    // because the shell already printed it before disconnect.
-                    await Task.Delay(300);
-                    await daemon.WriteAsync(paneId, [0x0d]); // CR = Enter
+                    // No synthetic Enter here: the daemon parses all shell output, so its
+                    // snapshot already contains the live prompt line. Sending CR would execute
+                    // whatever was left typed on that line before the app was closed.
                 }
             }
             catch (Exception ex)
             {
                 DaemonLog($"[DaemonSession:{paneId}] Exception — falling back to local: {ex.Message}");
-                _daemonPanes.Remove(paneId);
+                RemoveDaemonPane(paneId);
                 session.DaemonWrite = null;
                 session.DaemonResize = null;
                 session.Start(command: shell, workingDirectory: effectiveCwd);
             }
         });
-
-        if (restoredState?.BufferSnapshot != null)
-            session.RestoreBufferSnapshot(restoredState.BufferSnapshot);
 
         return session;
     }
@@ -480,10 +493,12 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         WireSessionEvents(session, paneId);
 
         _sessions[paneId] = session;
-        session.Start(command: shell, workingDirectory: workingDirectory ?? restoredState?.WorkingDirectory);
 
+        // Restore before starting the shell so the snapshot cannot overwrite its first output.
         if (restoredState?.BufferSnapshot != null)
             session.RestoreBufferSnapshot(restoredState.BufferSnapshot);
+
+        session.Start(command: shell, workingDirectory: workingDirectory ?? restoredState?.WorkingDirectory);
 
         return session;
     }
@@ -580,7 +595,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         // Stop and remove the session
         if (_sessions.TryGetValue(paneId, out var session))
         {
-            if (_daemonPanes.Remove(paneId))
+            if (RemoveDaemonPane(paneId))
                 _ = App.DaemonClient.CloseSessionAsync(paneId);
             session.Dispose();
             _sessions.Remove(paneId);
@@ -649,6 +664,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         CapturePaneSnapshotsForPersistence();
 
         // Unwire daemon events
@@ -663,7 +679,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         foreach (var session in _sessions.Values)
             session.Dispose();
         _sessions.Clear();
-        _daemonPanes.Clear();
+        ClearDaemonPanes();
         _paneShells.Clear();
     }
 }
