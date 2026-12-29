@@ -10,8 +10,8 @@ using Xunit;
 namespace Cmux.Tests;
 
 /// <summary>
-/// Daemon protocol tests that never open the fixed "cmux-daemon" pipe and never hit code paths that call
-/// DaemonClient.LogDaemon (which appends to the real %LOCALAPPDATA%\cmux\daemon-debug.log).
+/// Daemon protocol tests that never open the fixed "cmux-daemon" pipe. DaemonClient.LogDaemon is redirected
+/// (DaemonClient.LogOverride) so nothing is appended to the real %LOCALAPPDATA%\cmux\daemon-debug.log.
 /// DaemonClient's listen loop is driven directly with an in-memory stream.
 /// </summary>
 public class DaemonMessagesIpcTests
@@ -21,7 +21,7 @@ public class DaemonMessagesIpcTests
     {
         var values = typeof(DaemonMessageTypes).GetFields()
             .Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!).ToList();
-        values.Should().HaveCount(12).And.OnlyHaveUniqueItems();
+        values.Should().HaveCount(16).And.OnlyHaveUniqueItems();
         values.Should().AllSatisfy(v => v.Should().Be(v.ToUpperInvariant()));
     }
 
@@ -89,6 +89,8 @@ public class DaemonMessagesIpcTests
 
 public class DaemonClientListenLoopIpcTests
 {
+    static DaemonClientListenLoopIpcTests() => DaemonClient.LogOverride ??= _ => { };
+
     private sealed class Harness : IDisposable
     {
         public DaemonClient Client { get; } = new();
@@ -107,22 +109,17 @@ public class DaemonClientListenLoopIpcTests
             Client.CwdChanged += (p, d) => Cwds.Add((p, d));
             Client.BellReceived += p => Bells.Add(p);
             Client.Disconnected += () => Disconnects++;
+            Client.TestAttach(Stream.Null);
         }
 
-        public TaskCompletionSource<DaemonResponse?> Pending()
-        {
-            var tcs = new TaskCompletionSource<DaemonResponse?>();
-            Priv.SetField(Client, "_pendingResponse", tcs);
-            return tcs;
-        }
+        /// <summary>Registers a waiting request (as if sent); returns its id and response task.</summary>
+        public (long Id, Task<DaemonResponse?> Task) Pending() => Client.TestRegisterPending();
 
-        /// <summary>Runs the client's private listen loop over the given lines until EOF.</summary>
+        /// <summary>Runs the client's listen loop over the given lines until EOF.</summary>
         public void Feed(params string[] lines)
         {
             var bytes = Encoding.UTF8.GetBytes(string.Join("\n", lines) + "\n");
-            Priv.SetField(Client, "_reader", new StreamReader(new MemoryStream(bytes), Encoding.UTF8));
-            Priv.SetField(Client, "_connected", true);
-            Priv.Invoke(Client, "ListenLoop", CancellationToken.None);
+            Client.TestRunListenLoop(new MemoryStream(bytes));
         }
 
         public void Dispose() => Client.Dispose();
@@ -131,8 +128,8 @@ public class DaemonClientListenLoopIpcTests
     private static string Evt(string type, string? pane, string? data) =>
         JsonSerializer.Serialize(new DaemonEvent { Type = type, PaneId = pane, Data = data });
 
-    private static string Resp(bool ok, string? data = null, string? error = null) =>
-        JsonSerializer.Serialize(new DaemonResponse { Success = ok, Data = data, Error = error });
+    private static string Resp(bool ok, string? data = null, string? error = null, long? id = null) =>
+        JsonSerializer.Serialize(new DaemonResponse { Id = id, Success = ok, Data = data, Error = error });
 
     [Fact]
     public void OutputEvent_DecodesBase64()
@@ -202,11 +199,21 @@ public class DaemonClientListenLoopIpcTests
     {
         using var h = new Harness();
         var tcs = h.Pending();
-        h.Feed(Resp(true, "pong"));
+        h.Feed(Resp(true, "pong")); // untagged = legacy daemon, matched in send order
         tcs.Task.IsCompleted.Should().BeTrue();
         tcs.Task.Result!.Success.Should().BeTrue();
         tcs.Task.Result.Data.Should().Be("pong");
-        Priv.GetField<object?>(h.Client, "_pendingResponse").Should().BeNull();
+        h.Client.TestPendingCount.Should().Be(0);
+    }
+
+    [Fact]
+    public void PendingRequest_ReceivesTaggedResponse()
+    {
+        using var h = new Harness();
+        var tcs = h.Pending();
+        h.Feed(Resp(true, "pong", id: tcs.Id));
+        tcs.Task.Result!.Data.Should().Be("pong");
+        h.Client.TestPendingCount.Should().Be(0);
     }
 
     [Fact]
@@ -253,13 +260,28 @@ public class DaemonClientListenLoopIpcTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void StaleResponseAfterTimeout_IsNotDeliveredToNextRequest()
     {
-        // BUG: protocol has no request id. When a request times out (3s) its late response is handed to whatever
-        // request is pending next (e.g. ListSessions receives SessionCreate's payload).
+        // Regression: without request ids a late response (after the 3 s timeout) was handed to whatever
+        // request was pending next. Responses are now matched by id.
         using var h = new Harness();
+        var a = h.Pending();
+        h.Client.TestTimeout(a.Id).Should().BeTrue(); // A timed out
         var next = h.Pending(); // request B is pending; response A (stale) arrives first
+        h.Feed(Resp(true, "response-for-A", id: a.Id), Resp(true, "response-for-B", id: next.Id));
+        a.Task.Result.Should().BeNull();
+        next.Task.Result!.Data.Should().Be("response-for-B");
+        h.Client.DroppedResponseCount.Should().Be(1);
+    }
+
+    [Fact]
+    public void StaleUntaggedResponseAfterTimeout_LegacyDaemon_IsNotDeliveredToNextRequest()
+    {
+        // Legacy daemons do not echo ids but answer every line in order: FIFO matching stays exact.
+        using var h = new Harness();
+        var a = h.Pending();
+        h.Client.TestTimeout(a.Id);
+        var next = h.Pending();
         h.Feed(Resp(true, "response-for-A"), Resp(true, "response-for-B"));
         next.Task.Result!.Data.Should().Be("response-for-B");
     }
@@ -285,6 +307,8 @@ public class DaemonPipeServerIpcTests
 
     private static DaemonResponse Process(DaemonPipeServer s, string json) =>
         JsonSerializer.Deserialize<DaemonResponse>((string)Priv.Invoke(s, "ProcessRequest", json)!)!;
+
+    static DaemonPipeServerIpcTests() => DaemonClient.LogOverride ??= _ => { };
 
     [Fact]
     public void ProcessRequest_JsonNull_InvalidRequest()
@@ -344,8 +368,8 @@ public class DaemonPipeServerIpcTests
     public void Broadcast_SessionEvents_AreReadableByDaemonClient()
     {
         var (server, mgr) = NewServer();
-        var channel = Channel.CreateUnbounded<string>();
-        Priv.GetField<System.Collections.Concurrent.ConcurrentDictionary<string, Channel<string>>>(server, "_clientChannels")["c1"] = channel;
+        var (clientId, channel) = server.TestAddClient("c1");
+        server.TestSetOwner("p1", clientId); // events are routed to the pane's owner only
 
         void Raise(string evt, params object[] args) =>
             ((Delegate)typeof(DaemonSessionManager).GetField(evt, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(mgr)!)
@@ -359,7 +383,7 @@ public class DaemonPipeServerIpcTests
         Raise("BellReceived", "p1");
 
         var lines = new List<string>();
-        while (channel.Reader.TryRead(out var l)) lines.Add(l);
+        while (channel.TryRead(out var l)) lines.Add(l);
         lines.Should().HaveCount(5).And.AllSatisfy(l => l.Should().NotContain("\n"));
 
         var client = new DaemonClient();
@@ -369,8 +393,7 @@ public class DaemonPipeServerIpcTests
         client.TitleChanged += (_, t) => title = t;
         client.CwdChanged += (_, d) => cwd = d;
         client.BellReceived += p => bell = p;
-        Priv.SetField(client, "_reader", new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes(string.Join("\n", lines) + "\n"))));
-        Priv.Invoke(client, "ListenLoop", CancellationToken.None);
+        client.TestRunListenLoop(new MemoryStream(Encoding.UTF8.GetBytes(string.Join("\n", lines) + "\n")));
 
         got.Should().Equal(payload);
         code.Should().Be(7);

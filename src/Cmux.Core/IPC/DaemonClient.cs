@@ -36,9 +36,9 @@ public sealed class DaemonClient : IDisposable
         public byte[]? WriteData; // non-null => SESSION_WRITE payload (coalescable)
     }
 
-    private sealed class Connection(NamedPipeClientStream pipe)
+    private sealed class Connection(Stream pipe)
     {
-        public readonly NamedPipeClientStream Pipe = pipe;
+        public Stream Pipe = pipe; // NamedPipeClientStream in production; any stream in tests
         public readonly Channel<Outgoing> Outbox = Channel.CreateUnbounded<Outgoing>(
             new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
         public readonly ConcurrentDictionary<long, TaskCompletionSource<DaemonResponse?>> Pending = new();
@@ -88,12 +88,12 @@ public sealed class DaemonClient : IDisposable
     public Func<string?> ExpectedBuildIdProvider { get; set; } = DefaultExpectedBuildId;
 
     /// <summary>
-    /// Launches the daemon process. Returns the process (or null on failure). Overridable for tests,
+    /// Replaces launching cmux-daemon.exe; returns true if a daemon was started. Used by tests,
     /// which must never start a real daemon.
     /// </summary>
-    public Func<Process?>? DaemonLauncher { get; set; }
+    public Func<bool>? DaemonLauncher { get; set; }
 
-    public bool IsConnected => _connected && _conn is { } c && c.Pipe.IsConnected;
+    public bool IsConnected => _connected && _conn is { } c && Volatile.Read(ref c.Lost) == 0 && (c.Pipe is not PipeStream ps || ps.IsConnected);
 
     /// <summary>HELLO info of the connected daemon; null when disconnected or for a legacy daemon.</summary>
     public DaemonHelloInfo? DaemonInfo { get; private set; }
@@ -214,6 +214,8 @@ public sealed class DaemonClient : IDisposable
 
         var decision = EvaluateVersionDecision();
         LogDaemon($"[Connect] Version decision: {decision}");
+        if (decision == DaemonVersionDecision.UseOutdated)
+            LogDaemon("[Connect] WARNING: keeping the outdated daemon because it has live sessions or other clients; restart cmux after closing them to update it.");
         if (decision != DaemonVersionDecision.Restart)
             return true;
 
@@ -314,8 +316,9 @@ public sealed class DaemonClient : IDisposable
         if (_disposed) return false;
         try
         {
-            var proc = DaemonLauncher != null ? DaemonLauncher() : LaunchDaemonProcess();
-            if (proc == null)
+            Process? proc = null;
+            bool launched = DaemonLauncher != null ? DaemonLauncher() : (proc = LaunchDaemonProcess()) != null;
+            if (!launched)
             {
                 LogDaemon("[TryStart] Launch failed");
                 return false;
@@ -329,7 +332,7 @@ public sealed class DaemonClient : IDisposable
                     return true;
                 }
 
-                if (proc.HasExited)
+                if (proc is { HasExited: true })
                 {
                     // The new process may have exited because an old instance still held the
                     // mutex; one more connect attempt covers "someone else started it".
@@ -429,10 +432,11 @@ public sealed class DaemonClient : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint serverProcessId);
 
-    private static int? GetServerProcessId(NamedPipeClientStream pipe)
+    private static int? GetServerProcessId(Stream stream)
     {
         try
         {
+            if (stream is not NamedPipeClientStream pipe) return null;
             return GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var pid) ? (int)pid : null;
         }
         catch
@@ -446,7 +450,7 @@ public sealed class DaemonClient : IDisposable
         IsDaemonOutdated = outdated;
         StatusMessage = outdated ? "Daemon outdated — restart to update" : null;
         if (outdated)
-            LogDaemon("[Connect] WARNING: connected daemon is outdated (different build/protocol); it has live sessions or other clients, so it is kept running.");
+            LogDaemon("[Connect] Connected daemon is outdated (different build or protocol).");
         try { StatusChanged?.Invoke(); } catch { }
     }
 
@@ -924,6 +928,50 @@ public sealed class DaemonClient : IDisposable
     /// <summary>Sends a raw request (diagnostics/tests).</summary>
     public Task<DaemonResponse?> SendRawRequestAsync(DaemonRequest request, TimeSpan? timeout = null)
         => SendRequestAsync(request, timeout);
+
+    // ───────────────────────────── Test seams ─────────────────────────────
+
+    /// <summary>Installs a connection over <paramref name="stream"/> without starting I/O threads.</summary>
+    internal void TestAttach(Stream stream)
+    {
+        lock (_connLock)
+        {
+            _conn = new Connection(stream);
+            _connected = true;
+        }
+    }
+
+    /// <summary>Registers a waiter as if a request had been written (also queued for untagged/legacy matching).</summary>
+    internal (long Id, Task<DaemonResponse?> Response) TestRegisterPending()
+    {
+        var c = _conn ?? throw new InvalidOperationException("Call TestAttach first");
+        long id = Interlocked.Increment(ref _nextId);
+        var tcs = new TaskCompletionSource<DaemonResponse?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        c.Pending[id] = tcs;
+        if (c.Mode != ProtocolMode.Modern)
+            c.UntaggedFifo.Enqueue(id);
+        return (id, tcs.Task);
+    }
+
+    /// <summary>Simulates the timeout of a pending request.</summary>
+    internal bool TestTimeout(long id)
+    {
+        var c = _conn;
+        if (c == null || !c.Pending.TryRemove(id, out var tcs)) return false;
+        tcs.TrySetResult(null);
+        return true;
+    }
+
+    internal int TestPendingCount => _conn?.Pending.Count ?? 0;
+
+    /// <summary>Runs the listen loop synchronously over <paramref name="input"/> until EOF.</summary>
+    internal void TestRunListenLoop(Stream input)
+    {
+        if (_conn == null) TestAttach(input);
+        var c = _conn!;
+        c.Pipe = input;
+        ListenLoop(c);
+    }
 
     /// <summary>
     /// Closes the connection. Intentional: does NOT raise <see cref="Disconnected"/>, so the UI

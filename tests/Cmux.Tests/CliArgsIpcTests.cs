@@ -88,18 +88,16 @@ public class CliArgsIpcTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void ParseArgs_EqualsSyntax_IsSupported()
     {
-        // BUG: "--title=Hello" is stored as key "title=Hello" with value "true" (no --key=value support).
+        // Regression (was a bug): "--title=Hello" is stored as key "title=Hello" with value "true" (no --key=value support).
         Parse("--title=Hello").Should().Contain("title", "Hello");
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void ParseArgs_ShortOptionWithNegativeValue()
     {
-        // BUG: short options refuse any value starting with '-', so "-i -1" yields i=true and a bogus option "1".
+        // Regression (was a bug): short options refuse any value starting with '-', so "-i -1" yields i=true and a bogus option "1".
         Parse("-i", "-1").Should().Contain("i", "-1");
     }
 

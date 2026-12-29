@@ -10,9 +10,8 @@ namespace Cmux.Tests;
 
 /// <summary>
 /// Real named-pipe tests on unique random pipe names (never the app's "cmux" pipe).
-/// NOTE: NamedPipeClient and NamedPipeServer both create StreamWriter(Encoding.UTF8){AutoFlush=true} before
-/// reading, which synchronously writes a UTF-8 BOM and blocks until the peer reads, so they deadlock each other.
-/// Each half is therefore tested against a hand-written, BOM-aware peer, plus one end-to-end KnownBug test.
+/// Each half is tested against a hand-written raw peer, plus end-to-end client/server tests.
+/// (Previously both sides wrote a UTF-8 BOM before reading and deadlocked each other; neither sends a BOM now.)
 /// </summary>
 public class NamedPipeRoundTripIpcTests : IDisposable
 {
@@ -34,14 +33,11 @@ public class NamedPipeRoundTripIpcTests : IDisposable
 
     public void Dispose() => _server.Dispose();
 
-    /// <summary>BOM-aware raw client: drains the server's BOM before writing, then reads one response line.</summary>
+    /// <summary>Raw client: writes one request line, then reads one response line (server sends no BOM).</summary>
     private static async Task<string?> RawRequest(string pipeName, string requestLine)
     {
         using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
         await pipe.ConnectAsync(5000);
-        var bom = new byte[3];
-        await pipe.ReadExactlyAsync(bom).AsTask().WaitAsync(Timeout);
-        bom.Should().Equal(new byte[] { 0xEF, 0xBB, 0xBF });
         await pipe.WriteAsync(Encoding.UTF8.GetBytes(requestLine + "\n")).AsTask().WaitAsync(Timeout);
         using var reader = new StreamReader(pipe, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: true, bufferSize: 1024, leaveOpen: true);
         return await reader.ReadLineAsync().WaitAsync(Timeout);
@@ -67,20 +63,17 @@ public class NamedPipeRoundTripIpcTests : IDisposable
     private static async Task<Dictionary<string, string>> ClientToServerArgs(Dictionary<string, string> args)
     {
         var (line, _) = await CaptureClientLine("CMD", args);
-        var parts = line!.Split(' ', 2);
-        var parsed = new Dictionary<string, string>();
-        if (parts.Length > 1)
-            Priv.InvokeStatic(typeof(NamedPipeServer), "ParseArgs", parts[1], parsed);
+        var (cmd, parsed) = NamedPipeServer.ParseRequestLine(line!);
+        cmd.Should().Be("CMD");
         return parsed;
     }
 
     // ── End-to-end ────────────────────────────────────────────────────
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public async Task EndToEnd_ClientAndServer_DoNotDeadlock()
     {
-        // BUG: NamedPipeClient.SendCommand and NamedPipeServer.HandleConnection both build
+        // Regression (was a bug): NamedPipeClient.SendCommand and NamedPipeServer.HandleConnection both build
         // StreamWriter(pipe, Encoding.UTF8) { AutoFlush = true } before reading; the AutoFlush setter synchronously writes
         // the UTF-8 BOM and blocks until the peer reads, while the peer does the same, so every `cmux` CLI call hangs
         // forever (the client timeout covers only Connect/Read, not this write). Fix: new UTF8Encoding(false).
@@ -161,10 +154,9 @@ public class NamedPipeRoundTripIpcTests : IDisposable
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public async Task Server_HandlerThrows_ClientGetsErrorResponse()
     {
-        // BUG: HandleConnection only catches IOException/OperationCanceledException; a throwing OnCommand closes the
+        // Regression (was a bug): HandleConnection only catches IOException/OperationCanceledException; a throwing OnCommand closes the
         // pipe with no reply (client reads EOF) and the exception is lost as an unobserved task exception.
         var tag = "test-" + Guid.NewGuid().ToString("N");
         using var server = new NamedPipeServer(tag);
@@ -174,10 +166,9 @@ public class NamedPipeRoundTripIpcTests : IDisposable
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public async Task Server_MultiLineHandlerResponse_IsDeliveredWhole()
     {
-        // BUG: responses are framed by a single newline with no escaping; a handler returning indented JSON is
+        // Regression (was a bug): responses are framed by a single newline with no escaping; a handler returning indented JSON is
         // truncated to its first line ("{") on the client side.
         var tag = "test-" + Guid.NewGuid().ToString("N");
         using var server = new NamedPipeServer(tag);
@@ -189,17 +180,17 @@ public class NamedPipeRoundTripIpcTests : IDisposable
     // ── Client half (raw server) ───────────────────────────────────────
 
     [Fact]
-    public async Task Client_SendsCommandAndArgsOnOneLine()
+    public async Task Client_SendsCommandAndArgsAsOneJsonLine()
     {
         var (line, response) = await CaptureClientLine("NOTIFY", new() { ["title"] = "Build", ["body"] = "all good" });
-        line.Should().Be("NOTIFY title=Build body=\"all good\"");
+        line.Should().Be("{\"command\":\"NOTIFY\",\"args\":{\"title\":\"Build\",\"body\":\"all good\"}}");
         response.Should().Be("{\"ok\":true}");
     }
 
     [Fact]
     public async Task Client_NoArgs_SendsBareCommand()
     {
-        (await CaptureClientLine("STATUS", null)).Line.Should().Be("STATUS");
+        (await CaptureClientLine("STATUS", null)).Line.Should().Be("{\"command\":\"STATUS\",\"args\":{}}");
     }
 
     [Fact]
@@ -216,26 +207,23 @@ public class NamedPipeRoundTripIpcTests : IDisposable
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public async Task ClientToServer_ApostropheWithoutSpaces_IsPreserved()
     {
-        // BUG: client only quotes values containing spaces; server treats a bare ' as a quote char, so "don't" arrives as "dont".
+        // Regression (was a bug): client only quotes values containing spaces; server treats a bare ' as a quote char, so "don't" arrives as "dont".
         (await ClientToServerArgs(new() { ["body"] = "don't" }))["body"].Should().Be("don't");
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public async Task ClientToServer_ValueWithDoubleQuotesAndSpaces_IsPreserved()
     {
-        // BUG: client wraps in "..." without escaping embedded quotes, so the server splits the value apart.
+        // Regression (was a bug): client wraps in "..." without escaping embedded quotes, so the server splits the value apart.
         (await ClientToServerArgs(new() { ["text"] = "echo \"hello world\"" }))["text"].Should().Be("echo \"hello world\"");
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public async Task ClientToServer_ValueWithNewline_IsPreserved()
     {
-        // BUG: line-based protocol with no escaping; a newline in a value truncates the request (server uses ReadLine).
+        // Regression (was a bug): line-based protocol with no escaping; a newline in a value truncates the request (server uses ReadLine).
         var args = await ClientToServerArgs(new() { ["text"] = "line1\nline2", ["submit"] = "true" });
         args.Should().Contain("text", "line1\nline2").And.Contain("submit", "true");
     }
@@ -250,10 +238,9 @@ public class NamedPipeRoundTripIpcTests : IDisposable
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public async Task Client_NoServer_ThrowsTimeoutException()
     {
-        // BUG: SendCommand times out via CancellationToken -> OperationCanceledException, but the CLI only catches
+        // Regression (was a bug): SendCommand times out via CancellationToken -> OperationCanceledException, but the CLI only catches
         // TimeoutException for its "Could not connect to cmux. Is it running?" message (prints "operation was canceled").
         var act = () => NamedPipeClient.SendCommand("STATUS", null, "test-none-" + Guid.NewGuid().ToString("N"), 300);
         await act.Should().ThrowAsync<TimeoutException>();

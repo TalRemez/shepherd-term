@@ -84,10 +84,9 @@ public class NamedPipeServerArgParsingIpcTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void ParseArgs_PositionalIndexIgnoresNamedArgs()
     {
-        // BUG: positional keys use "_arg" + args.Count, so a positional after a named arg becomes _arg1 instead of _arg0.
+        // Regression (was a bug): positional keys use "_arg" + args.Count, so a positional after a named arg becomes _arg1 instead of _arg0.
         ParseArgs("k=v first").Should().Contain("_arg0", "first");
     }
 
@@ -106,10 +105,9 @@ public class NamedPipeServerArgParsingIpcTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void ParseArgs_JsonWithNonStringValues_IsUnderstood()
     {
-        // BUG: JSON args are deserialized as Dictionary<string,string>; {"index":0} throws and falls back to
+        // Regression (was a bug): JSON args are deserialized as Dictionary<string,string>; {"index":0} throws and falls back to
         // space-splitting the raw JSON, producing garbage keys like "{index:0}".
         var a = ParseArgs("{\"index\":0,\"submit\":true}");
         a.Should().Contain("index", "0");

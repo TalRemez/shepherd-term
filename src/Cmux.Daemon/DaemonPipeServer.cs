@@ -266,6 +266,27 @@ public sealed class DaemonPipeServer : IDisposable
         }
     }
 
+    /// <summary>Processes a request as an anonymous client that owns nothing (diagnostics/tests).</summary>
+    private string? ProcessRequest(string requestJson) => ProcessRequest(_anonymousClient.Value, requestJson);
+
+    private readonly Lazy<ClientState> _anonymousClient = new(() => new ClientState("anon", null!));
+
+    /// <summary>Test seam: registers a pseudo-client whose outgoing lines can be read from the returned reader.</summary>
+    internal (string ClientId, ChannelReader<string> Lines) TestAddClient(string id)
+    {
+        var client = new ClientState(id, null!);
+        _clients[id] = client;
+        return (id, client.Outbox.Reader);
+    }
+
+    /// <summary>Test seam: processes a request on behalf of a pseudo-client added with <see cref="TestAddClient"/>.</summary>
+    internal string? TestProcess(string clientId, string requestJson) => ProcessRequest(_clients[clientId], requestJson);
+
+    internal void TestSetOwner(string paneId, string clientId)
+    {
+        lock (_ownerLock) _owners[paneId] = _clients[clientId];
+    }
+
     private string? ProcessRequest(ClientState client, string requestJson)
     {
         DaemonRequest? request;

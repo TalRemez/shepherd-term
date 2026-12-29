@@ -19,6 +19,15 @@ namespace Cmux.Cli;
 /// </summary>
 public static class Program
 {
+    /// <summary>
+    /// Pipe tag of the cmux instance to talk to (pipe "cmux-{tag}"); null = default "cmux".
+    /// Defaults to the CMUX_PIPE_TAG environment variable. Settable for tests.
+    /// </summary>
+    public static string? PipeTag { get; set; } = Environment.GetEnvironmentVariable("CMUX_PIPE_TAG");
+
+    /// <summary>Timeout for a whole CLI request (connect + send + response).</summary>
+    public static int TimeoutMs { get; set; } = 5000;
+
     public static async Task<int> Main(string[] args)
     {
         if (args.Length == 0)
@@ -43,9 +52,10 @@ public static class Program
                 _ => Error($"Unknown command: {command}"),
             };
         }
-        catch (TimeoutException)
+        catch (TimeoutException ex)
         {
-            Console.Error.WriteLine("Error: Could not connect to cmux. Is it running?");
+            Console.Error.WriteLine($"Error: {ex.Message}");
+            Console.Error.WriteLine("Could not reach cmux. Is cmux not running?");
             return 1;
         }
         catch (Exception ex)
@@ -69,7 +79,7 @@ public static class Program
         };
         if (subtitle != null) cmdArgs["subtitle"] = subtitle;
 
-        var response = await NamedPipeClient.SendCommand("NOTIFY", cmdArgs);
+        var response = await NamedPipeClient.SendCommand("NOTIFY", cmdArgs, PipeTag, TimeoutMs);
         Console.WriteLine(response);
         return 0;
     }
@@ -140,7 +150,7 @@ public static class Program
 
     private static async Task<int> SendAndPrint(string command, Dictionary<string, string>? args = null)
     {
-        var response = await NamedPipeClient.SendCommand(command, args);
+        var response = await NamedPipeClient.SendCommand(command, args, PipeTag, TimeoutMs);
 
         // Pretty-print JSON
         try
@@ -166,10 +176,16 @@ public static class Program
         {
             var arg = args[i];
 
-            if (arg.StartsWith("--"))
+            if (arg.StartsWith("--") && arg.Length > 2)
             {
                 var key = arg[2..];
-                if (i + 1 < args.Length && !args[i + 1].StartsWith("--"))
+                int eq = key.IndexOf('=');
+                if (eq > 0)
+                {
+                    // --key=value
+                    result[key[..eq]] = key[(eq + 1)..];
+                }
+                else if (i + 1 < args.Length && !args[i + 1].StartsWith("--"))
                 {
                     result[key] = args[i + 1];
                     i++;
@@ -179,10 +195,11 @@ public static class Program
                     result[key] = "true";
                 }
             }
-            else if (arg.StartsWith('-') && arg.Length == 2)
+            else if (arg.StartsWith('-') && arg.Length == 2 && !IsNumber(arg))
             {
                 var key = arg[1..];
-                if (i + 1 < args.Length && !args[i + 1].StartsWith('-'))
+                // Values may start with '-' only when they are numbers ("-i -1").
+                if (i + 1 < args.Length && (!args[i + 1].StartsWith('-') || IsNumber(args[i + 1])))
                 {
                     result[key] = args[i + 1];
                     i++;
@@ -201,6 +218,9 @@ public static class Program
 
         return result;
     }
+
+    private static bool IsNumber(string s) =>
+        double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _);
 
     private static int PrintHelp()
     {
