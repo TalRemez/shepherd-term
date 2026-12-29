@@ -1243,7 +1243,7 @@ public partial class MainWindow : Window
             var session = surface.GetSession(paneId);
             if (session != null)
             {
-                _searchMatches = FindAllInBuffer(session.Buffer, query);
+                lock (session.SyncRoot) _searchMatches = FindAllInBuffer(session.Buffer, query);
                 _currentSearchMatch = 0;
                 UpdateSearchHighlights();
             }
