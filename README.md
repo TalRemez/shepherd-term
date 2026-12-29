@@ -203,6 +203,52 @@ cmux looks the URL up **fresh on every send**, first match wins: `cmux.env`, the
 
 The settings page shows where the URL came from, never the URL itself, plus the result of the last send.
 
+### Replying from Teams
+
+Several agents (in different panes and workspaces) can post into **one** Teams chat, and you can answer each one from Teams, for example from your phone. Every card that accepts replies shows a short **reply code** such as **#K7Q**. A reply that contains the code is typed into that pane, and only that pane.
+
+**How it works:** a Power Automate flow saves every new chat message as a JSON file in a OneDrive folder. OneDrive syncs it to this PC and cmux watches the synced folder (default `%OneDriveCommercial%\cmux\inbox`, else `%OneDrive%\cmux\inbox`). No Azure app registration and no open ports are needed.
+
+**1. Create the flow** (in [make.powerautomate.com](https://make.powerautomate.com) → *Create → Automated cloud flow*):
+
+1. Trigger: **Microsoft Teams → When a new chat message is added**. Pick the chat the webhook posts into.
+2. Action: **Microsoft Teams → Get message details**. Message: the trigger's `Message id`; Message type: *Chat*; Chat: the trigger's `Conversation id` (or the same chat).
+3. Action: **OneDrive for Business → Create file**.
+   - Folder path: `/cmux/inbox`
+   - File name: `@{utcNow('yyyyMMddHHmmssfff')}-@{triggerOutputs()?['body/id']}.json`
+   - File content: the **Body** output of *Get message details* (the whole message JSON).
+4. Save. In File Explorer right-click `OneDrive - <org>\cmux` → **Always keep on this device**, so new files download straight away.
+
+The parser accepts the raw Graph chat message, a `{"body": {...}}` wrapper, or a flat object (`content`/`text`, `senderId`/`fromId`, `senderName`, `chatId`, `id`, `createdDateTime`), so other mappings work too. Files that aren't valid JSON are moved to `inbox\rejected` with a `.reason.txt`; handled files go to `inbox\processed` (the newest 200 of each are kept).
+
+**2. Turn it on and pair.** Settings → Notifications → **Replies from Teams**: tick *Route Teams replies into panes*, check the inbox folder, **Save**, then **Show pairing code**. In the Teams chat send `pair <code>` (e.g. `pair 7KQ4MX`) within 10 minutes. cmux records your Teams user id and the chat id; from then on only messages from **you, in that chat** are acted on. *Unpair* undoes it. Teams notifications (above) must be on as well: codes and confirmations travel over the webhook. While replies are on, the status bar shows **Teams inbound**.
+
+**3. Reply.** Put the code anywhere in your message (case doesn't matter). If you use Teams' *Reply* on a card, the quoted card's code counts too, but a code you type wins.
+
+| You send | cmux does |
+|---|---|
+| `#K7Q yes, option 2` | types `yes, option 2` into that pane, then Enter |
+| `#K7Q !enter` / `!esc` / `!up` / `!down` / `!left` / `!right` / `!tab` | sends that key (menus such as Claude Code's permission prompt) |
+| `#K7Q !1` … `!9`, `!y`, `!n`, `!ctrl-c` | sends that key |
+| `#K7Q !down !enter` | several keys in order (up to 10) |
+| `#K7Q !screen` | replies with the pane's last 25 lines (ANSI stripped, likely secrets redacted). Off unless *Allow screen replies* is on |
+| `status` (or `cmux status`) | lists active codes → workspace / pane, and whether each is waiting |
+| `help` | syntax and active codes |
+
+After routing, cmux posts a short confirmation (`✅ #K7Q → Backend / claude: sent 'yes, option 2'`). A message without a code, with several codes, or with an expired code gets a help card listing the active codes.
+
+**Codes:** one code per pane. While the pane keeps asking without an answer, its cards reuse the same code; after you answer (or after the code lifetime, default 24 h, measured from the pane's last notification), the next card from that pane gets a fresh code and the old one stops working. Codes survive restarts (`%LOCALAPPDATA%\cmux\teams-inbound-state.json`). Smart quotes and dashes from phone keyboards are turned into ASCII (setting).
+
+**Security model:**
+
+- Off by default; nothing is routed until you pair, and only the paired user in the paired chat is obeyed. Everything else is rejected and logged.
+- Text is only ever **typed** into a pane as input (control characters removed, one Enter at the end). cmux never runs anything itself, but whatever you type reaches the agent or shell in that pane, exactly as if you typed it at the keyboard.
+- Only panes that exist and raised a notification within the code's lifetime can be reached.
+- Bot/flow posts (including cmux's own cards echoed back by the flow) never trigger anything, and text that looks like a cmux card is ignored, so there is no reply loop.
+- Messages older than 15 minutes (configurable) or longer than 2000 characters are rejected, so a OneDrive sync backlog is never replayed. Each message id is acted on at most once.
+- Every decision is logged to `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` with the reason, never the message text or the webhook URL.
+- Anyone who can write files into your synced inbox folder could impersonate a message, so keep that folder private (it is in your own OneDrive by default).
+
 ---
 
 ## Configuration and where files live
@@ -212,6 +258,8 @@ The settings page shows where the URL came from, never the URL itself, plus the 
 | App, CLI, daemon binaries | `%LOCALAPPDATA%\Programs\cmux\` |
 | Settings | `%LOCALAPPDATA%\cmux\settings.json` (edit via `Ctrl+,`) |
 | Local secrets (Teams webhook) | `%LOCALAPPDATA%\cmux\cmux.env` (not in any repo) |
+| Teams replies: pairing + reply codes / decision log | `%LOCALAPPDATA%\cmux\teams-inbound-state.json` / `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` |
+| Teams replies inbox (synced by OneDrive) | `%OneDriveCommercial%\cmux\inbox` (configurable) |
 | Saved sessions / layout | `%LOCALAPPDATA%\cmux\session.json` |
 | Snippets | `%LOCALAPPDATA%\cmux\snippets.json` |
 | Command logs, transcripts | `%LOCALAPPDATA%\cmux\logs\` |
@@ -236,6 +284,7 @@ The settings page shows where the URL came from, never the URL itself, plus the 
 | `cmux` command not found | Open a **new** terminal after installing (PATH change), or check `%LOCALAPPDATA%\Programs\cmux` is on your user PATH. |
 | `cmux …` says it isn't running | Start the app first. The CLI talks to the app, not the daemon. |
 | Teams card not arriving | In Teams Workflows open the workflow's **Run history**: a failed run shows why. Check the URL in `cmux.env` and the status line in Settings. |
+| Teams reply does nothing | Check the status line under *Replies from Teams* in Settings and `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` (one line per message: accepted/rejected + reason). Is the file in the OneDrive `cmux\inbox` folder on this PC? Did the reply include the card's `#CODE`? Check the flow's run history. |
 | Settings reset unexpectedly | `settings.json` had a syntax error. cmux keeps a copy of the damaged file next to it (`settings.json.<timestamp>.bak`); fix and copy it back. |
 
 For deeper debugging see `%LOCALAPPDATA%\cmux\daemon-debug.log` and the transcripts under `logs\terminal\`.

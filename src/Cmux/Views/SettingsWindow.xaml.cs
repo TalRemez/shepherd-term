@@ -28,6 +28,13 @@ public partial class SettingsWindow : Window
         WindowAppearance.Apply(this);
         TeamsNotificationBridge.Service.StatusChanged += OnTeamsStatusChanged;
         Closed += (_, _) => TeamsNotificationBridge.Service.StatusChanged -= OnTeamsStatusChanged;
+        TeamsNotificationBridge.Inbound.Processor.StatusChanged += OnTeamsInboundStatusChanged;
+        TeamsNotificationBridge.Inbound.Store.Changed += OnTeamsInboundStateChanged;
+        Closed += (_, _) =>
+        {
+            TeamsNotificationBridge.Inbound.Processor.StatusChanged -= OnTeamsInboundStatusChanged;
+            TeamsNotificationBridge.Inbound.Store.Changed -= OnTeamsInboundStateChanged;
+        };
         PopulateThemes();
         LoadSettings();
         ShowSection(initialSection);
@@ -1065,6 +1072,112 @@ public partial class SettingsWindow : Window
 
         TeamsStatusText.Text = TeamsNotificationBridge.Service.LastStatus;
         RefreshTeamsUrlSource();
+        LoadTeamsInboundSettings(s);
+    }
+
+    // ── Teams replies (inbound) ──────────────────────────────────
+
+    private void LoadTeamsInboundSettings(CmuxSettings s)
+    {
+        TeamsInboundEnabledCheck.IsChecked = s.TeamsInboundEnabled;
+        TeamsInboundFolderBox.Text = s.TeamsInboundFolder ?? "";
+        TeamsInboundScreenCheck.IsChecked = s.TeamsInboundAllowScreen;
+        TeamsInboundNormalizeCheck.IsChecked = s.TeamsInboundNormalizePunctuation;
+        TeamsInboundRecentCheck.IsChecked = s.TeamsInboundRequireRecentNotification;
+        TeamsInboundLifetimeBox.Text = Math.Clamp(s.TeamsInboundCodeLifetimeHours, 1, 336).ToString();
+        TeamsInboundMaxAgeBox.Text = Math.Clamp(s.TeamsInboundMaxMessageAgeMinutes, 1, 1440).ToString();
+        TeamsInboundStatusText.Text = TeamsNotificationBridge.Inbound.Processor.LastStatus;
+        RefreshTeamsInboundFolderHint();
+        RefreshTeamsPairing();
+    }
+
+    private void SaveTeamsInboundSettings(CmuxSettings s)
+    {
+        s.TeamsInboundEnabled = TeamsInboundEnabledCheck.IsChecked == true;
+        s.TeamsInboundFolder = TeamsInboundFolderBox.Text?.Trim() ?? "";
+        s.TeamsInboundAllowScreen = TeamsInboundScreenCheck.IsChecked == true;
+        s.TeamsInboundNormalizePunctuation = TeamsInboundNormalizeCheck.IsChecked == true;
+        s.TeamsInboundRequireRecentNotification = TeamsInboundRecentCheck.IsChecked == true;
+        if (int.TryParse(TeamsInboundLifetimeBox.Text, out var hours))
+            s.TeamsInboundCodeLifetimeHours = Math.Clamp(hours, 1, 336);
+        if (int.TryParse(TeamsInboundMaxAgeBox.Text, out var minutes))
+            s.TeamsInboundMaxMessageAgeMinutes = Math.Clamp(minutes, 1, 1440);
+        RefreshTeamsInboundFolderHint();
+    }
+
+    private void RefreshTeamsInboundFolderHint()
+    {
+        var folder = TeamsInboundOptions.ResolveInboxFolder(TeamsInboundFolderBox.Text, Environment.GetEnvironmentVariable);
+        TeamsInboundFolderHint.Text = folder == null
+            ? "No OneDrive found (%OneDriveCommercial% / %OneDrive% not set): choose a folder."
+            : $"Watching: {folder}" + (Directory.Exists(folder) ? "" : " (not created yet; the flow or cmux will create it)");
+    }
+
+    private void RefreshTeamsPairing()
+    {
+        var processor = TeamsNotificationBridge.Inbound.Processor;
+        var pairing = processor.Pairing;
+        var pending = processor.PendingPairing;
+        if (pending != null)
+        {
+            TeamsPairingText.Text = $"Send  pair {pending.Code}  in the Teams chat within {Math.Max(1, (int)Math.Ceiling((pending.ExpiresAt - DateTimeOffset.UtcNow).TotalMinutes))} min"
+                + (pairing != null ? $" (currently paired as {pairing.DisplayName ?? "unknown"})" : "");
+        }
+        else if (pairing != null)
+        {
+            TeamsPairingText.Text = $"Paired as {pairing.DisplayName ?? "unknown user"}" + (pairing.ChatId == null ? " (any chat: flow sends no chatId)" : "");
+        }
+        else
+        {
+            TeamsPairingText.Text = "Not paired";
+        }
+        TeamsUnpairButton.IsEnabled = pairing != null || pending != null;
+    }
+
+    private void TeamsPair_Click(object sender, RoutedEventArgs e)
+    {
+        if (!SettingsService.Current.TeamsInboundEnabled || !TeamsNotificationBridge.Inbound.IsRunning)
+        {
+            MessageBox.Show("Turn on \"Route Teams replies into panes\", click Save, then show the pairing code.",
+                "Teams replies", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (!SettingsService.Current.TeamsNotificationsEnabled)
+        {
+            MessageBox.Show("Teams notifications (above) must be on too: reply codes and confirmations are sent through the webhook.",
+                "Teams replies", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        TeamsNotificationBridge.Inbound.Processor.CreatePairingCode();
+        RefreshTeamsPairing();
+    }
+
+    private void TeamsUnpair_Click(object sender, RoutedEventArgs e)
+    {
+        TeamsNotificationBridge.Inbound.Processor.Unpair();
+        RefreshTeamsPairing();
+    }
+
+    private void TeamsInboundBrowse_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog { Title = "Teams inbox folder (OneDrive-synced)" };
+        var current = TeamsInboundOptions.ResolveInboxFolder(TeamsInboundFolderBox.Text, Environment.GetEnvironmentVariable);
+        if (current != null && Directory.Exists(current))
+            dialog.InitialDirectory = current;
+        if (dialog.ShowDialog(this) == true)
+        {
+            TeamsInboundFolderBox.Text = dialog.FolderName;
+            RefreshTeamsInboundFolderHint();
+        }
+    }
+
+    private void OnTeamsInboundStatusChanged(string status)
+    {
+        Dispatcher.BeginInvoke(() => TeamsInboundStatusText.Text = status);
+    }
+
+    private void OnTeamsInboundStateChanged()
+    {
+        Dispatcher.BeginInvoke(RefreshTeamsPairing);
     }
 
     /// <summary>Shows where the webhook URL comes from (never the URL itself).</summary>
@@ -1095,6 +1208,7 @@ public partial class SettingsWindow : Window
         if (int.TryParse(TeamsMinIntervalBox.Text, out var minInterval))
             s.TeamsMinIntervalSeconds = Math.Clamp(minInterval, 0, 3600);
         s.TeamsIncludeWorkingDirectory = TeamsIncludeCwdCheck.IsChecked == true;
+        SaveTeamsInboundSettings(s);
 
         if (hasNewUrl)
         {

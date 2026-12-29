@@ -1472,6 +1472,109 @@
                                 </Grid>
                             </StackPanel>
                         </Border>
+
+                        <Border Background="#FF1A1A1A" CornerRadius="6" Padding="14,12" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Replies from Teams" FontWeight="SemiBold" FontSize="14"
+                                           Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,4" />
+                                <TextBlock Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"
+                                           Text="Answer agents from Teams (e.g. your phone). A Power Automate flow saves each chat message as a JSON file in a OneDrive folder; cmux watches the synced folder and types replies that carry a card's code (e.g. #K7Q yes) into that pane. Needs Teams notifications above and pairing below. Replies are only typed as input, never run by cmux. See README, Replying from Teams." />
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Enable" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="TeamsInboundEnabledCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Route Teams replies into panes" />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Inbox folder" Style="{StaticResource SectionLabel}" />
+                                    <TextBox x:Name="TeamsInboundFolderBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}"
+                                             ToolTip="Leave empty for %OneDriveCommercial%\cmux\inbox (or %OneDrive%\cmux\inbox). Environment variables are expanded." />
+                                    <Button Grid.Column="2" Content="Browse..." Style="{StaticResource CmuxButton}" Padding="10,5"
+                                            Margin="8,0,0,0" Click="TeamsInboundBrowse_Click" />
+                                </Grid>
+                                <TextBlock x:Name="TeamsInboundFolderHint" Margin="160,-4,0,10" FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{StaticResource ForegroundDimBrush}" />
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Pairing" Style="{StaticResource SectionLabel}" />
+                                    <TextBlock x:Name="TeamsPairingText" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"
+                                               Foreground="{StaticResource ForegroundBrush}" FontSize="12" />
+                                    <Button x:Name="TeamsPairButton" Grid.Column="2" Content="Show pairing code" Style="{StaticResource CmuxButton}"
+                                            Padding="10,5" Margin="8,0,0,0" Click="TeamsPair_Click" />
+                                    <Button x:Name="TeamsUnpairButton" Grid.Column="3" Content="Unpair" Style="{StaticResource CmuxButton}"
+                                            Padding="10,5" Margin="8,0,0,0" Click="TeamsUnpair_Click" />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Screen" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="TeamsInboundScreenCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Allow screen replies (#CODE !screen posts the pane's last 25 lines, secrets redacted)" />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Punctuation" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="TeamsInboundNormalizeCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Normalise smart quotes and dashes to ASCII" />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Codes" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="TeamsInboundRecentCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Only route to panes that notified within the code lifetime (replies don't extend it)" />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Code lifetime (hours)" Style="{StaticResource SectionLabel}" />
+                                    <TextBox x:Name="TeamsInboundLifetimeBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
+                                             HorizontalAlignment="Left" ToolTip="A reply code stops working this long after the pane's last notification (1-336)." />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Max message age (min)" Style="{StaticResource SectionLabel}" />
+                                    <TextBox x:Name="TeamsInboundMaxAgeBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
+                                             HorizontalAlignment="Left" ToolTip="Older messages are rejected, so a OneDrive sync backlog is never replayed into panes (1-1440)." />
+                                </Grid>
+
+                                <TextBlock x:Name="TeamsInboundStatusText" Margin="160,0,0,0" FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{StaticResource ForegroundDimBrush}" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
 
                     <!-- ═══ About Section ═══ -->

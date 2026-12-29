@@ -61,6 +61,22 @@ public class CmuxSettings
     public int TeamsMinIntervalSeconds { get; set; } = 10;
     public bool TeamsIncludeWorkingDirectory { get; set; } = true;
 
+    // ── Teams replies (inbound) ─────────────────────────────────
+    // Off by default; also needs pairing (stored in teams-inbound-state.json, not here).
+
+    public bool TeamsInboundEnabled { get; set; } = false;
+    /// <summary>OneDrive-synced inbox folder ("" = %OneDriveCommercial%\cmux\inbox, else %OneDrive%\cmux\inbox).</summary>
+    public string TeamsInboundFolder { get; set; } = "";
+    /// <summary>Allow "#CODE !screen" to post the pane's last lines to Teams.</summary>
+    public bool TeamsInboundAllowScreen { get; set; } = false;
+    public int TeamsInboundCodeLifetimeHours { get; set; } = 24;
+    /// <summary>Ignore messages older than this (protects against replaying a backlog after a sync outage).</summary>
+    public int TeamsInboundMaxMessageAgeMinutes { get; set; } = 15;
+    /// <summary>Map smart quotes/dashes from mobile keyboards to ASCII.</summary>
+    public bool TeamsInboundNormalizePunctuation { get; set; } = true;
+    /// <summary>Codes expire a fixed time after the pane's last notification (replies don't extend them).</summary>
+    public bool TeamsInboundRequireRecentNotification { get; set; } = true;
+
     // ── Collections ─────────────────────────────────────────────
 
     public List<ShellProfile> ShellProfiles { get; set; } = [];

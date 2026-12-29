@@ -513,6 +513,11 @@
                                                    Foreground="{StaticResource ForegroundDimBrush}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Border>
+                                <!-- Teams inbound replies -->
+                                <TextBlock Text="Teams inbound" FontSize="10" Margin="0,0,12,0"
+                                           Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"
+                                           ToolTip="{Binding TeamsInboundTooltip}"
+                                           Visibility="{Binding TeamsInboundActive, Converter={StaticResource BoolToVisibility}}" />
                                 <!-- Shortcuts hint -->
                                 <TextBlock Text="Ctrl+Shift+P: Commands" FontSize="10"
                                            Foreground="{StaticResource ForegroundDimBrush}" VerticalAlignment="Center"
