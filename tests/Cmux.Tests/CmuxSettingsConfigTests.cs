@@ -153,20 +153,18 @@ public class CmuxSettingsConfigTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void Load_NumberWrittenAsString_DoesNotDiscardAllSettings()
     {
-        // BUG: JsonOptions lacks NumberHandling.AllowReadingFromString; a single "fontSize": "16" makes Load()
+        // Fixed: JsonOptions previously lacked NumberHandling.AllowReadingFromString; a single "fontSize": "16" makes Load()
         // throw and silently reset EVERY setting (theme, profiles, keybindings, API config) to defaults.
         var s = LoadLike("{\"themeName\": \"Nord\", \"fontSize\": \"16\"}");
         s.ThemeName.Should().Be("Nord");
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void Load_TrailingCommaOrComment_DoesNotDiscardAllSettings()
     {
-        // BUG: hand-edited settings.json with a trailing comma or // comment resets ALL settings to defaults
+        // Fixed: hand-edited settings.json previously with a trailing comma or // comment resets ALL settings to defaults
         // (JsonOptions has no AllowTrailingCommas / ReadCommentHandling.Skip).
         var s = LoadLike("{\n  // my theme\n  \"themeName\": \"Nord\",\n}");
         s.ThemeName.Should().Be("Nord");
@@ -177,5 +175,40 @@ public class CmuxSettingsConfigTests
     {
         // Characterization: property matching is case-sensitive camelCase.
         LoadLike("{\"FontSize\": 30}").FontSize.Should().Be(14);
+    }
+
+    [Fact]
+    public void Deserialize_SingleBadProperty_FallsBackToDefaultOnly()
+    {
+        var s = SettingsService.Deserialize("{\"themeName\": \"Nord\", \"fontSize\": \"huge\", \"cursorBlink\": false}", out var recovered);
+        recovered.Should().BeTrue();
+        s.ThemeName.Should().Be("Nord");
+        s.CursorBlink.Should().BeFalse();
+        s.FontSize.Should().Be(14);
+    }
+
+    [Fact]
+    public void Deserialize_BadNestedProperty_KeepsSiblings()
+    {
+        var s = SettingsService.Deserialize("{\"fontSize\": 18, \"agent\": {\"enabled\": true, \"bashTimeoutSeconds\": [1]}}", out var recovered);
+        recovered.Should().BeTrue();
+        s.FontSize.Should().Be(18);
+        s.Agent.Enabled.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Deserialize_ValidJson_NotRecovered()
+    {
+        var s = SettingsService.Deserialize("{\"fontSize\": 16, // c\n}", out var recovered);
+        recovered.Should().BeFalse();
+        s.FontSize.Should().Be(16);
+    }
+
+    [Fact]
+    public void Deserialize_Garbage_ReturnsDefaults()
+    {
+        var s = SettingsService.Deserialize("{ not json", out var recovered);
+        recovered.Should().BeTrue();
+        s.FontSize.Should().Be(14);
     }
 }

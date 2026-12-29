@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace Cmux.Core.Config;
 
@@ -18,6 +20,18 @@ public static class SettingsService
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        // Be forgiving with hand-edited files: comments, trailing commas, "16" for 16.
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        NumberHandling = JsonNumberHandling.AllowReadingFromString,
+    };
+
+    private static readonly JsonNodeOptions NodeOptions = new() { PropertyNameCaseInsensitive = false };
+
+    private static readonly JsonDocumentOptions DocumentOptions = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
     };
 
     private static CmuxSettings? _current;
@@ -43,11 +57,114 @@ public static class SettingsService
                 return new CmuxSettings();
 
             var json = File.ReadAllText(SettingsPath);
+            var settings = Deserialize(json, out var recovered);
+            if (recovered)
+                BackupUnreadableFile();
+            return settings;
+        }
+        catch
+        {
+            BackupUnreadableFile();
+            return new CmuxSettings();
+        }
+    }
+
+    /// <summary>
+    /// Deserializes settings JSON. If the document as a whole fails to bind, individual invalid
+    /// properties (recursively, e.g. inside <c>agent</c>) are dropped so they fall back to their
+    /// defaults instead of discarding every setting. <paramref name="recovered"/> is true when
+    /// anything had to be dropped (or the document was unparseable).
+    /// </summary>
+    public static CmuxSettings Deserialize(string json, out bool recovered)
+    {
+        recovered = false;
+        try
+        {
             return JsonSerializer.Deserialize<CmuxSettings>(json, JsonOptions) ?? new CmuxSettings();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or NotSupportedException or FormatException or OverflowException)
+        {
+            recovered = true;
+        }
+
+        JsonObject? root;
+        try
+        {
+            root = JsonNode.Parse(json, NodeOptions, DocumentOptions) as JsonObject;
         }
         catch
         {
             return new CmuxSettings();
+        }
+
+        if (root == null)
+            return new CmuxSettings();
+
+        try
+        {
+            var pruned = PruneInvalid(root, IsValid);
+            return pruned.Deserialize<CmuxSettings>(JsonOptions) ?? new CmuxSettings();
+        }
+        catch
+        {
+            return new CmuxSettings();
+        }
+    }
+
+    private static bool IsValid(JsonObject candidate)
+    {
+        try
+        {
+            candidate.Deserialize<CmuxSettings>(JsonOptions);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Returns a copy of <paramref name="source"/> keeping only properties that bind successfully.
+    /// Nested objects that fail are pruned recursively so only the bad leaf is lost.
+    /// </summary>
+    private static JsonObject PruneInvalid(JsonObject source, Func<JsonObject, bool> isValid)
+    {
+        var good = new JsonObject(NodeOptions);
+        foreach (var (name, value) in source.ToList())
+        {
+            if (isValid(new JsonObject(NodeOptions) { [name] = value?.DeepClone() }))
+            {
+                good[name] = value?.DeepClone();
+                continue;
+            }
+
+            if (value is JsonObject child)
+            {
+                var prunedChild = PruneInvalid(child, inner => isValid(new JsonObject(NodeOptions) { [name] = inner }));
+                if (isValid(new JsonObject(NodeOptions) { [name] = prunedChild.DeepClone() }))
+                    good[name] = prunedChild;
+            }
+        }
+        return good;
+    }
+
+    /// <summary>
+    /// Copies an unreadable/partially-invalid settings.json aside (settings.json.&lt;timestamp&gt;.bak)
+    /// so a later <see cref="Save"/> does not destroy the user's hand edits.
+    /// </summary>
+    private static void BackupUnreadableFile()
+    {
+        try
+        {
+            if (!File.Exists(SettingsPath))
+                return;
+            var backup = $"{SettingsPath}.{DateTime.Now:yyyyMMdd-HHmmss}.bak";
+            File.Copy(SettingsPath, backup, overwrite: true);
+        }
+        catch
+        {
+            // Best effort.
         }
     }
 

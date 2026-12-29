@@ -314,6 +314,14 @@
                             <TextBlock Text="Agent" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
+                    <Button x:Name="NavNotifications" Style="{StaticResource NavButton}"
+                            Click="NavButton_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xEA8F;" FontFamily="Segoe MDL2 Assets" FontSize="14"
+                                       VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <TextBlock Text="Notifications" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="NavAbout" Style="{StaticResource NavButton}"
                             Click="NavButton_Click">
                         <StackPanel Orientation="Horizontal">
@@ -1364,6 +1372,106 @@
                                      AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
                                      TextWrapping="NoWrap" FontFamily="Cascadia Code" FontSize="12" />
                         </StackPanel>
+                    </StackPanel>
+
+                    <!-- ═══ Notifications Section (Microsoft Teams) ═══ -->
+                    <StackPanel x:Name="NotificationsSection" Visibility="Collapsed">
+                        <TextBlock Text="Notifications" FontSize="18" FontWeight="SemiBold"
+                                   Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,20" />
+
+                        <Border Background="#FF1A1A1A" CornerRadius="6" Padding="14,12" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Teams notifications" FontWeight="SemiBold" FontSize="14"
+                                           Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,4" />
+                                <TextBlock Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"
+                                           Text="Forward cmux notifications to a Microsoft Teams channel or chat. In Teams, create a Workflow from the template &quot;Send webhook alerts to a channel&quot; (or the chat variant) and put its HTTP POST URL in %LOCALAPPDATA%\cmux\cmux.env as CMUX_TEAMS_WEBHOOK_URL=..., in the CMUX_TEAMS_WEBHOOK_URL user environment variable, or paste it below (stored encrypted with Windows DPAPI, never in settings.json). Changes apply on the next send." />
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Enable" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="TeamsEnabledCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Forward notifications to Teams" />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Webhook URL" Style="{StaticResource SectionLabel}" />
+                                    <Grid Grid.Column="1">
+                                        <PasswordBox x:Name="TeamsWebhookUrlBox" Style="{StaticResource SettingsPasswordBox}" />
+                                        <TextBox x:Name="TeamsWebhookUrlTextBox" Style="{StaticResource SettingsTextBox}" Visibility="Collapsed" />
+                                    </Grid>
+                                    <CheckBox x:Name="TeamsShowUrlCheck" Grid.Column="2" Style="{StaticResource SettingsCheck}"
+                                              Content="Show" Margin="8,0,0,0" VerticalAlignment="Center"
+                                              Checked="TeamsShowUrl_Changed" Unchecked="TeamsShowUrl_Changed" />
+                                    <Button Grid.Column="3" Content="Clear" Style="{StaticResource CmuxButton}" Padding="10,5"
+                                            Margin="8,0,0,0" Click="ClearTeamsWebhook_Click" />
+                                </Grid>
+                                <TextBlock x:Name="TeamsUrlSourceText" Margin="160,-4,0,10" FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{StaticResource ForegroundDimBrush}"
+                                           ToolTip="The URL is resolved on every send, first match wins: %LOCALAPPDATA%\cmux\cmux.env (CMUX_TEAMS_WEBHOOK_URL=...), then the CMUX_TEAMS_WEBHOOK_URL user/process environment variable, then the URL saved here." />
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="When" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="TeamsOnlyWhenInactiveCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Only when the cmux window is not focused" />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Which" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="TeamsOnlyAgentCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Only notifications from coding agents (Claude Code, Codex, ...)" />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Min Interval (sec)" Style="{StaticResource SectionLabel}" />
+                                    <TextBox x:Name="TeamsMinIntervalBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
+                                             HorizontalAlignment="Left"
+                                             ToolTip="At most one Teams message per pane in this many seconds; bursts are collapsed and counted in the next message. 0 = no limit." />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Details" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="TeamsIncludeCwdCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Include working directory" />
+                                </Grid>
+
+                                <Grid Margin="0,4,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="TeamsTestButton" Grid.Column="1" Content="Send test notification"
+                                            Style="{StaticResource CmuxButton}" Padding="10,5" Click="TeamsTest_Click" />
+                                    <TextBlock x:Name="TeamsStatusText" Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center"
+                                               Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" TextWrapping="Wrap" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
 
                     <!-- ═══ About Section ═══ -->
