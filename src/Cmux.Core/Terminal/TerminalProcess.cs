@@ -32,6 +32,9 @@ public sealed class TerminalProcess : IDisposable
             lpAttributeList = _attributeList,
         };
         startupInfo.StartupInfo.cb = Marshal.SizeOf<STARTUPINFOEX>();
+        // Without this, a child of a process whose stdio is redirected inherits those
+        // handles and writes its output there instead of into the pseudo console.
+        startupInfo.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
 
         bool success = CreateProcess(
             null,

@@ -452,6 +452,12 @@ public sealed class TerminalSession : IDisposable
                 break;
 
             // Device status
+            // In daemon mode the daemon's own session parses the same output and answers
+            // queries itself; replying here too would send the shell a duplicate response.
+            case 'n' when DaemonWrite != null:
+            case 'c' when DaemonWrite != null:
+                break;
+
             case 'n': // DSR — Device Status Report
                 if (Param(0) == 6)
                 {

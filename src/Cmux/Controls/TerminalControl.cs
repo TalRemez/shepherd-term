@@ -126,7 +126,7 @@ public class TerminalControl : FrameworkElement
         AddLogicalChild(_visual);
 
         _fontSize = _theme.FontSize;
-        _typeface = new Typeface(new FontFamily(_theme.FontFamily), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+        _typeface = new Typeface(TerminalFontResolver.Resolve(_theme.FontFamily), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
         var settings = SettingsService.Current;
         _cursorStyle = settings.CursorStyle;
@@ -350,9 +350,9 @@ public class TerminalControl : FrameworkElement
     private Typeface GetTypeface(bool bold, bool italic)
     {
         if (!bold && !italic) return _typeface;
-        if (bold && !italic) return _typefaceBold ??= new Typeface(new FontFamily(_theme.FontFamily), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
-        if (!bold && italic) return _typefaceItalic ??= new Typeface(new FontFamily(_theme.FontFamily), FontStyles.Italic, FontWeights.Normal, FontStretches.Normal);
-        return _typefaceBoldItalic ??= new Typeface(new FontFamily(_theme.FontFamily), FontStyles.Italic, FontWeights.Bold, FontStretches.Normal);
+        if (bold && !italic) return _typefaceBold ??= new Typeface(TerminalFontResolver.Resolve(_theme.FontFamily), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+        if (!bold && italic) return _typefaceItalic ??= new Typeface(TerminalFontResolver.Resolve(_theme.FontFamily), FontStyles.Italic, FontWeights.Normal, FontStretches.Normal);
+        return _typefaceBoldItalic ??= new Typeface(TerminalFontResolver.Resolve(_theme.FontFamily), FontStyles.Italic, FontWeights.Bold, FontStretches.Normal);
     }
 
     private void Render()
@@ -496,6 +496,27 @@ public class TerminalControl : FrameworkElement
                         bool underline = attr.Flags.HasFlag(CellFlags.Underline);
                         bool strikethrough = attr.Flags.HasFlag(CellFlags.Strikethrough);
 
+                        // Non-ASCII glyphs (icons, emoji, CJK) often come from fallback fonts with
+                        // different advance widths, so draw each one on its own at its grid column
+                        // instead of letting it shift the rest of the run.
+                        if (cell.Character > '\x7E' || cell.Width == 2)
+                        {
+                            if (runStartCol >= 0)
+                            {
+                                FlushTextRun(dc, dpi, y, runStartCol, runFgColor, runBold, runItalic, runDim, runUnderline, runStrikethrough);
+                                runStartCol = -1;
+                            }
+
+                            _textRunBuffer.Clear();
+                            _textRunBuffer.Append(cell.Character);
+                            if (cell.LowSurrogate != '\0')
+                                _textRunBuffer.Append(cell.LowSurrogate);
+                            FlushTextRun(dc, dpi, y, c, fgColor, bold, italic, dim, underline, strikethrough,
+                                cellCount: Math.Max(1, cell.Width));
+                            _textRunBuffer.Clear();
+                            continue;
+                        }
+
                         // Style changed? Flush the current run first
                         if (runStartCol >= 0 && (fgColor != runFgColor || bold != runBold ||
                             italic != runItalic || dim != runDim ||
@@ -589,7 +610,7 @@ public class TerminalControl : FrameworkElement
     /// Draws a batched text run and its decorations (underline/strikethrough).
     /// </summary>
     private void FlushTextRun(DrawingContext dc, double dpi, double y, int startCol,
-        Color fgColor, bool bold, bool italic, bool dim, bool underline, bool strikethrough)
+        Color fgColor, bool bold, bool italic, bool dim, bool underline, bool strikethrough, int cellCount = -1)
     {
         if (_textRunBuffer.Length == 0) return;
 
@@ -609,7 +630,7 @@ public class TerminalControl : FrameworkElement
         double x = startCol * _cellWidth;
         dc.DrawText(text, new Point(x, y));
 
-        double runWidth = _textRunBuffer.Length * _cellWidth;
+        double runWidth = (cellCount > 0 ? cellCount : _textRunBuffer.Length) * _cellWidth;
 
         if (underline)
         {
@@ -1543,7 +1564,7 @@ public class TerminalControl : FrameworkElement
     public void UpdateTheme(GhosttyTheme theme)
     {
         _theme = theme;
-        _typeface = new Typeface(new FontFamily(theme.FontFamily), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+        _typeface = new Typeface(TerminalFontResolver.Resolve(theme.FontFamily), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         _fontSize = theme.FontSize;
         InvalidateRenderCaches();
         CalculateCellSize();
@@ -1576,7 +1597,7 @@ public class TerminalControl : FrameworkElement
         _cursorStyle = settings.CursorStyle;
         _cursorBlink = settings.CursorBlink;
 
-        _typeface = new Typeface(new FontFamily(fontFamily), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+        _typeface = new Typeface(TerminalFontResolver.Resolve(fontFamily), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         InvalidateRenderCaches();
         CalculateCellSize();
         CalculateTerminalSize();

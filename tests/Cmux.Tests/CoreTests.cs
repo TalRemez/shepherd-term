@@ -760,3 +760,109 @@ public class AgentConversationStoreMessageParsingTests
         }
     }
 }
+
+public class UnicodeRenderingTests
+{
+    private static TerminalSession NewSession(int cols = 20, int rows = 5) => new("test", cols, rows);
+
+    private static void Feed(TerminalSession session, string text) =>
+        session.FeedOutput(Encoding.UTF8.GetBytes(text));
+
+    [Fact]
+    public void AstralCodepoint_IsDecodedAsSurrogatePair()
+    {
+        // U+F0001 is a Nerd Font (Material Design) icon in the supplementary private use area.
+        var session = NewSession();
+        Feed(session, char.ConvertFromUtf32(0xF0001) + "x");
+
+        var cell = session.Buffer.CellAt(0, 0);
+        cell.Character.Should().Be('\uDB80');
+        cell.LowSurrogate.Should().Be('\uDC01');
+        session.Buffer.CellAt(0, 1).Character.Should().Be('x');
+        session.Buffer.CursorCol.Should().Be(2);
+    }
+
+    [Fact]
+    public void WideEmoji_OccupiesTwoCells()
+    {
+        var session = NewSession();
+        Feed(session, "\U0001F680x"); // rocket
+
+        session.Buffer.CellAt(0, 0).Width.Should().Be(2);
+        session.Buffer.CellAt(0, 1).Width.Should().Be(0);
+        session.Buffer.CellAt(0, 2).Character.Should().Be('x');
+        session.Buffer.CursorCol.Should().Be(3);
+    }
+
+    [Fact]
+    public void CjkCharacter_OccupiesTwoCells()
+    {
+        var session = NewSession();
+        Feed(session, "你a");
+
+        session.Buffer.CellAt(0, 0).Width.Should().Be(2);
+        session.Buffer.CellAt(0, 2).Character.Should().Be('a');
+    }
+
+    [Fact]
+    public void VariationSelector_DoesNotAdvanceCursor()
+    {
+        var session = NewSession();
+        Feed(session, "❤️a"); // heart + VS16
+
+        session.Buffer.CellAt(0, 1).Character.Should().Be('a');
+    }
+
+    [Fact]
+    public void PromptWithWideGlyph_RedrawAtAbsoluteColumn_DoesNotDuplicateInput()
+    {
+        // Simulates PSReadLine: prompt contains an emoji, user types "l", then the line is
+        // repainted at an absolute column computed by the shell (which counts the emoji as 2 cells).
+        var session = NewSession();
+        Feed(session, "\U0001F680> l");        // prompt (4 cells) + 'l' at col 4
+        Feed(session, "\x1b[5G" + "ls");        // CHA to col 5 (1-based) and repaint "ls"
+
+        session.Buffer.GetLineText(0).TrimEnd().Should().Be("\U0001F680> ls");
+    }
+
+    [Fact]
+    public void OverwritingHalfOfWideChar_ClearsOtherHalf()
+    {
+        var session = NewSession();
+        Feed(session, "你");
+        Feed(session, "\x1b[2Gx"); // write over the continuation cell
+
+        session.Buffer.CellAt(0, 0).Character.Should().Be(' ');
+        session.Buffer.CellAt(0, 1).Character.Should().Be('x');
+    }
+
+    [Fact]
+    public void WideChar_AtLastColumn_WrapsToNextLine()
+    {
+        var session = NewSession(cols: 5);
+        Feed(session, "abcd你");
+
+        session.Buffer.CellAt(0, 4).Character.Should().Be(' ');
+        session.Buffer.CellAt(1, 0).Character.Should().Be('你');
+        session.Buffer.CursorRow.Should().Be(1);
+        session.Buffer.CursorCol.Should().Be(2);
+    }
+}
+
+public class DaemonQueryReplyTests
+{
+    [Theory]
+    [InlineData("\x1b[6n")]
+    [InlineData("\x1b[c")]
+    public void DaemonBackedSession_DoesNotAnswerTerminalQueries(string query)
+    {
+        // The daemon-side session owns the ConPTY and replies; the UI mirror must stay silent.
+        var session = new TerminalSession("test", 20, 5);
+        var writes = new List<byte[]>();
+        session.DaemonWrite = data => { writes.Add(data); return Task.CompletedTask; };
+
+        session.FeedOutput(Encoding.UTF8.GetBytes(query));
+
+        writes.Should().BeEmpty();
+    }
+}

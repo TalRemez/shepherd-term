@@ -24,7 +24,8 @@ public class TerminalBuffer
     // Saved cursor state
     private int _savedCursorRow;
     private int _savedCursorCol;
-    private TerminalAttribute _savedAttribute;
+    // Must start as Default: default(TerminalAttribute) means explicit black-on-black.
+    private TerminalAttribute _savedAttribute = TerminalAttribute.Default;
 
     // Current writing attribute
     public TerminalAttribute CurrentAttribute { get; set; } = TerminalAttribute.Default;
@@ -45,13 +46,14 @@ public class TerminalBuffer
     public bool MouseEnabled => MouseTrackingNormal || MouseTrackingButton || MouseTrackingAny;
 
     private bool _wrapPending;
+    private char _pendingHighSurrogate;
 
     // Alternate screen buffer state
     private TerminalCell[,]? _savedMainCells;
     private List<TerminalCell[]>? _savedMainScrollbackList;
     private int _savedMainCursorRow;
     private int _savedMainCursorCol;
-    private TerminalAttribute _savedMainAttribute;
+    private TerminalAttribute _savedMainAttribute = TerminalAttribute.Default;
 
     public int ScrollbackCount => _scrollback.Count;
     public int TotalLines => Rows + _scrollback.Count;
@@ -120,6 +122,29 @@ public class TerminalBuffer
     /// </summary>
     public void WriteChar(char c)
     {
+        // Code points above U+FFFF arrive as a surrogate pair; hold the high half until the low half.
+        if (char.IsHighSurrogate(c))
+        {
+            _pendingHighSurrogate = c;
+            return;
+        }
+
+        char low = '\0';
+        int codepoint = c;
+        if (char.IsLowSurrogate(c))
+        {
+            if (_pendingHighSurrogate == '\0')
+                return; // orphaned low surrogate
+            low = c;
+            c = _pendingHighSurrogate;
+            codepoint = char.ConvertToUtf32(c, low);
+        }
+        _pendingHighSurrogate = '\0';
+
+        int width = CharWidth.Of(codepoint);
+        if (width == 0)
+            return; // combining marks / variation selectors don't occupy a cell
+
         if (!ClampCursorToBounds())
             return;
 
@@ -130,32 +155,122 @@ public class TerminalBuffer
             _wrapPending = false;
         }
 
+        // A wide char that doesn't fit at the end of the line wraps to the next line.
+        if (width == 2 && CursorCol == Cols - 1)
+        {
+            if (Cols < 2)
+            {
+                width = 1;
+            }
+            else
+            {
+                ClearWideCharAt(CursorRow, CursorCol);
+                _cells[CursorRow, CursorCol] = BlankCell();
+                if (AutoWrapMode)
+                {
+                    CarriageReturn();
+                    LineFeed();
+                }
+                else
+                {
+                    width = 1;
+                }
+            }
+        }
+
         if (InsertMode)
         {
             // Shift characters right
-            for (int col = Cols - 1; col > CursorCol; col--)
-                _cells[CursorRow, col] = _cells[CursorRow, col - 1];
+            for (int col = Cols - 1; col >= CursorCol + width; col--)
+                _cells[CursorRow, col] = _cells[CursorRow, col - width];
         }
 
-        if (CursorRow >= 0 && CursorRow < Rows && CursorCol >= 0 && CursorCol < Cols)
+        ClearWideCharAt(CursorRow, CursorCol);
+        if (width == 2)
+            ClearWideCharAt(CursorRow, CursorCol + 1);
+
+        _cells[CursorRow, CursorCol] = new TerminalCell
         {
-            _cells[CursorRow, CursorCol] = new TerminalCell
+            Character = c,
+            LowSurrogate = low,
+            Attribute = CurrentAttribute,
+            IsDirty = true,
+            Width = width,
+        };
+
+        if (width == 2)
+        {
+            // Continuation cell: occupied by the wide char to its left.
+            _cells[CursorRow, CursorCol + 1] = new TerminalCell
             {
-                Character = c,
+                Character = '\0',
                 Attribute = CurrentAttribute,
                 IsDirty = true,
-                Width = 1,
+                Width = 0,
             };
         }
 
-        if (CursorCol + 1 >= Cols)
+        if (CursorCol + width >= Cols)
         {
+            CursorCol = Cols - 1;
             _wrapPending = true;
         }
         else
         {
-            CursorCol++;
+            CursorCol += width;
         }
+    }
+
+    private TerminalCell BlankCell() => new()
+    {
+        Character = ' ',
+        Attribute = CurrentAttribute,
+        IsDirty = true,
+        Width = 1,
+    };
+
+    /// <summary>
+    /// If the cell at (row, col) is half of a wide character, blanks the other half so a
+    /// partially overwritten wide char doesn't leave a dangling glyph behind.
+    /// </summary>
+    private void ClearWideCharAt(int row, int col)
+    {
+        if (col < 0 || col >= Cols)
+            return;
+
+        var cell = _cells[row, col];
+        if (cell.Width == 0 && col > 0 && _cells[row, col - 1].Width == 2)
+            _cells[row, col - 1] = BlankCell();
+        else if (cell.Width == 2 && col + 1 < Cols)
+            _cells[row, col + 1] = BlankCell();
+    }
+
+    /// <summary>
+    /// Returns the visible text of a screen row, with wide chars and surrogate pairs intact.
+    /// </summary>
+    public string GetLineText(int row)
+    {
+        if (row < 0 || row >= Rows)
+            return string.Empty;
+
+        var sb = new System.Text.StringBuilder(Cols);
+        for (int col = 0; col < Cols; col++)
+            AppendCellText(sb, _cells[row, col]);
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Appends a cell's text: nothing for wide-char continuation cells, the full
+    /// surrogate pair for supplementary characters, and a space for empty cells.
+    /// </summary>
+    public static void AppendCellText(System.Text.StringBuilder sb, TerminalCell cell)
+    {
+        if (cell.Width == 0 && cell.Character == '\0')
+            return;
+
+        sb.Append(cell.Character == '\0' ? ' ' : cell.Character);
+        if (cell.LowSurrogate != '\0')
+            sb.Append(cell.LowSurrogate);
     }
 
     public void WriteString(string text)
@@ -416,9 +531,10 @@ public class TerminalBuffer
 
     public void RestoreCursor()
     {
-        CursorRow = _savedCursorRow;
-        CursorCol = _savedCursorCol;
+        CursorRow = Math.Clamp(_savedCursorRow, 0, Rows - 1);
+        CursorCol = Math.Clamp(_savedCursorCol, 0, Cols - 1);
         CurrentAttribute = _savedAttribute;
+        _wrapPending = false;
     }
 
     /// <summary>
@@ -459,7 +575,10 @@ public class TerminalBuffer
         // Restore main screen state
         if (_savedMainCells != null)
         {
-            _cells = _savedMainCells;
+            // The window may have been resized while in the alternate screen.
+            _cells = _savedMainCells.GetLength(0) == Rows && _savedMainCells.GetLength(1) == Cols
+                ? _savedMainCells
+                : ResizeGrid(_savedMainCells, Cols, Rows);
             _savedMainCells = null;
         }
 
@@ -470,9 +589,10 @@ public class TerminalBuffer
             _savedMainScrollbackList = null;
         }
 
-        CursorRow = _savedMainCursorRow;
-        CursorCol = _savedMainCursorCol;
+        CursorRow = Math.Clamp(_savedMainCursorRow, 0, Rows - 1);
+        CursorCol = Math.Clamp(_savedMainCursorCol, 0, Cols - 1);
         CurrentAttribute = _savedMainAttribute;
+        _wrapPending = false;
         SetScrollRegion(0, Rows - 1);
         IsAlternateScreen = false;
 
@@ -531,18 +651,8 @@ public class TerminalBuffer
         newCols = Math.Max(1, newCols);
         newRows = Math.Max(1, newRows);
 
-        var newCells = new TerminalCell[newRows, newCols];
-        for (int r = 0; r < newRows; r++)
-            for (int c = 0; c < newCols; c++)
-                newCells[r, c] = TerminalCell.Empty;
-
-        int copyRows = Math.Min(Rows, newRows);
-        int copyCols = Math.Min(Cols, newCols);
-        for (int r = 0; r < copyRows; r++)
-            for (int c = 0; c < copyCols; c++)
-                newCells[r, c] = _cells[r, c];
-
-        _cells = newCells;
+        _cells = ResizeGrid(_cells, newCols, newRows);
+        _wrapPending = false;
         Cols = newCols;
         Rows = newRows;
         ScrollTop = 0;
@@ -551,6 +661,22 @@ public class TerminalBuffer
         CursorCol = Math.Min(CursorCol, newCols - 1);
 
         RaiseContentChanged();
+    }
+
+    private static TerminalCell[,] ResizeGrid(TerminalCell[,] cells, int newCols, int newRows)
+    {
+        var newCells = new TerminalCell[newRows, newCols];
+        for (int r = 0; r < newRows; r++)
+            for (int c = 0; c < newCols; c++)
+                newCells[r, c] = TerminalCell.Empty;
+
+        int copyRows = Math.Min(cells.GetLength(0), newRows);
+        int copyCols = Math.Min(cells.GetLength(1), newCols);
+        for (int r = 0; r < copyRows; r++)
+            for (int c = 0; c < copyCols; c++)
+                newCells[r, c] = cells[r, c];
+
+        return newCells;
     }
 
     public string ExportPlainText(int maxScrollbackLines = 20000)

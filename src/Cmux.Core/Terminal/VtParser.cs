@@ -76,8 +76,17 @@ public class VtParser
                 _utf8Remaining--;
                 if (_utf8Remaining == 0)
                 {
-                    char c = (char)_utf8Codepoint;
-                    HandlePrint(c);
+                    if (_utf8Codepoint > 0xFFFF && _utf8Codepoint <= 0x10FFFF)
+                    {
+                        // Supplementary plane (emoji, Nerd Font icons): emit as a surrogate pair.
+                        int v = _utf8Codepoint - 0x10000;
+                        HandlePrint((char)(0xD800 + (v >> 10)));
+                        HandlePrint((char)(0xDC00 + (v & 0x3FF)));
+                    }
+                    else
+                    {
+                        HandlePrint((char)_utf8Codepoint);
+                    }
                 }
                 return;
             }

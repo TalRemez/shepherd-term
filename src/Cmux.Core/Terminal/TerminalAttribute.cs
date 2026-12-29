@@ -107,6 +107,8 @@ public struct TerminalAttribute
 public struct TerminalCell
 {
     public char Character;
+    /// <summary>Low surrogate when Character is a high surrogate (code points above U+FFFF).</summary>
+    public char LowSurrogate;
     public TerminalAttribute Attribute;
     public bool IsDirty;
     public int Width; // 1 for normal, 2 for wide chars
