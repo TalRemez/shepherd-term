@@ -79,6 +79,14 @@ public class TerminalBuffer
     private int _savedMainCursorCol;
     private TerminalAttribute _savedMainAttribute = TerminalAttribute.Default;
 
+    /// <summary>
+    /// Lock that guards this buffer's state. <see cref="TerminalSession"/> holds it while parsing
+    /// output; readers on other threads must hold it too (or use <see cref="CopyViewport"/>,
+    /// <see cref="ExportPlainText"/>, <see cref="CreateSnapshot"/>, which take it themselves).
+    /// Monitor locks are re-entrant, so taking it again while already held is fine.
+    /// </summary>
+    public object SyncRoot { get; } = new();
+
     public int ScrollbackCount => _scrollback.Count;
     public int TotalLines => Rows + _scrollback.Count;
 
@@ -1133,7 +1141,76 @@ public class TerminalBuffer
     // Export / snapshots
     // ------------------------------------------------------------------------------------
 
+    /// <summary>
+    /// Copies the rows visible at <paramref name="scrollOffset"/> (0 = live screen, negative =
+    /// lines scrolled back into history) into <paramref name="target"/>, together with cursor
+    /// and size state, all under <see cref="SyncRoot"/> so the copy is consistent even while
+    /// another thread is parsing output. The offset is clamped to the available scrollback.
+    /// Each copied row has exactly <paramref name="viewCols"/> cells (padded with blanks).
+    /// </summary>
+    public void CopyViewport(TerminalViewport target, int scrollOffset, int viewRows, int viewCols)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        viewRows = Math.Max(0, viewRows);
+        viewCols = Math.Max(0, viewCols);
+
+        lock (SyncRoot)
+        {
+            target.EnsureCapacity(viewRows, viewCols);
+
+            int scrollbackCount = _scrollback.Count;
+            scrollOffset = Math.Clamp(scrollOffset, -scrollbackCount, 0);
+            int viewStartLine = scrollbackCount + scrollOffset;
+            int gridRows = _cells.GetLength(0);
+            int gridCols = _cells.GetLength(1);
+
+            for (int visRow = 0; visRow < viewRows; visRow++)
+            {
+                var dest = target.Lines[visRow];
+                int virtualLine = viewStartLine + visRow;
+                int copied = 0;
+
+                if (virtualLine < scrollbackCount)
+                {
+                    var line = _scrollback[virtualLine];
+                    copied = Math.Min(viewCols, line.Length);
+                    Array.Copy(line, dest, copied);
+                }
+                else
+                {
+                    int bufferRow = virtualLine - scrollbackCount;
+                    if (bufferRow < gridRows)
+                    {
+                        copied = Math.Min(viewCols, gridCols);
+                        for (int c = 0; c < copied; c++)
+                            dest[c] = _cells[bufferRow, c];
+                    }
+                }
+
+                for (int c = copied; c < viewCols; c++)
+                    dest[c] = TerminalCell.Empty;
+            }
+
+            target.ViewRows = viewRows;
+            target.ViewCols = viewCols;
+            target.ScrollOffset = scrollOffset;
+            target.ScrollbackCount = scrollbackCount;
+            target.BufferRows = gridRows;
+            target.BufferCols = gridCols;
+            target.CursorRow = Math.Clamp(CursorRow, 0, gridRows - 1);
+            target.CursorCol = Math.Clamp(CursorCol, 0, gridCols - 1);
+            target.CursorVisible = CursorVisible;
+            target.CursorStyle = CursorStyle;
+        }
+    }
+
     public string ExportPlainText(int maxScrollbackLines = 20000)
+    {
+        lock (SyncRoot)
+            return ExportPlainTextCore(maxScrollbackLines);
+    }
+
+    private string ExportPlainTextCore(int maxScrollbackLines)
     {
         var lines = new List<string>();
 
@@ -1156,6 +1233,12 @@ public class TerminalBuffer
     /// Used for restoring terminal context across app restarts.
     /// </summary>
     public TerminalBufferSnapshot CreateSnapshot(int maxScrollbackLines = 3000)
+    {
+        lock (SyncRoot)
+            return CreateSnapshotCore(maxScrollbackLines);
+    }
+
+    private TerminalBufferSnapshot CreateSnapshotCore(int maxScrollbackLines)
     {
         var snapshot = new TerminalBufferSnapshot
         {
@@ -1322,4 +1405,43 @@ public class TerminalBufferSnapshot
     public int CursorCol { get; set; }
     public List<string> ScrollbackLines { get; set; } = [];
     public List<string> ScreenLines { get; set; } = [];
+}
+
+/// <summary>
+/// A reusable copy of the visible terminal rows and cursor state, filled by
+/// <see cref="TerminalBuffer.CopyViewport"/> under the buffer lock so the renderer can draw
+/// from it without holding the lock (and without racing the output-parsing thread).
+/// </summary>
+public sealed class TerminalViewport
+{
+    /// <summary>Row arrays; only the first <see cref="ViewRows"/> rows / <see cref="ViewCols"/> cells are valid.</summary>
+    public TerminalCell[][] Lines { get; private set; } = [];
+    public int ViewRows { get; internal set; }
+    public int ViewCols { get; internal set; }
+    /// <summary>Effective (clamped) scroll offset used for the copy: 0 = live, negative = history.</summary>
+    public int ScrollOffset { get; internal set; }
+    public int ScrollbackCount { get; internal set; }
+    public int BufferRows { get; internal set; }
+    public int BufferCols { get; internal set; }
+    public int CursorRow { get; internal set; }
+    public int CursorCol { get; internal set; }
+    public bool CursorVisible { get; internal set; }
+    public int CursorStyle { get; internal set; }
+
+    /// <summary>Cell at a view position, or a blank cell outside the copied area.</summary>
+    public TerminalCell CellAt(int visRow, int col) =>
+        visRow >= 0 && visRow < ViewRows && col >= 0 && col < ViewCols ? Lines[visRow][col] : TerminalCell.Empty;
+
+    internal void EnsureCapacity(int rows, int cols)
+    {
+        if (Lines.Length < rows || (Lines.Length > 0 && Lines[0].Length < cols))
+        {
+            int newRows = Math.Max(rows, Lines.Length);
+            int newCols = Math.Max(cols, Lines.Length > 0 ? Lines[0].Length : 0);
+            var lines = new TerminalCell[newRows][];
+            for (int r = 0; r < newRows; r++)
+                lines[r] = new TerminalCell[newCols];
+            Lines = lines;
+        }
+    }
 }

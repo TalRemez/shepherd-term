@@ -43,9 +43,23 @@ public class GhosttyConfigReader
         return theme;
     }
 
-    private static void ParseConfigFile(string path, GhosttyTheme theme)
+    private static void ParseConfigFile(string path, GhosttyTheme theme) =>
+        ParseLines(File.ReadLines(path), theme);
+
+    /// <summary>
+    /// Parses Ghostty config text (key = value lines) into <paramref name="theme"/> (or a new
+    /// default theme) and returns it.
+    /// </summary>
+    public static GhosttyTheme ParseConfigText(string text, GhosttyTheme? theme = null)
     {
-        foreach (var rawLine in File.ReadLines(path))
+        theme ??= new GhosttyTheme();
+        ParseLines(text.Split('\n'), theme);
+        return theme;
+    }
+
+    private static void ParseLines(IEnumerable<string> lines, GhosttyTheme theme)
+    {
+        foreach (var rawLine in lines)
         {
             var line = rawLine.Trim();
             if (string.IsNullOrEmpty(line) || line.StartsWith('#'))
@@ -57,7 +71,14 @@ public class GhosttyConfigReader
             var key = line[..equalsIndex].Trim();
             var value = line[(equalsIndex + 1)..].Trim();
 
-            ApplyConfigValue(key, value, theme);
+            try
+            {
+                ApplyConfigValue(key, value, theme);
+            }
+            catch (Exception)
+            {
+                // A malformed line must never abort the rest of the file.
+            }
         }
     }
 
@@ -96,21 +117,22 @@ public class GhosttyConfigReader
                 break;
 
             case "font-size":
-                if (double.TryParse(value, out double fontSize) && fontSize > 0)
+                if (double.TryParse(value.Trim('"', '\''), System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out double fontSize) && fontSize > 0)
                     theme.FontSize = fontSize;
                 break;
 
             default:
-                // Handle palette colors: palette = N=#RRGGBB or palette = N=name
+                // Handle palette colors: palette = N=#RRGGBB or palette = N=name (N = 0-255).
                 if (key == "palette")
                 {
                     var parts = value.Split('=', 2);
                     if (parts.Length == 2 &&
-                        int.TryParse(parts[0], out int index) &&
-                        index >= 0 && index < 16 &&
+                        int.TryParse(parts[0].Trim(), out int index) &&
+                        index >= 0 && index < 256 &&
                         TryParseColor(parts[1], out var paletteColor))
                     {
-                        theme.Palette[index] = paletteColor;
+                        SetPaletteEntry(theme, index, paletteColor);
                     }
                 }
                 break;
@@ -118,35 +140,57 @@ public class GhosttyConfigReader
     }
 
     /// <summary>
+    /// Sets palette entry <paramref name="index"/>, growing the palette (to 256 entries, filled
+    /// with the standard xterm colors) when a 256-color entry is configured.
+    /// </summary>
+    private static void SetPaletteEntry(GhosttyTheme theme, int index, TerminalColor color)
+    {
+        var palette = theme.Palette ?? GhosttyTheme.CreateDefaultPalette();
+        if (index >= palette.Length)
+        {
+            var grown = new TerminalColor[256];
+            for (int i = 0; i < grown.Length; i++)
+                grown[i] = i < palette.Length ? palette[i] : TerminalColor.StandardRgb(i);
+            palette = grown;
+        }
+
+        palette[index] = color;
+        theme.Palette = palette;
+    }
+
+    /// <summary>
     /// Parses a color string. Supports:
-    /// - #RGB, #RRGGBB
+    /// - #RGB, #RRGGBB, RRGGBB (Ghostty accepts hex without '#')
     /// - rgb(r, g, b)
     /// - Named colors (basic set)
     /// </summary>
     private static bool TryParseColor(string value, out TerminalColor color)
     {
         color = TerminalColor.Default;
-        value = value.Trim();
+        value = value.Trim().Trim('"', '\'');
+
+        if (value.Length == 6 && value.All(Uri.IsHexDigit))
+            value = "#" + value;
 
         if (value.StartsWith('#'))
         {
             var hex = value[1..];
+            if (!hex.All(Uri.IsHexDigit))
+                return false;
+
             if (hex.Length == 3)
-            {
-                byte r = Convert.ToByte(new string(hex[0], 2), 16);
-                byte g = Convert.ToByte(new string(hex[1], 2), 16);
-                byte b = Convert.ToByte(new string(hex[2], 2), 16);
-                color = new TerminalColor(r, g, b);
-                return true;
-            }
+                hex = new string([hex[0], hex[0], hex[1], hex[1], hex[2], hex[2]]);
+
             if (hex.Length == 6)
             {
-                byte r = Convert.ToByte(hex[..2], 16);
-                byte g = Convert.ToByte(hex[2..4], 16);
-                byte b = Convert.ToByte(hex[4..6], 16);
+                byte r = byte.Parse(hex[..2], System.Globalization.NumberStyles.AllowHexSpecifier);
+                byte g = byte.Parse(hex[2..4], System.Globalization.NumberStyles.AllowHexSpecifier);
+                byte b = byte.Parse(hex[4..6], System.Globalization.NumberStyles.AllowHexSpecifier);
                 color = new TerminalColor(r, g, b);
                 return true;
             }
+
+            return false;
         }
 
         if (value.StartsWith("rgb(", StringComparison.OrdinalIgnoreCase) && value.EndsWith(')'))
