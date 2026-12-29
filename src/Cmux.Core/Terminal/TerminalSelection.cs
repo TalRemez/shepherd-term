@@ -87,6 +87,7 @@ public class TerminalSelection
     /// <summary>
     /// Extracts selected text from the terminal buffer.
     /// scrollOffset is negative when scrolled back into history, 0 at bottom.
+    /// A selection boundary on a wide char's continuation cell includes the whole glyph.
     /// </summary>
     public string GetSelectedText(TerminalBuffer buffer, int scrollOffset = 0)
     {
@@ -95,36 +96,22 @@ public class TerminalSelection
 
         var (s, e) = range.Value;
         var sb = new StringBuilder();
-        int scrollbackCount = buffer.ScrollbackCount;
-        int viewStartLine = scrollbackCount + scrollOffset;
+        int viewStartLine = buffer.ScrollbackCount + scrollOffset;
 
         for (int visRow = s.Row; visRow <= e.Row; visRow++)
         {
             int virtualLine = viewStartLine + visRow;
-            bool isScrollback = virtualLine < scrollbackCount;
-            int bufferRow = virtualLine - scrollbackCount;
 
             int startCol = visRow == s.Row ? s.Col : 0;
             int endCol = visRow == e.Row ? e.Col : buffer.Cols - 1;
+            startCol = Math.Max(startCol, 0);
+
+            // Starting on the right half of a wide char selects that char.
+            if (startCol > 0 && startCol < buffer.Cols && IsContinuation(buffer, virtualLine, startCol))
+                startCol--;
 
             for (int col = startCol; col <= endCol && col < buffer.Cols; col++)
-            {
-                TerminalCell cell;
-                if (isScrollback)
-                {
-                    var line = buffer.GetScrollbackLine(virtualLine);
-                    cell = (line != null && col < line.Length) ? line[col] : TerminalCell.Empty;
-                }
-                else if (bufferRow >= 0 && bufferRow < buffer.Rows)
-                {
-                    cell = buffer.CellAt(bufferRow, col);
-                }
-                else
-                {
-                    cell = TerminalCell.Empty;
-                }
-                TerminalBuffer.AppendCellText(sb, cell);
-            }
+                TerminalBuffer.AppendCellText(sb, GetCell(buffer, virtualLine, col));
 
             // Trim trailing spaces on each line
             if (visRow < e.Row)
@@ -138,37 +125,64 @@ public class TerminalSelection
         return sb.ToString().TrimEnd();
     }
 
+    /// <summary>Cell at a virtual line (scrollback lines first, then the screen).</summary>
+    private static TerminalCell GetCell(TerminalBuffer buffer, int virtualLine, int col)
+    {
+        int scrollbackCount = buffer.ScrollbackCount;
+        if (virtualLine < scrollbackCount)
+        {
+            var line = buffer.GetScrollbackLine(virtualLine);
+            return (line != null && col >= 0 && col < line.Length) ? line[col] : TerminalCell.Empty;
+        }
+
+        int bufferRow = virtualLine - scrollbackCount;
+        if (bufferRow >= 0 && bufferRow < buffer.Rows && col >= 0 && col < buffer.Cols)
+            return buffer.CellAt(bufferRow, col);
+        return TerminalCell.Empty;
+    }
+
+    /// <summary>True when the cell is the right half of a wide character.</summary>
+    private static bool IsContinuation(TerminalBuffer buffer, int virtualLine, int col)
+    {
+        if (col <= 0) return false;
+        var cell = GetCell(buffer, virtualLine, col);
+        return cell.Width == 0 && cell.Character == '\0' && GetCell(buffer, virtualLine, col - 1).Width == 2;
+    }
+
+    private static bool IsWordCell(TerminalCell cell)
+    {
+        char ch = cell.Character;
+        if (ch == '\0' || ch == ' ')
+            return false;
+        if (ch == '_' || ch == '-')
+            return true;
+        if (char.IsHighSurrogate(ch) && char.IsLowSurrogate(cell.LowSurrogate))
+            return Rune.IsLetterOrDigit(new Rune(ch, cell.LowSurrogate));
+        return char.IsLetterOrDigit(ch);
+    }
+
     /// <summary>
     /// Selects the word at the given position (double-click behavior).
     /// row is a visual screen row; scrollOffset converts to buffer/scrollback coordinates.
+    /// Wide-char continuation cells belong to the char on their left, so CJK words select whole.
     /// </summary>
     public void SelectWord(TerminalBuffer buffer, int row, int col, int scrollOffset = 0)
     {
         if (col < 0 || col >= buffer.Cols) return;
 
-        int scrollbackCount = buffer.ScrollbackCount;
-        int virtualLine = scrollbackCount + scrollOffset + row;
-        bool isScrollback = virtualLine < scrollbackCount;
-        int bufferRow = virtualLine - scrollbackCount;
+        int virtualLine = buffer.ScrollbackCount + scrollOffset + row;
 
-        char GetChar(int c)
+        bool IsWordAt(int c) => IsContinuation(buffer, virtualLine, c)
+            ? IsWordCell(GetCell(buffer, virtualLine, c - 1))
+            : IsWordCell(GetCell(buffer, virtualLine, c));
+
+        if (!IsWordAt(col))
         {
-            if (isScrollback)
-            {
-                var line = buffer.GetScrollbackLine(virtualLine);
-                return (line != null && c < line.Length) ? line[c].Character : '\0';
-            }
-            if (bufferRow >= 0 && bufferRow < buffer.Rows)
-                return buffer.CellAt(bufferRow, c).Character;
-            return '\0';
-        }
-
-        bool IsWordChar(char ch) => ch != '\0' && ch != ' ' && (char.IsLetterOrDigit(ch) || ch == '_' || ch == '-');
-
-        if (!IsWordChar(GetChar(col)))
-        {
-            _start = new SelectionPoint(row, col);
-            _end = new SelectionPoint(row, col);
+            // Still select the whole glyph when clicking either half of a wide non-word char.
+            int s0 = IsContinuation(buffer, virtualLine, col) ? col - 1 : col;
+            int e0 = col + 1 < buffer.Cols && IsContinuation(buffer, virtualLine, col + 1) ? col + 1 : col;
+            _start = new SelectionPoint(row, s0);
+            _end = new SelectionPoint(row, e0);
             SelectionChanged?.Invoke();
             return;
         }
@@ -176,10 +190,10 @@ public class TerminalSelection
         int startCol = col;
         int endCol = col;
 
-        while (startCol > 0 && IsWordChar(GetChar(startCol - 1)))
+        while (startCol > 0 && IsWordAt(startCol - 1))
             startCol--;
 
-        while (endCol < buffer.Cols - 1 && IsWordChar(GetChar(endCol + 1)))
+        while (endCol < buffer.Cols - 1 && IsWordAt(endCol + 1))
             endCol++;
 
         _start = new SelectionPoint(row, startCol);

@@ -562,7 +562,6 @@ public class OscSequenceTests
         s.WorkingDirectory.Should().Be("C:\\Users\\José");
     }
 
-    [Trait("Status", "KnownBug")] // OscHandler treats ConEmu OSC 9;9 (cwd, emitted by oh-my-posh) and OSC 9;4 (progress) as desktop notifications
     [Theory]
     [InlineData("9;9;\"C:\\src\"")]
     [InlineData("9;4;1;50")]
@@ -1804,7 +1803,6 @@ public class WideGlyphTests
         CharWidth.Of(cp).Should().Be(width);
     }
 
-    [Trait("Status", "KnownBug")] // CharWidth range (0x1F300,0x1F64F)/(0x1F680,0x1F6FF) marks text-presentation (EAW=N) emoji as wide; ConPTY treats them as 1 cell -> cursor desync
     [Theory]
     [InlineData(0x1F321)]  // 🌡 thermometer
     [InlineData(0x1F5A5)]  // 🖥 desktop computer
@@ -1903,7 +1901,6 @@ public class WideGlyphTests
         sel.GetSelectedText(s.Buffer).Should().Be("x中\U0001F680\uE0B0y");
     }
 
-    [Trait("Status", "KnownBug")] // TerminalSelection.SelectWord treats wide-char continuation cells ('\0') as word breaks, so CJK words select one char
     [Fact]
     public void SelectWord_OnCjkWord_SelectsWholeWord()
     {
@@ -2459,7 +2456,6 @@ public class SelectionAndUrlEmulationTests
         urls.Should().ContainSingle().Which.url.Should().Be("https://example.com/a/b?x=1&y=2#frag");
     }
 
-    [Trait("Status", "KnownBug")] // UrlDetector regex includes trailing sentence punctuation ('.', ',') in the URL
     [Theory]
     [InlineData("see https://example.com.", "https://example.com")]
     [InlineData("see https://example.com, then", "https://example.com")]
@@ -2468,7 +2464,6 @@ public class SelectionAndUrlEmulationTests
         UrlDetector.FindUrls(line).Should().ContainSingle().Which.url.Should().Be(expected);
     }
 
-    [Trait("Status", "KnownBug")] // UrlDetector regex includes an unbalanced closing ')' (and quotes) in the URL
     [Theory]
     [InlineData("(see https://a.com/x)", "https://a.com/x")]
     [InlineData("'https://a.com/x'", "https://a.com/x")]
