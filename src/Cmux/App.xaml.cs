@@ -20,6 +20,9 @@ public partial class App : Application
     public static DaemonClient DaemonClient { get; } = new();
     public static Task<bool> DaemonConnectTask { get; private set; } = Task.FromResult(false);
 
+    /// <summary>Set at the start of OnExit, before the daemon client is torn down.</summary>
+    public static bool IsShuttingDown { get; private set; }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -80,6 +83,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        IsShuttingDown = true;
         _pipeServer?.Dispose();
         DaemonClient.Dispose();
         AgentRuntime.Dispose();
