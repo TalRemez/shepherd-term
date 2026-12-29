@@ -102,7 +102,7 @@ public class RenderTests
         using var h = new TerminalHarness();
         h.Feed(HideCursor + "\x1b[8;41mXX\x1b[0m");
         var px = h.Snapshot();
-        var red = Color.FromRgb(0xAA, 0, 0);
+        var red = PaletteColor(1); // SGR 41 resolves through the theme palette
         var cells = h.CellRect(0, 0, 2, inset: 1);
         px.CountNear(cells, red, 10).Should().Be(cells.Width * cells.Height);
     });
@@ -123,7 +123,7 @@ public class RenderTests
         using var h = new TerminalHarness();
         h.Feed(HideCursor + "\x1b[44m          \x1b[0m");
         var px = h.Snapshot();
-        var blue = Color.FromRgb(0, 0, 0xAA);
+        var blue = PaletteColor(4); // SGR 44 resolves through the theme palette
         var run = h.CellRect(0, 0, 10, inset: 1);
         px.CountNear(run, blue, 10).Should().Be(run.Width * run.Height, "adjacent cell backgrounds must merge without hairlines");
     });
@@ -316,5 +316,11 @@ public class RenderTests
     {
         static bool Within(byte v, byte x, byte y) => v >= Math.Min(x, y) - 8 && v <= Math.Max(x, y) + 8;
         return Within(c.R, a.R, b.R) && Within(c.G, a.G, b.G) && Within(c.B, a.B, b.B);
+    }
+
+    private static Color PaletteColor(int index)
+    {
+        var c = new GhosttyTheme().Palette[index];
+        return Color.FromRgb(c.R, c.G, c.B);
     }
 }

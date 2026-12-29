@@ -66,7 +66,6 @@ public class TerminalThemesConfigTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void TryParseHexColor_EmbeddedWhitespace_IsRejected()
     {
         // BUG: byte.TryParse with NumberStyles.HexNumber allows leading/trailing whitespace per pair, so "#1 2 34" parses as (1,2,0x34).
@@ -74,7 +73,6 @@ public class TerminalThemesConfigTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void TryParseHexColor_InvalidAlphaDigits_IsRejected()
     {
         // BUG: for 9-char "#AARRGGBB" input the alpha pair is never validated, so "#XX112233" is accepted.
@@ -153,7 +151,6 @@ public class TerminalThemesConfigTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void GetEffective_NullSettings_ReturnsDefaultTheme()
     {
         // BUG: GetEffective dereferences settings.ThemeName before its own `settings == null` check -> NullReferenceException.

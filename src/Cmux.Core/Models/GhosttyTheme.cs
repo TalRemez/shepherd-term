@@ -13,14 +13,16 @@ public class GhosttyTheme
     public double FontSize { get; set; } = 13.0;
 
     /// <summary>
-    /// Default 16-color ANSI palette (matches typical dark terminal theme).
+    /// Default 16-color ANSI palette (matches typical dark terminal theme). Entries 16-255 are
+    /// not listed, so 256-color indices use the standard xterm cube/greys. Black (0) is a dark
+    /// grey rather than the background color so SGR 30/40 stay visible on the default background.
     /// </summary>
-    private static TerminalColor[] CreateDefaultPalette()
+    public static TerminalColor[] CreateDefaultPalette()
     {
         return
         [
             // Normal colors
-            new(0x1e, 0x1e, 0x1e), // 0  Black
+            new(0x45, 0x45, 0x45), // 0  Black (distinct from the 0x1e background)
             new(0xf4, 0x47, 0x47), // 1  Red
             new(0x4e, 0xc9, 0xb0), // 2  Green
             new(0xd7, 0xba, 0x7d), // 3  Yellow

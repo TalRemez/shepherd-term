@@ -82,7 +82,6 @@ public class GhosttyConfigReaderConfigTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void Parse_FontSize_IsCultureInvariant()
     {
         // BUG: double.TryParse uses the current culture; on de-DE "12.5" parses as 125 (font becomes enormous).
@@ -105,7 +104,7 @@ public class GhosttyConfigReaderConfigTests
     public void Parse_PaletteOutOfRangeOrMalformed_Ignored()
     {
         var defaults = new GhosttyTheme().Palette;
-        var t = Parse("palette = 16=#ffffff\npalette = -1=#ffffff\npalette = x=#ffffff\npalette = #ffffff\n");
+        var t = Parse("palette = 256=#ffffff\npalette = -1=#ffffff\npalette = x=#ffffff\npalette = #ffffff\n");
         t.Palette.Should().Equal(defaults);
     }
 
@@ -128,7 +127,6 @@ public class GhosttyConfigReaderConfigTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void Parse_InvalidHexDigits_DoesNotAbortRestOfFile()
     {
         // BUG: TryParseColor uses Convert.ToByte(hex,16), which THROWS on "#zzzzzz"; the exception aborts
@@ -138,7 +136,6 @@ public class GhosttyConfigReaderConfigTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void Parse_HexWithoutHash_IsAccepted()
     {
         // BUG: Ghostty accepts "RRGGBB" without '#', but TryParseColor requires the '#' prefix.
@@ -146,7 +143,6 @@ public class GhosttyConfigReaderConfigTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void Parse_QuotedColorValue_IsAccepted()
     {
         // BUG: quotes are only stripped for font-family; Ghostty allows quoting any value, e.g. background = "#282a36".

@@ -69,6 +69,9 @@ public class TerminalControl : FrameworkElement
     private Typeface? _typefaceBoldItalic;
     private readonly StringBuilder _textRunBuffer = new();
     private TerminalCell[] _rowCells = [];
+    // Reusable copy of the visible rows + cursor, taken under the session lock each frame so
+    // drawing never reads the live buffer while the output thread mutates it.
+    private readonly TerminalViewport _viewport = new();
     private Color[] _rowFg = [];
     private Color?[] _rowBg = [];
 
@@ -187,12 +190,17 @@ public class TerminalControl : FrameworkElement
         Render();
     }
 
-    private void OnRedraw()
-    {
-        if (_session == null)
-            return;
+    // Raised by the session on its output thread (or on the UI thread for resize/restore): it
+    // must not touch the buffer or UI state, only schedule a render. The scroll-follow logic
+    // runs on the UI thread inside Render, under the buffer lock.
+    private void OnRedraw() => RequestRender();
 
-        var currentScrollback = _session.Buffer.ScrollbackCount;
+    /// <summary>
+    /// Keeps the viewport pinned to the bottom while following output, or frozen on the same
+    /// history lines while the user is scrolled back. Call on the UI thread with the buffer lock held.
+    /// </summary>
+    private void UpdateScrollFollow(int currentScrollback)
+    {
         var scrollbackDelta = currentScrollback - _lastScrollbackCount;
 
         if (_followOutput || _scrollOffset == 0)
@@ -212,7 +220,6 @@ public class TerminalControl : FrameworkElement
             _followOutput = true;
 
         _lastScrollbackCount = currentScrollback;
-        RequestRender();
     }
 
     private void OnBell()
@@ -358,6 +365,8 @@ public class TerminalControl : FrameworkElement
     internal string CurrentInputLine => _inputLineBuffer.ToString();
     internal TerminalSession? Session => _session;
     internal TerminalSelection Selection => _selection;
+    /// <summary>Number of Render calls that threw (and were swallowed); for tests/diagnostics.</summary>
+    internal int RenderFailures { get; private set; }
 
     // --- Rendering ---
 
@@ -440,9 +449,13 @@ public class TerminalControl : FrameworkElement
         var themeBg = EffectiveBackground;
         var themeFg = EffectiveForeground;
 
+        // Indexed colors (SGR 30-37, 90-97, 38;5;N, ...) resolve through the theme palette here.
+        // Bold does not brighten palette 0-7 (Windows Terminal's default, "intense text as
+        // bright" off): bold is rendered with a bold typeface only.
         Color fg = attr.Foreground.IsDefault ? themeFg : ToWpfColor(attr.Foreground);
         Color? bg = attr.Background.IsDefault ? null : ToWpfColor(attr.Background);
 
+        // Inverse swaps the already palette-resolved colors.
         if (attr.Flags.HasFlag(CellFlags.Inverse))
         {
             var swappedFg = bg ?? themeBg;
@@ -471,17 +484,6 @@ public class TerminalControl : FrameworkElement
         return (fg, bg);
     }
 
-    private static TerminalCell GetViewCell(TerminalBuffer buffer, TerminalCell[]? scrollbackLine, bool isScrollback, int bufferRow, int col)
-    {
-        if (isScrollback)
-            return scrollbackLine != null && col < scrollbackLine.Length ? scrollbackLine[col] : TerminalCell.Empty;
-
-        if (bufferRow >= 0 && bufferRow < buffer.Rows && col < buffer.Cols)
-            return buffer.CellAt(bufferRow, col);
-
-        return TerminalCell.Empty;
-    }
-
     /// <summary>Renders the terminal immediately (normally scheduled via the dispatcher).</summary>
     internal void Render()
     {
@@ -489,17 +491,25 @@ public class TerminalControl : FrameworkElement
 
         try
         {
-            var buffer = _session.Buffer;
+            var view = _viewport;
+
+            // Copy everything the frame needs while holding the buffer lock (cheap: a few
+            // thousand struct copies), then draw from the copy with the lock released so output
+            // parsing is never blocked by WPF text layout.
+            lock (_session.SyncRoot)
+            {
+                UpdateScrollFollow(_session.Buffer.ScrollbackCount);
+                _session.Buffer.CopyViewport(view, _scrollOffset, _rows, _cols);
+            }
+
             using var dc = _visual.RenderOpen();
             var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 
             // Background
             dc.DrawRectangle(GetCachedBrush(EffectiveBackground), null, new Rect(0, 0, ActualWidth, ActualHeight));
 
-            // Calculate scrollback offset
-            int scrollbackCount = buffer.ScrollbackCount;
-            bool isScrolledBack = _scrollOffset < 0;
-            int viewStartLine = scrollbackCount + _scrollOffset;
+            int scrollbackCount = view.ScrollbackCount;
+            bool isScrolledBack = view.ScrollOffset < 0;
 
             // Use cached search match sets (built once in SetSearchHighlights)
             var searchMatchSet = _searchMatchSetCache ?? EmptyMatchSet;
@@ -516,10 +526,6 @@ public class TerminalControl : FrameworkElement
 
             for (int visRow = 0; visRow < _rows; visRow++)
             {
-                int virtualLine = viewStartLine + visRow;
-                bool isScrollback = virtualLine < scrollbackCount;
-                int bufferRow = virtualLine - scrollbackCount;
-                var scrollbackLine = isScrollback ? buffer.GetScrollbackLine(virtualLine) : null;
                 double y = visRow * _cellHeight;
 
                 // Pass 1: resolve colors and paint backgrounds merged into runs (also avoids
@@ -528,7 +534,7 @@ public class TerminalControl : FrameworkElement
                 Color? bgRunColor = null;
                 for (int c = 0; c < _cols; c++)
                 {
-                    var cell = GetViewCell(buffer, scrollbackLine, isScrollback, bufferRow, c);
+                    var cell = view.CellAt(visRow, c);
                     _rowCells[c] = cell;
                     var (fg, bg) = ResolveCellColors(cell.Attribute, _selection.IsSelected(visRow, c));
                     _rowFg[c] = fg;
@@ -649,8 +655,8 @@ public class TerminalControl : FrameworkElement
             }
 
             // Cursor (only when viewing live buffer)
-            if (!isScrolledBack && buffer.CursorVisible)
-                DrawCursor(dc, buffer, dpi);
+            if (!isScrolledBack && view.CursorVisible)
+                DrawCursor(dc, view, dpi);
 
             // Visual bell flash
             if (DateTime.UtcNow < _bellFlashUntil)
@@ -677,7 +683,7 @@ public class TerminalControl : FrameworkElement
             // Scrollback indicator
             if (isScrolledBack)
             {
-                int linesBack = -_scrollOffset;
+                int linesBack = -view.ScrollOffset;
                 string indicator = $"[{linesBack}/{scrollbackCount}]";
                 var indicatorText = new FormattedText(
                     indicator,
@@ -698,6 +704,7 @@ public class TerminalControl : FrameworkElement
         }
         catch (Exception ex)
         {
+            RenderFailures++;
             Debug.WriteLine($"[TerminalControl] Render failed: {ex}");
         }
     }
@@ -715,7 +722,7 @@ public class TerminalControl : FrameworkElement
         dc.DrawRectangle(brush, null, new Rect(col * _cellWidth, y, count * _cellWidth, _cellHeight));
 
     /// <summary>Effective cursor shape: an app's DECSCUSR request wins over the user setting.</summary>
-    private (string Shape, bool Blink) GetCursorShape(TerminalBuffer buffer) => buffer.CursorStyle switch
+    private (string Shape, bool Blink) GetCursorShape(int cursorStyle) => cursorStyle switch
     {
         1 => ("block", true),
         2 => ("block", false),
@@ -730,34 +737,45 @@ public class TerminalControl : FrameworkElement
     internal Rect? GetCursorRect()
     {
         if (_session == null) return null;
-        var buffer = _session.Buffer;
-        if (buffer.Rows <= 0 || buffer.Cols <= 0) return null;
+        lock (_session.SyncRoot)
+        {
+            var buffer = _session.Buffer;
+            if (buffer.Rows <= 0 || buffer.Cols <= 0) return null;
 
-        int row = Math.Clamp(buffer.CursorRow, 0, buffer.Rows - 1);
-        int col = Math.Clamp(buffer.CursorCol, 0, buffer.Cols - 1);
+            int row = Math.Clamp(buffer.CursorRow, 0, buffer.Rows - 1);
+            int col = Math.Clamp(buffer.CursorCol, 0, buffer.Cols - 1);
+            return CursorRect(row, col, buffer.Cols, (r, c) => buffer.CellAt(r, c));
+        }
+    }
 
-        var cell = buffer.CellAt(row, col);
-        if (cell.Width == 0 && cell.Character == '\0' && col > 0 && buffer.CellAt(row, col - 1).Width == 2)
+    /// <summary>Cursor rect from the cursor position; steps back onto a wide glyph's first cell.</summary>
+    private Rect CursorRect(int row, int col, int cols, Func<int, int, TerminalCell> cellAt)
+    {
+        var cell = cellAt(row, col);
+        if (cell.Width == 0 && cell.Character == '\0' && col > 0 && cellAt(row, col - 1).Width == 2)
         {
             col--;
-            cell = buffer.CellAt(row, col);
+            cell = cellAt(row, col);
         }
 
-        int span = cell.Width == 2 && col + 1 < buffer.Cols ? 2 : 1;
+        int span = cell.Width == 2 && col + 1 < cols ? 2 : 1;
         return new Rect(col * _cellWidth, row * _cellHeight, span * _cellWidth, _cellHeight);
     }
 
-    private void DrawCursor(DrawingContext dc, TerminalBuffer buffer, double dpi)
+    private void DrawCursor(DrawingContext dc, TerminalViewport view, double dpi)
     {
-        if (GetCursorRect() is not { } rect)
+        if (view.BufferRows <= 0 || view.BufferCols <= 0)
             return;
+
+        // Only drawn for the live view, where view row == buffer row.
+        var rect = CursorRect(view.CursorRow, view.CursorCol, view.BufferCols, view.CellAt);
 
         int row = (int)Math.Round(rect.Y / _cellHeight);
         int col = (int)Math.Round(rect.X / _cellWidth);
         if (row >= _rows || col >= _cols)
             return;
 
-        var cell = buffer.CellAt(row, col);
+        var cell = view.CellAt(row, col);
         int cellSpan = (int)Math.Round(rect.Width / _cellWidth);
         var cursorColor = _theme.CursorColor is { IsDefault: false } cc ? ToWpfColor(cc) : EffectiveForeground;
 
@@ -770,7 +788,7 @@ public class TerminalControl : FrameworkElement
             return;
         }
 
-        var (shape, blink) = GetCursorShape(buffer);
+        var (shape, blink) = GetCursorShape(view.CursorStyle);
         if (blink && !_cursorVisible)
             return;
 
@@ -866,8 +884,18 @@ public class TerminalControl : FrameworkElement
         }
     }
 
-    private static Color ToWpfColor(TerminalColor c) =>
-        c.IsDefault ? Colors.Transparent : Color.FromRgb(c.R, c.G, c.B);
+    /// <summary>
+    /// Converts a cell/theme color to WPF, resolving palette indices through the active theme's
+    /// palette (16 entries normally; 256 if the theme defines them, else the xterm cube/greys).
+    /// </summary>
+    internal Color ToWpfColor(TerminalColor c)
+    {
+        if (c.IsDefault)
+            return Colors.Transparent;
+
+        var rgb = c.Resolve(_theme.Palette);
+        return Color.FromRgb(rgb.R, rgb.G, rgb.B);
+    }
 
     // --- Mouse reporting ---
 
@@ -996,7 +1024,9 @@ public class TerminalControl : FrameworkElement
         if (_session == null || !_selection.HasSelection)
             return false;
 
-        var text = _selection.GetSelectedText(_session.Buffer, _scrollOffset);
+        string text;
+        lock (_session.SyncRoot)
+            text = _selection.GetSelectedText(_session.Buffer, _scrollOffset);
         if (string.IsNullOrEmpty(text))
             return false;
 
@@ -1454,7 +1484,8 @@ public class TerminalControl : FrameworkElement
 
         if (e.ClickCount == 2 && _session != null)
         {
-            _selection.SelectWord(_session.Buffer, row, col, _scrollOffset);
+            lock (_session.SyncRoot)
+                _selection.SelectWord(_session.Buffer, row, col, _scrollOffset);
         }
         else if (e.ClickCount == 3 && _session != null)
         {
@@ -1487,7 +1518,9 @@ public class TerminalControl : FrameworkElement
             if (row != _lastUrlRow)
             {
                 _lastUrlRow = row;
-                var lineText = UrlDetector.GetRowText(_session.Buffer, row);
+                string lineText;
+                lock (_session.SyncRoot)
+                    lineText = UrlDetector.GetRowText(_session.Buffer, row);
                 _cachedRowUrls = UrlDetector.FindUrls(lineText);
             }
 
@@ -1605,7 +1638,9 @@ public class TerminalControl : FrameworkElement
         {
             if (_session != null)
             {
-                var text = _selection.GetSelectedText(_session.Buffer, _scrollOffset);
+                string text;
+                lock (_session.SyncRoot)
+                    text = _selection.GetSelectedText(_session.Buffer, _scrollOffset);
                 if (!string.IsNullOrEmpty(text)) Clipboard.SetText(text);
                 _selection.ClearSelection();
             }
@@ -1694,11 +1729,14 @@ public class TerminalControl : FrameworkElement
     {
         if (_session == null) return;
 
-        _session.Buffer.ClearScreenAndScrollback();
-        _session.Buffer.MoveCursorTo(0, 0);
+        lock (_session.SyncRoot)
+        {
+            _session.Buffer.ClearScreenAndScrollback();
+            _session.Buffer.MoveCursorTo(0, 0);
+            _lastScrollbackCount = _session.Buffer.ScrollbackCount;
+        }
         _scrollOffset = 0;
         _followOutput = true;
-        _lastScrollbackCount = _session.Buffer.ScrollbackCount;
         RequestRender(System.Windows.Threading.DispatcherPriority.Render);
 
         // Ask shell to repaint prompt where supported.

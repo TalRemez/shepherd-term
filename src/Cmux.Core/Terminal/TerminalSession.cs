@@ -22,9 +22,24 @@ public sealed class TerminalSession : IDisposable
     private volatile bool _disposed;
     private volatile bool _daemonWriteLogged;
     private volatile bool _localWriteNullLogged;
-    private readonly object _lock = new();
+    private readonly object _lock;
+
+    // Events raised by the parser (title, cwd, bell, ...) are queued while the lock is held and
+    // raised after it is released, so a handler that blocks on the UI thread (Dispatcher.Invoke)
+    // can never deadlock against a UI-thread reader waiting for the lock.
+    private readonly List<Action> _pendingEvents = [];
 
     public TerminalBuffer Buffer { get; }
+
+    /// <summary>
+    /// Lock guarding <see cref="Buffer"/>. Every mutation (output parsing, resize, snapshot
+    /// restore) happens while holding it; readers on other threads (the renderer, selection,
+    /// search) must hold it while reading cells/cursor state. Keep the critical section short:
+    /// copy what you need, release, then do expensive work. Never call Dispatcher.Invoke (or
+    /// anything that waits on another thread) while holding it. Same object as
+    /// <see cref="TerminalBuffer.SyncRoot"/>.
+    /// </summary>
+    public object SyncRoot => _lock;
     public string PaneId { get; }
     public string? Title { get; private set; }
     public string? WorkingDirectory { get; set; }
@@ -50,6 +65,7 @@ public sealed class TerminalSession : IDisposable
     {
         PaneId = paneId;
         Buffer = new TerminalBuffer(cols, rows);
+        _lock = Buffer.SyncRoot;
         _parser = new VtParser();
         _oscHandler = new OscHandler();
         WireParser();
@@ -64,7 +80,7 @@ public sealed class TerminalSession : IDisposable
             switch (b)
             {
                 case 0x07: // BEL
-                    BellReceived?.Invoke();
+                    QueueEvent(() => BellReceived?.Invoke());
                     break;
                 case 0x08: // BS (Backspace)
                     Buffer.Backspace();
@@ -104,23 +120,23 @@ public sealed class TerminalSession : IDisposable
         _oscHandler.TitleChanged += title =>
         {
             Title = title;
-            TitleChanged?.Invoke(title);
+            QueueEvent(() => TitleChanged?.Invoke(title));
         };
 
         _oscHandler.WorkingDirectoryChanged += dir =>
         {
             WorkingDirectory = dir;
-            WorkingDirectoryChanged?.Invoke(dir);
+            QueueEvent(() => WorkingDirectoryChanged?.Invoke(dir));
         };
 
         _oscHandler.NotificationReceived += (title, subtitle, body) =>
         {
-            NotificationReceived?.Invoke(title, subtitle, body);
+            QueueEvent(() => NotificationReceived?.Invoke(title, subtitle, body));
         };
 
         _oscHandler.ShellPromptMarker += (marker, payload) =>
         {
-            ShellPromptMarker?.Invoke(marker, payload);
+            QueueEvent(() => ShellPromptMarker?.Invoke(marker, payload));
         };
     }
 
@@ -176,18 +192,7 @@ public sealed class TerminalSession : IDisposable
 
                 var chunk = buffer.AsSpan(0, bytesRead).ToArray();
 
-                lock (_lock)
-                {
-                    try
-                    {
-                        _parser.Feed(chunk);
-                    }
-                    catch (Exception ex)
-                    {
-                        // Never let malformed/edge VT sequences crash the app.
-                        Debug.WriteLine($"[TerminalSession:{PaneId}] VT parse error: {ex}");
-                    }
-                }
+                ParseLocked(chunk);
 
                 RawOutputReceived?.Invoke(chunk);
                 OutputReceived?.Invoke();
@@ -267,12 +272,13 @@ public sealed class TerminalSession : IDisposable
         {
             Buffer.Resize(cols, rows);
 
-            // Daemon mode: forward resize to daemon
-            if (DaemonResize != null)
-                _ = DaemonResize(cols, rows);
-            else
+            if (DaemonResize == null)
                 _console?.Resize((short)cols, (short)rows);
         }
+
+        // Daemon mode: forward resize to daemon (outside the lock: it is a foreign callback).
+        if (DaemonResize != null)
+            _ = DaemonResize(cols, rows);
 
         Redraw?.Invoke();
     }
@@ -285,6 +291,19 @@ public sealed class TerminalSession : IDisposable
     {
         if (_disposed) return;
 
+        ParseLocked(data);
+
+        OutputReceived?.Invoke();
+        Redraw?.Invoke();
+    }
+
+    /// <summary>
+    /// Feeds bytes to the parser under the buffer lock, then raises any events the parser
+    /// produced after the lock is released.
+    /// </summary>
+    private void ParseLocked(byte[] data)
+    {
+        Action[]? events = null;
         lock (_lock)
         {
             try
@@ -293,12 +312,46 @@ public sealed class TerminalSession : IDisposable
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[TerminalSession:{PaneId}] VT parse error (feed): {ex}");
+                // Never let malformed/edge VT sequences crash the app.
+                Debug.WriteLine($"[TerminalSession:{PaneId}] VT parse error: {ex}");
+            }
+
+            if (_pendingEvents.Count > 0)
+            {
+                events = _pendingEvents.ToArray();
+                _pendingEvents.Clear();
             }
         }
 
-        OutputReceived?.Invoke();
-        Redraw?.Invoke();
+        if (events == null)
+            return;
+
+        foreach (var raise in events)
+        {
+            try
+            {
+                raise();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[TerminalSession:{PaneId}] event handler error: {ex}");
+            }
+        }
+    }
+
+    /// <summary>Queues an event raised from inside the parser (lock held) for after the lock.</summary>
+    private void QueueEvent(Action raise) => _pendingEvents.Add(raise);
+
+    /// <summary>
+    /// Copies the visible viewport (plus cursor state) into <paramref name="target"/> under the
+    /// buffer lock. See <see cref="TerminalBuffer.CopyViewport"/>.
+    /// </summary>
+    public void CopyViewport(TerminalViewport target, int scrollOffset, int viewRows, int viewCols)
+    {
+        lock (_lock)
+        {
+            Buffer.CopyViewport(target, scrollOffset, viewRows, viewCols);
+        }
     }
 
     public TerminalBufferSnapshot CreateBufferSnapshot(int maxScrollbackLines = 3000)
@@ -624,7 +677,7 @@ public sealed class TerminalSession : IDisposable
 
                 // Foreground colors
                 case >= 30 and <= 37:
-                    attr.Foreground = TerminalColor.FromIndex(code - 30);
+                    attr.Foreground = TerminalColor.FromPalette(code - 30);
                     break;
                 case 38: // Extended foreground
                     i = ParseExtendedColor(parameters, i, out var fg);
@@ -634,7 +687,7 @@ public sealed class TerminalSession : IDisposable
 
                 // Background colors
                 case >= 40 and <= 47:
-                    attr.Background = TerminalColor.FromIndex(code - 40);
+                    attr.Background = TerminalColor.FromPalette(code - 40);
                     break;
                 case 48: // Extended background
                     i = ParseExtendedColor(parameters, i, out var bg);
@@ -650,12 +703,12 @@ public sealed class TerminalSession : IDisposable
 
                 // Bright foreground
                 case >= 90 and <= 97:
-                    attr.Foreground = TerminalColor.FromIndex(code - 90 + 8);
+                    attr.Foreground = TerminalColor.FromPalette(code - 90 + 8);
                     break;
 
                 // Bright background
                 case >= 100 and <= 107:
-                    attr.Background = TerminalColor.FromIndex(code - 100 + 8);
+                    attr.Background = TerminalColor.FromPalette(code - 100 + 8);
                     break;
             }
             i++;
@@ -675,7 +728,7 @@ public sealed class TerminalSession : IDisposable
             case 5: // 256-color: 38;5;N
                 if (index + 2 < parameters.Count)
                 {
-                    color = TerminalColor.FromIndex(parameters[index + 2]);
+                    color = TerminalColor.FromPalette(parameters[index + 2]);
                     return index + 3;
                 }
                 return index + 2;
