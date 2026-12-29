@@ -8,9 +8,8 @@ using Xunit;
 namespace Cmux.Tests;
 
 /// <summary>
-/// SessionPersistenceService.Load/Save are hard-wired to %LOCALAPPDATA%\cmux\session.json
-/// (static readonly) so they are NOT exercised here. We test BuildState / DeserializeSplitNode
-/// and the JSON contract using the service's own serializer options.
+/// BuildState / DeserializeSplitNode / JSON contract tests, plus Load/Save round-trips through the
+/// path-taking overloads against a per-test temp directory (never the real %LOCALAPPDATA%\cmux).
 /// </summary>
 public class SessionPersistenceServiceTests
 {
@@ -198,10 +197,9 @@ public class SessionPersistenceServiceTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void DeserializeSplitNode_LowercaseDirection_IsRespected()
     {
-        // BUG: Enum.TryParse is case-sensitive, so a hand-edited "horizontal" silently becomes Vertical.
+        // Regression: Enum.TryParse is case-sensitive, so a hand-edited "horizontal" silently becomes Vertical.
         var node = SessionPersistenceService.DeserializeSplitNode(new SplitNodeState
         {
             IsLeaf = false, Direction = "horizontal",
@@ -212,10 +210,9 @@ public class SessionPersistenceServiceTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void DeserializeSplitNode_NumericOutOfRangeDirection_IsRejected()
     {
-        // BUG: Enum.TryParse accepts "7" and yields an undefined SplitDirection value.
+        // Regression: Enum.TryParse accepts "7" and yields an undefined SplitDirection value.
         var node = SessionPersistenceService.DeserializeSplitNode(new SplitNodeState
         {
             IsLeaf = false, Direction = "7",
@@ -226,19 +223,17 @@ public class SessionPersistenceServiceTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void DeserializeSplitNode_LeafWithoutPaneId_GetsAPaneId()
     {
-        // BUG: no validation — a leaf with a missing paneId is restored with PaneId == null.
+        // Regression: no validation — a leaf with a missing paneId is restored with PaneId == null.
         var node = SessionPersistenceService.DeserializeSplitNode(new SplitNodeState { IsLeaf = true, PaneId = null });
         node.PaneId.Should().NotBeNullOrEmpty();
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void DeserializeSplitNode_ContainerMissingChild_CollapsesToSurvivor()
     {
-        // BUG: a container with one null child is restored as-is (non-leaf with Second == null), breaking tree invariants.
+        // Regression: a container with one null child is restored as-is (non-leaf with Second == null), breaking tree invariants.
         var node = SessionPersistenceService.DeserializeSplitNode(new SplitNodeState
         {
             IsLeaf = false,
@@ -250,10 +245,9 @@ public class SessionPersistenceServiceTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void DeserializeSplitNode_OutOfRangeRatio_IsClamped()
     {
-        // BUG: SplitRatio is copied verbatim; 1.7 / -0.2 from a corrupt file produce negative pane sizes.
+        // Regression: SplitRatio is copied verbatim; 1.7 / -0.2 from a corrupt file produce negative pane sizes.
         var node = SessionPersistenceService.DeserializeSplitNode(new SplitNodeState
         {
             IsLeaf = false, SplitRatio = 1.7,
@@ -271,5 +265,267 @@ public class SessionPersistenceServiceTests
         var ws = MakeWorkspace("a");
         var root = Build([ws]).Workspaces[0].Surfaces[0].RootNode!;
         root.WorkingDirectory.Should().BeNull();
+    }
+
+    [Fact]
+    public void DeserializeSplitNode_NegativeRatio_IsClampedToMinimum()
+    {
+        var node = SessionPersistenceService.DeserializeSplitNode(new SplitNodeState
+        {
+            IsLeaf = false, SplitRatio = -0.2,
+            First = new SplitNodeState { IsLeaf = true, PaneId = "a" },
+            Second = new SplitNodeState { IsLeaf = true, PaneId = "b" },
+        });
+        node.SplitRatio.Should().Be(SplitNode.MinSplitRatio);
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void DeserializeSplitNode_NonFiniteRatio_BecomesHalf(double ratio)
+    {
+        var node = SessionPersistenceService.DeserializeSplitNode(new SplitNodeState
+        {
+            IsLeaf = false, SplitRatio = ratio,
+            First = new SplitNodeState { IsLeaf = true, PaneId = "a" },
+            Second = new SplitNodeState { IsLeaf = true, PaneId = "b" },
+        });
+        node.SplitRatio.Should().Be(0.5);
+    }
+
+    [Theory]
+    [InlineData("VERTICAL", SplitDirection.Vertical)]
+    [InlineData(" Horizontal ", SplitDirection.Horizontal)]
+    [InlineData("0", SplitDirection.Vertical)]
+    [InlineData("-1", SplitDirection.Vertical)]
+    [InlineData("", SplitDirection.Vertical)]
+    [InlineData(null, SplitDirection.Vertical)]
+    [InlineData("Horizontal,Vertical", SplitDirection.Vertical)]
+    public void DeserializeSplitNode_DirectionParsing(string? raw, SplitDirection expected)
+    {
+        var node = SessionPersistenceService.DeserializeSplitNode(new SplitNodeState
+        {
+            IsLeaf = false, Direction = raw!,
+            First = new SplitNodeState { IsLeaf = true, PaneId = "a" },
+            Second = new SplitNodeState { IsLeaf = true, PaneId = "b" },
+        });
+        node.Direction.Should().Be(expected);
+        Enum.IsDefined(node.Direction).Should().BeTrue();
+    }
+
+    [Fact]
+    public void DeserializeSplitNode_ContainerMissingFirstChild_CollapsesToSecondSubtree()
+    {
+        var node = SessionPersistenceService.DeserializeSplitNode(new SplitNodeState
+        {
+            IsLeaf = false,
+            First = null,
+            Second = new SplitNodeState
+            {
+                IsLeaf = false, Direction = "Horizontal", SplitRatio = 0.3,
+                First = new SplitNodeState { IsLeaf = true, PaneId = "x" },
+                Second = new SplitNodeState { IsLeaf = true, PaneId = "y" },
+            },
+        });
+        node.IsLeaf.Should().BeFalse();
+        node.Direction.Should().Be(SplitDirection.Horizontal);
+        node.SplitRatio.Should().Be(0.3);
+        node.GetLeaves().Select(l => l.PaneId).Should().Equal("x", "y");
+    }
+
+    [Fact]
+    public void DeserializeSplitNode_ContainerWithNoChildren_BecomesLeafWithPaneId()
+    {
+        var node = SessionPersistenceService.DeserializeSplitNode(new SplitNodeState { IsLeaf = false });
+        node.IsLeaf.Should().BeTrue();
+        node.PaneId.Should().NotBeNullOrEmpty();
+        node.First.Should().BeNull();
+        node.Second.Should().BeNull();
+    }
+
+    [Fact]
+    public void DeserializeSplitNode_LeafWithStrayChildren_DropsThem()
+    {
+        var node = SessionPersistenceService.DeserializeSplitNode(new SplitNodeState
+        {
+            IsLeaf = true, PaneId = "p",
+            First = new SplitNodeState { IsLeaf = true, PaneId = "q" },
+        });
+        node.IsLeaf.Should().BeTrue();
+        node.PaneId.Should().Be("p");
+        node.First.Should().BeNull();
+    }
+
+    [Fact]
+    public void DeserializeSplitNode_DeepCorruptTree_SatisfiesInvariants()
+    {
+        var state = new SplitNodeState
+        {
+            IsLeaf = false, Direction = "horizontal", SplitRatio = 5,
+            First = new SplitNodeState
+            {
+                IsLeaf = false, Direction = "9", SplitRatio = -3,
+                First = new SplitNodeState { IsLeaf = true, PaneId = "" },
+                Second = new SplitNodeState { IsLeaf = false, First = new SplitNodeState { IsLeaf = true, PaneId = "k" } },
+            },
+            Second = new SplitNodeState { IsLeaf = true },
+        };
+
+        var root = SessionPersistenceService.DeserializeSplitNode(state);
+
+        void Check(SplitNode n)
+        {
+            if (n.IsLeaf)
+            {
+                n.PaneId.Should().NotBeNullOrEmpty();
+                n.First.Should().BeNull();
+                n.Second.Should().BeNull();
+                return;
+            }
+            n.PaneId.Should().BeNull();
+            n.First.Should().NotBeNull();
+            n.Second.Should().NotBeNull();
+            n.SplitRatio.Should().BeInRange(SplitNode.MinSplitRatio, SplitNode.MaxSplitRatio);
+            Enum.IsDefined(n.Direction).Should().BeTrue();
+            Check(n.First!);
+            Check(n.Second!);
+        }
+
+        Check(root);
+        root.GetLeaves().Should().HaveCount(3);
+        root.GetLeaves().Select(l => l.PaneId).Should().Contain("k").And.OnlyHaveUniqueItems();
+    }
+
+    // ── Load / Save through the path overloads (temp directory only) ───
+
+    [Fact]
+    public void SaveThenLoad_RoundTripsFullState()
+    {
+        using var tmp = new TempDir();
+        var path = Path.Combine(tmp.Path, "nested", "session.json");
+
+        var ws = MakeWorkspace("ünïcødé 日本 😀", 2);
+        ws.Surfaces[0].RootSplitNode = SplitNode.CreateMainStack(3);
+        var paneId = ws.Surfaces[0].RootSplitNode.GetLeaves().First().PaneId!;
+        ws.Surfaces[0].PaneCustomNames[paneId] = "ビルド";
+        ws.Surfaces[0].PaneSnapshots[paneId] = new PaneStateSnapshot
+        {
+            WorkingDirectory = @"C:\src\données",
+            CommandHistory = ["echo héllo", "git status"],
+            BufferSnapshot = new TerminalBufferSnapshot { Cols = 120, Rows = 30, ScreenLines = ["┌─┐ box", "😀"] },
+        };
+
+        SessionPersistenceService.Save(Build([ws], selected: 0), path);
+        File.Exists(path).Should().BeTrue();
+        Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp").Should().BeEmpty();
+
+        var loaded = SessionPersistenceService.Load(path)!;
+        loaded.Should().NotBeNull();
+        loaded.Workspaces.Should().ContainSingle().Which.Name.Should().Be("ünïcødé 日本 😀");
+        var surf = loaded.Workspaces[0].Surfaces[0];
+        surf.PaneCustomNames[paneId].Should().Be("ビルド");
+        surf.PaneSnapshots[paneId].CommandHistory.Should().Equal("echo héllo", "git status");
+        surf.PaneSnapshots[paneId].BufferSnapshot!.ScreenLines.Should().Equal("┌─┐ box", "😀");
+        SessionPersistenceService.DeserializeSplitNode(surf.RootNode!).GetLeaves().Select(l => l.PaneId)
+            .Should().Equal(ws.Surfaces[0].RootSplitNode.GetLeaves().Select(l => l.PaneId));
+        loaded.Window!.Width.Should().Be(1200);
+    }
+
+    [Fact]
+    public void Save_OverwritesExistingFile()
+    {
+        using var tmp = new TempDir();
+        var path = Path.Combine(tmp.Path, "session.json");
+        SessionPersistenceService.Save(Build([MakeWorkspace("one")]), path);
+        SessionPersistenceService.Save(Build([MakeWorkspace("two"), MakeWorkspace("three")]), path);
+        SessionPersistenceService.Load(path)!.Workspaces.Select(w => w.Name).Should().Equal("two", "three");
+    }
+
+    [Fact]
+    public void Load_MissingFile_ReturnsNull()
+    {
+        using var tmp = new TempDir();
+        SessionPersistenceService.Load(Path.Combine(tmp.Path, "nope.json")).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("{\"workspaces\":[")]
+    [InlineData("not json at all")]
+    [InlineData("null")]
+    [InlineData("[1,2,3]")]
+    public void Load_CorruptFile_ReturnsNull_AndKeepsBackup(string content)
+    {
+        using var tmp = new TempDir();
+        var path = tmp.File("session.json", content);
+
+        SessionPersistenceService.Load(path).Should().BeNull();
+
+        var backups = Directory.GetFiles(tmp.Path, "session.json.corrupt-*");
+        backups.Should().ContainSingle();
+        File.ReadAllText(backups[0]).Should().Be(content);
+    }
+
+    [Fact]
+    public void Load_EmptyFile_ReturnsNull()
+    {
+        using var tmp = new TempDir();
+        SessionPersistenceService.Load(tmp.File("session.json", "")).Should().BeNull();
+    }
+
+    [Fact]
+    public void Load_NullCollections_AreNormalizedToEmpty()
+    {
+        using var tmp = new TempDir();
+        var path = tmp.File("session.json",
+            "{\"workspaces\":[null,{\"name\":null,\"surfaces\":null},{\"surfaces\":[null,{\"paneCustomNames\":null,\"paneSnapshots\":null}]}]}");
+
+        var state = SessionPersistenceService.Load(path)!;
+        state.Workspaces.Should().HaveCount(2);
+        state.Workspaces[0].Name.Should().BeEmpty();
+        state.Workspaces[0].Surfaces.Should().BeEmpty();
+        var surf = state.Workspaces[1].Surfaces.Should().ContainSingle().Subject;
+        surf.PaneCustomNames.Should().NotBeNull();
+        surf.PaneSnapshots.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void Load_NullWorkspacesProperty_BecomesEmptyList()
+    {
+        using var tmp = new TempDir();
+        SessionPersistenceService.Load(tmp.File("session.json", "{\"workspaces\":null}"))!
+            .Workspaces.Should().NotBeNull().And.BeEmpty();
+    }
+
+    [Fact]
+    public void ConcurrentSaves_LeaveAValidFile()
+    {
+        using var tmp = new TempDir();
+        var path = Path.Combine(tmp.Path, "session.json");
+
+        Parallel.For(0, 40, i => SessionPersistenceService.Save(Build([MakeWorkspace("w" + i)]), path));
+
+        var loaded = SessionPersistenceService.Load(path);
+        loaded.Should().NotBeNull();
+        loaded!.Workspaces.Should().ContainSingle().Which.Name.Should().StartWith("w");
+        Directory.GetFiles(tmp.Path, "*.tmp").Should().BeEmpty();
+        Directory.GetFiles(tmp.Path, "*.corrupt-*").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Save_UnwritableTarget_DoesNotThrow()
+    {
+        using var tmp = new TempDir();
+        // The target path is an existing directory, so the final move must fail.
+        var path = Path.Combine(tmp.Path, "dir-not-file");
+        Directory.CreateDirectory(path);
+        var act = () => SessionPersistenceService.Save(Build([MakeWorkspace("a")]), path);
+        act.Should().NotThrow();
+        Directory.GetFiles(tmp.Path, "*.tmp").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void DefaultStatePath_PointsAtLocalAppDataCmux()
+    {
+        SessionPersistenceService.DefaultStatePath.Should().EndWith(Path.Combine("cmux", "session.json"));
     }
 }

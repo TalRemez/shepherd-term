@@ -325,15 +325,90 @@ public class SplitNodeModelTests
     }
 
     [Fact]
-    [Trait("Status", "KnownBug")]
     public void Equalize_ThreeColumns_GivesEqualWidths()
     {
-        // BUG: Equalize blindly sets every ratio to 0.5, so 3 columns become 25%/25%/50% instead of thirds.
+        // Regression: Equalize blindly sets every ratio to 0.5, so 3 columns become 25%/25%/50% instead of thirds.
         var root = SplitNode.CreateColumns(3);
         root.SplitRatio = 0.9;
         root.Equalize();
         foreach (var (w, _) in LeafAreas(root).Values)
             w.Should().BeApproximately(1.0 / 3, 1e-9);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    [InlineData(7)]
+    public void Equalize_NRows_GivesEqualHeights(int n)
+    {
+        var root = SplitNode.CreateRows(n);
+        foreach (var node in AllContainers(root)) node.SplitRatio = 0.8;
+        root.Equalize();
+        foreach (var (w, h) in LeafAreas(root).Values)
+        {
+            h.Should().BeApproximately(1.0 / n, 1e-9);
+            w.Should().Be(1.0);
+        }
+    }
+
+    [Fact]
+    public void Equalize_RepeatedSplitsOfLastPane_GivesEqualWidths()
+    {
+        // a | (b | (c | d)) — built by splitting the newest pane each time.
+        var root = SplitNode.CreateLeaf("a");
+        var b = root.Split(SplitDirection.Vertical);
+        var c = root.FindNode(b.PaneId!)!.Split(SplitDirection.Vertical);
+        root.FindNode(c.PaneId!)!.Split(SplitDirection.Vertical);
+
+        root.Equalize();
+
+        var areas = LeafAreas(root);
+        areas.Should().HaveCount(4);
+        foreach (var (w, _) in areas.Values)
+            w.Should().BeApproximately(0.25, 1e-9);
+    }
+
+    [Fact]
+    public void Equalize_Grid_StaysHalfAndHalf()
+    {
+        var root = SplitNode.CreateGrid();
+        root.SplitRatio = 0.2;
+        root.First!.SplitRatio = 0.7;
+        root.Equalize();
+        foreach (var (w, h) in LeafAreas(root).Values)
+        {
+            w.Should().BeApproximately(0.5, 1e-9);
+            h.Should().BeApproximately(0.5, 1e-9);
+        }
+    }
+
+    [Fact]
+    public void Equalize_MixedDirections_CountsOnlySameDirectionPanes()
+    {
+        // Vertical root: left leaf | right horizontal stack of 3. Two columns => 0.5; stack rows => thirds.
+        var root = SplitNode.CreateMainStack(3);
+        root.Equalize();
+        root.SplitRatio.Should().BeApproximately(0.5, 1e-9);
+        var areas = LeafAreas(root).Values.ToList();
+        areas.Count(a => Math.Abs(a.H - 1.0 / 3) < 1e-9).Should().Be(3);
+    }
+
+    [Fact]
+    public void Equalize_KeepsTreeInvariantsAndRatiosInOpenUnitInterval()
+    {
+        var root = SplitNode.CreateColumns(5);
+        root.Equalize();
+        AssertTreeInvariants(root);
+        foreach (var node in AllContainers(root))
+            node.SplitRatio.Should().BeGreaterThan(0).And.BeLessThan(1);
+    }
+
+    private static IEnumerable<SplitNode> AllContainers(SplitNode node)
+    {
+        if (node.IsLeaf) yield break;
+        yield return node;
+        foreach (var c in AllContainers(node.First!)) yield return c;
+        foreach (var c in AllContainers(node.Second!)) yield return c;
     }
 
     [Fact]

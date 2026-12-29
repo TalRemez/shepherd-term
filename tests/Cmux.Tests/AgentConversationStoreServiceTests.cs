@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Cmux.Core.Models;
 using Cmux.Core.Services;
 using FluentAssertions;
@@ -7,12 +8,22 @@ using Xunit;
 namespace Cmux.Tests;
 
 /// <summary>
-/// AgentConversationStoreService writes to the real %LOCALAPPDATA%\cmux\agent folder (static readonly),
-/// so CreateThread/AppendMessage/GetMessages are not exercised. We test the JSONL reader against temp
-/// files and the in-memory query logic on instances created without the constructor.
+/// Every store is rooted in a per-test temp directory via the
+/// <c>AgentConversationStoreService(string rootDirectory)</c> constructor, so the real
+/// %LOCALAPPDATA%\cmux\agent folder is never touched.
 /// </summary>
-public class AgentConversationStoreServiceTests
+public sealed class AgentConversationStoreServiceTests : IDisposable
 {
+    private readonly TempDir _tmp = new();
+
+    public void Dispose() => _tmp.Dispose();
+
+    private string Root => Path.Combine(_tmp.Path, "agent");
+    private string IndexPath => Path.Combine(Root, "threads.json");
+    private string ThreadsDir => Path.Combine(Root, "threads");
+
+    private static JsonSerializerOptions IndexOpts =>
+        Priv.GetStaticField<JsonSerializerOptions>(typeof(AgentConversationStoreService), "JsonOptions");
     private static List<AgentConversationMessage> Read(string path)
     {
         var list = new List<AgentConversationMessage>();
@@ -23,12 +34,15 @@ public class AgentConversationStoreServiceTests
     private static string Line(string id, string content, string role = "user") =>
         $"{{\"id\":\"{id}\",\"threadId\":\"t\",\"role\":\"{role}\",\"content\":\"{content}\",\"createdAtUtc\":\"2026-01-01T00:00:00Z\"}}";
 
-    private static AgentConversationStoreService NewStore(params AgentConversationThread[] threads)
+    /// <summary>Creates a store whose index file already contains <paramref name="threads"/>.</summary>
+    private AgentConversationStoreService NewStore(params AgentConversationThread[] threads)
     {
-        var dict = new Dictionary<string, AgentConversationThread>(StringComparer.Ordinal);
-        foreach (var t in threads) dict[t.Id] = t;
-        return Priv.Uninitialized<AgentConversationStoreService>(("_threads", dict), ("_lock", new object()));
+        Directory.CreateDirectory(Root);
+        File.WriteAllText(IndexPath, JsonSerializer.Serialize(threads.ToList(), IndexOpts));
+        return new AgentConversationStoreService(Root);
     }
+
+    private AgentConversationStoreService OpenStore() => new(Root);
 
     private static AgentConversationThread T(string id, string ws, string sf, string pane, int minutes, string title = "t", string preview = "", string agent = "assistant") =>
         new()
@@ -211,5 +225,165 @@ public class AgentConversationStoreServiceTests
         var m = new AgentConversationMessage();
         m.Role.Should().Be("user");
         m.IsCompactionSummary.Should().BeFalse();
+    }
+
+    // ── Persistence round-trips (temp directory only) ──────────────────
+
+    [Fact]
+    public void Constructor_CreatesStorageUnderGivenRoot()
+    {
+        var store = OpenStore();
+        store.GetRootDirectoryPath().Should().Be(Root);
+        Directory.Exists(ThreadsDir).Should().BeTrue();
+    }
+
+    [Fact]
+    public void CreateThread_AppendMessages_RoundTripAcrossInstances()
+    {
+        var store = OpenStore();
+        var changes = 0;
+        store.StoreChanged += () => changes++;
+
+        var thread = store.CreateThread("w", "s", "p", "  claude  ");
+        thread.AgentName.Should().Be("claude");
+
+        store.AppendMessage(new AgentConversationMessage { ThreadId = thread.Id, Role = " USER ", Content = "héllo 日本 😀\nsecond line", InputTokens = 5 });
+        store.AppendMessage(new AgentConversationMessage { ThreadId = thread.Id, Role = "assistant", Content = "hi", OutputTokens = 7, TotalTokens = 12, IsCompactionSummary = true });
+        changes.Should().Be(3);
+
+        var reopened = OpenStore();
+        var t = reopened.GetThread(thread.Id)!;
+        t.MessageCount.Should().Be(2);
+        t.TotalInputTokens.Should().Be(5);
+        t.TotalOutputTokens.Should().Be(7);
+        t.TotalTokens.Should().Be(12);
+        t.CompactionCount.Should().Be(1);
+        t.LastMessagePreview.Should().Be("hi");
+
+        var msgs = reopened.GetMessages(thread.Id);
+        msgs.Select(m => m.Role).Should().Equal("user", "assistant");
+        msgs[0].Content.Should().Be("héllo 日本 😀\nsecond line");
+        msgs.Should().OnlyContain(m => !string.IsNullOrEmpty(m.Id));
+        Directory.GetFiles(Root, "*.tmp").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AppendMessage_PreviewIsSingleLineAndTruncated()
+    {
+        var store = OpenStore();
+        var thread = store.CreateThread("w", "s", "p", "a");
+        store.AppendMessage(new AgentConversationMessage { ThreadId = thread.Id, Content = "a\r\nb " + new string('z', 300) });
+        var preview = store.GetThread(thread.Id)!.LastMessagePreview;
+        preview.Should().StartWith("a b ").And.EndWith("...").And.NotContain("\n");
+        preview.Length.Should().Be(163);
+    }
+
+    [Fact]
+    public void AppendMessage_UnknownOrMissingThread_Throws()
+    {
+        var store = OpenStore();
+        var unknown = () => store.AppendMessage(new AgentConversationMessage { ThreadId = "nope" });
+        unknown.Should().Throw<InvalidOperationException>();
+        var missing = () => store.AppendMessage(new AgentConversationMessage { ThreadId = "" });
+        missing.Should().Throw<InvalidOperationException>();
+        var nul = () => store.AppendMessage(null!);
+        nul.Should().Throw<ArgumentNullException>();
+    }
+
+    [Fact]
+    public void GetMessages_MaxEntries_ReturnsNewest()
+    {
+        var store = OpenStore();
+        var thread = store.CreateThread("w", "s", "p", "a");
+        var t0 = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        for (int i = 0; i < 10; i++)
+            store.AppendMessage(new AgentConversationMessage { ThreadId = thread.Id, Content = "m" + i, CreatedAtUtc = t0.AddMinutes(i) });
+
+        store.GetMessages(thread.Id, maxEntries: 3).Select(m => m.Content).Should().Equal("m7", "m8", "m9");
+    }
+
+    [Theory]
+    [InlineData("../threads")]
+    [InlineData("..\\..\\secrets")]
+    [InlineData("C:\\Windows\\win")]
+    [InlineData("a/b")]
+    [InlineData("")]
+    public void GetMessages_PathTraversalIds_ReturnEmpty(string threadId)
+    {
+        // A file that a traversal id would resolve to if it were not rejected.
+        File.WriteAllText(Path.Combine(_tmp.Path, "threads.jsonl"), Line("1", "leak") + "\n");
+        OpenStore().GetMessages(threadId).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void CorruptIndex_IsBackedUp_AndThreadsRecoveredFromMessageFiles()
+    {
+        var store = OpenStore();
+        var thread = store.CreateThread("w", "s", "p", "a");
+        store.AppendMessage(new AgentConversationMessage { ThreadId = thread.Id, Content = "first", InputTokens = 2 });
+        store.AppendMessage(new AgentConversationMessage { ThreadId = thread.Id, Content = "last" });
+
+        File.WriteAllText(IndexPath, "{ corrupt");
+
+        var reopened = OpenStore();
+        var recovered = reopened.GetThread(thread.Id);
+        recovered.Should().NotBeNull();
+        recovered!.MessageCount.Should().Be(2);
+        recovered.TotalInputTokens.Should().Be(2);
+        recovered.LastMessagePreview.Should().Be("last");
+        reopened.GetMessages(thread.Id).Should().HaveCount(2);
+
+        Directory.GetFiles(Root, "threads.json.corrupt-*").Should().ContainSingle()
+            .Which.Should().Match(p => File.ReadAllText(p) == "{ corrupt");
+        // Index was rewritten and is valid again.
+        OpenStore().GetThread(thread.Id).Should().NotBeNull();
+    }
+
+    [Fact]
+    public void MissingIndex_ThreadsRecoveredFromMessageFiles()
+    {
+        Directory.CreateDirectory(ThreadsDir);
+        File.WriteAllText(Path.Combine(ThreadsDir, "abc123.jsonl"), Line("1", "a") + "\n" + Line("2", "b") + "\n");
+
+        var store = OpenStore();
+        store.GetThread("abc123")!.MessageCount.Should().Be(2);
+        File.Exists(IndexPath).Should().BeTrue();
+    }
+
+    [Fact]
+    public void Index_NullEntriesAndFields_AreNormalized()
+    {
+        Directory.CreateDirectory(Root);
+        File.WriteAllText(IndexPath, "[null,{\"id\":\"t1\",\"title\":null,\"agentName\":null,\"lastMessagePreview\":null,\"workspaceId\":null},{\"id\":\"../evil\"}]");
+
+        var store = OpenStore();
+        var all = store.GetThreads("", "", "");
+        all.Should().ContainSingle().Which.Id.Should().Be("t1");
+        var search = () => store.SearchThreads("", "", "", "x");
+        search.Should().NotThrow();
+        store.GetThread("t1")!.AgentName.Should().Be("assistant");
+    }
+
+    [Fact]
+    public void Index_IsWrittenAtomically_NoTempFilesLeft()
+    {
+        var store = OpenStore();
+        for (int i = 0; i < 20; i++)
+            store.CreateThread("w", "s", "p", "a" + i);
+        Directory.GetFiles(Root, "*.tmp").Should().BeEmpty();
+        JsonSerializer.Deserialize<List<AgentConversationThread>>(File.ReadAllText(IndexPath), IndexOpts).Should().HaveCount(20);
+    }
+
+    [Fact]
+    public void ConcurrentAppends_AllMessagesPersisted()
+    {
+        var store = OpenStore();
+        var thread = store.CreateThread("w", "s", "p", "a");
+
+        Parallel.For(0, 100, i => store.AppendMessage(new AgentConversationMessage { ThreadId = thread.Id, Content = "m" + i }));
+
+        var reopened = OpenStore();
+        reopened.GetThread(thread.Id)!.MessageCount.Should().Be(100);
+        reopened.GetMessages(thread.Id).Select(m => m.Content).Should().BeEquivalentTo(Enumerable.Range(0, 100).Select(i => "m" + i));
     }
 }

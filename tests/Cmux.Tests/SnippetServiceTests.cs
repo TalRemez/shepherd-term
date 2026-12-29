@@ -7,20 +7,31 @@ using Xunit;
 namespace Cmux.Tests;
 
 /// <summary>
-/// SnippetService persists to the real %LOCALAPPDATA%\cmux\snippets.json from its constructor and
-/// from every mutating method, so only the read-only paths (Search, GetCategories, SeedDefaults)
-/// are exercised, on instances created without running the constructor.
+/// Every SnippetService here is rooted in a per-test temp directory via the
+/// <c>SnippetService(string dataDirectory)</c> constructor, so the real
+/// %LOCALAPPDATA%\cmux\snippets.json is never read or written.
 /// </summary>
-public class SnippetServiceTests
+public sealed class SnippetServiceTests : IDisposable
 {
-    private static SnippetService NewService(params Snippet[] snippets) =>
-        Priv.Uninitialized<SnippetService>(("_snippets", snippets.ToList()), ("_lock", new object()));
+    private readonly TempDir _tmp = new();
 
-    private static List<Snippet> Seeded()
+    public void Dispose() => _tmp.Dispose();
+
+    private string SnippetsFile => Path.Combine(_tmp.Path, "snippets.json");
+
+    private static JsonSerializerOptions Opts => Priv.GetStaticField<JsonSerializerOptions>(typeof(SnippetService), "JsonOptions");
+
+    /// <summary>Creates a service whose backing file already contains exactly <paramref name="snippets"/>.</summary>
+    private SnippetService NewService(params Snippet[] snippets)
     {
-        var svc = NewService();
-        Priv.Invoke(svc, "SeedDefaults");
-        return Priv.GetField<List<Snippet>>(svc, "_snippets");
+        File.WriteAllText(SnippetsFile, JsonSerializer.Serialize(snippets.ToList(), Opts));
+        return new SnippetService(_tmp.Path);
+    }
+
+    private List<Snippet> Seeded()
+    {
+        using var fresh = new TempDir();
+        return new SnippetService(fresh.Path).All.ToList();
     }
 
     // ── Snippet model ──────────────────────────────────────────────────
@@ -170,9 +181,141 @@ public class SnippetServiceTests
     [Fact]
     public void All_ReturnsSnapshot()
     {
-        var svc = NewService(new Snippet { Name = "x" });
+        var x = new Snippet { Name = "x" };
+        var svc = NewService(x);
         var all = svc.All;
-        Priv.GetField<List<Snippet>>(svc, "_snippets").Clear();
+        svc.Delete(x.Id);
         all.Should().HaveCount(1);
+        svc.All.Should().BeEmpty();
+    }
+
+    // ── Persistence round-trips (temp directory only) ──────────────────
+
+    [Fact]
+    public void FirstRun_SeedsDefaults_AndWritesFile()
+    {
+        var svc = new SnippetService(_tmp.Path);
+        svc.All.Should().HaveCount(10);
+        svc.FilePath.Should().Be(SnippetsFile);
+        File.Exists(SnippetsFile).Should().BeTrue();
+        JsonSerializer.Deserialize<List<Snippet>>(File.ReadAllText(SnippetsFile), Opts).Should().HaveCount(10);
+    }
+
+    [Fact]
+    public void Constructor_CreatesMissingDirectory()
+    {
+        var dir = Path.Combine(_tmp.Path, "a", "b");
+        new SnippetService(dir).All.Should().HaveCount(10);
+        File.Exists(Path.Combine(dir, "snippets.json")).Should().BeTrue();
+    }
+
+    [Fact]
+    public void AddUpdateDeleteIncrement_PersistAcrossInstances()
+    {
+        var svc = NewService();
+        var changes = 0;
+        svc.SnippetsChanged += () => changes++;
+
+        var s = new Snippet { Name = "Deploy 🚀", Content = "kubectl apply -f {{file}}", Category = "Kübernetes", Tags = ["k8s", "日本"] };
+        svc.Add(s);
+        svc.IncrementUseCount(s.Id);
+        svc.IncrementUseCount(s.Id);
+        svc.Update(new Snippet { Id = s.Id, Name = "Deploy v2", Content = s.Content, Category = s.Category, Tags = s.Tags, UseCount = 2, IsFavorite = true });
+        var other = new Snippet { Name = "tmp" };
+        svc.Add(other);
+        svc.Delete(other.Id);
+        changes.Should().Be(6);
+
+        var reloaded = new SnippetService(_tmp.Path).All.Should().ContainSingle().Subject;
+        reloaded.Id.Should().Be(s.Id);
+        reloaded.Name.Should().Be("Deploy v2");
+        reloaded.Category.Should().Be("Kübernetes");
+        reloaded.Tags.Should().Equal("k8s", "日本");
+        reloaded.UseCount.Should().Be(2);
+        reloaded.IsFavorite.Should().BeTrue();
+        Directory.GetFiles(_tmp.Path, "*.tmp").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Update_UnknownId_IsIgnored()
+    {
+        var svc = NewService(new Snippet { Name = "a" });
+        svc.Update(new Snippet { Name = "ghost" });
+        new SnippetService(_tmp.Path).All.Should().ContainSingle().Which.Name.Should().Be("a");
+    }
+
+    [Fact]
+    public void Add_Null_Throws()
+    {
+        var svc = NewService();
+        var act = () => svc.Add(null!);
+        act.Should().Throw<ArgumentNullException>();
+    }
+
+    [Fact]
+    public void DeletingEverySnippet_DoesNotResurrectDefaults()
+    {
+        // Regression: an empty (but valid) snippets.json used to be treated like a missing file and re-seeded.
+        var svc = new SnippetService(_tmp.Path);
+        foreach (var s in svc.All) svc.Delete(s.Id);
+
+        new SnippetService(_tmp.Path).All.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("{ this is not json")]
+    [InlineData("{\"name\":\"object not array\"}")]
+    [InlineData("null")]
+    public void CorruptFile_ReseedsDefaults_AndKeepsBackupOfOriginal(string content)
+    {
+        File.WriteAllText(SnippetsFile, content);
+
+        var svc = new SnippetService(_tmp.Path);
+
+        svc.All.Should().HaveCount(10);
+        var backup = Directory.GetFiles(_tmp.Path, "snippets.json.corrupt-*").Should().ContainSingle().Subject;
+        File.ReadAllText(backup).Should().Be(content);
+    }
+
+    [Fact]
+    public void NullEntriesAndNullFields_AreNormalized()
+    {
+        File.WriteAllText(SnippetsFile,
+            "[null,{\"id\":\"\",\"name\":null,\"content\":null,\"category\":null,\"tags\":null,\"description\":null},{\"name\":\"ok\",\"tags\":[\"a\",null]}]");
+
+        var svc = new SnippetService(_tmp.Path);
+
+        svc.All.Should().HaveCount(2);
+        svc.All.Should().OnlyContain(s => s.Name != null && s.Content != null && s.Tags != null && !string.IsNullOrEmpty(s.Id));
+        svc.All[0].Category.Should().Be("General");
+        svc.All[1].Tags.Should().Equal("a");
+        var search = () => svc.Search("zzz");
+        search.Should().NotThrow();
+        svc.GetCategories().Should().NotContainNulls();
+    }
+
+    [Fact]
+    public void ConcurrentMutations_AllPersisted()
+    {
+        var svc = NewService();
+
+        Parallel.For(0, 100, i => svc.Add(new Snippet { Name = "s" + i, Content = "echo " + i }));
+        Parallel.ForEach(svc.All, s => svc.IncrementUseCount(s.Id));
+
+        var reloaded = new SnippetService(_tmp.Path).All;
+        reloaded.Should().HaveCount(100);
+        reloaded.Should().OnlyContain(s => s.UseCount == 1);
+        Directory.GetFiles(_tmp.Path, "*.tmp").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void LargeSnippetFile_RoundTrips()
+    {
+        var many = Enumerable.Range(0, 2000)
+            .Select(i => new Snippet { Name = $"n{i}", Content = new string('x', 500) + " ✓ " + i })
+            .ToArray();
+        var svc = NewService(many);
+        svc.All.Should().HaveCount(2000);
+        svc.Search("✓ 1999").Should().ContainSingle();
     }
 }
