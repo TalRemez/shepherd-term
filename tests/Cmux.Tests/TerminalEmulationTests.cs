@@ -1357,7 +1357,6 @@ public class SgrTests
         a.Background.Should().Be(TerminalColor.FromRgb(0, 135, 175));
     }
 
-    [Trait("Status", "KnownBug")] // VtParser.ParseCsiParams splits only on ';' so colon subparams ("38:2::r:g:b") parse as 0 = SGR reset
     [Theory]
     [InlineData("\u001b[38:2::255:0:0m")]
     [InlineData("\u001b[38:2:255:0:0m")]
@@ -1366,14 +1365,12 @@ public class SgrTests
         AttrAfter(seq).Foreground.Should().Be(TerminalColor.FromRgb(255, 0, 0));
     }
 
-    [Trait("Status", "KnownBug")] // Colon subparam "38:5:196" parses as 0 (SGR reset) instead of indexed color
     [Fact]
     public void ColonIndexedColor_IsApplied()
     {
         AttrAfter(Vt.CSI + "38:5:196m").Foreground.Should().Be(TerminalColor.FromIndex(196));
     }
 
-    [Trait("Status", "KnownBug")] // "4:3" (curly underline) parses as 0 -> resets bold/colors instead of setting underline
     [Fact]
     public void CurlyUnderline_SetsUnderline_AndKeepsOtherAttributes()
     {
