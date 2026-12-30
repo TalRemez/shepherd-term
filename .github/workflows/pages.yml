@@ -17,6 +17,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  actions: read   # deploy-pages looks up this run's "github-pages" artifact
 
 jobs:
   deploy:
