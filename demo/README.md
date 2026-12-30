@@ -72,9 +72,9 @@ The same isolation works without the recorder (demos, testing next to your real 
 
 ```powershell
 $env:STERM_INSTANCE = 'demo'; $env:STERM_HOME = "$env:TEMP\sterm-demo-home"
-sterm-daemon.exe      # or let the app start it: it passes --instance/--home on
-ShepherdTerm.exe            # pipe "sterm-demo", data in STERM_HOME
-sterm.exe status      # the CLI follows STERM_INSTANCE (or: sterm --instance demo status)
+sterm-daemon.exe     # or let the app start it: it passes --instance/--home on
+ShepherdTerm.exe     # pipe "sterm-demo", data in STERM_HOME
+sterm.exe status     # the CLI follows STERM_INSTANCE (or: sterm --instance demo status)
 ```
 
 `--instance <name>` / `--home <dir>` on the command line do the same. Shells in that instance get

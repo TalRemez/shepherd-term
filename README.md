@@ -2,11 +2,13 @@
 
 [![CI](https://github.com/TalRemez/shepherd-term/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TalRemez/shepherd-term/actions/workflows/ci.yml)
 
-A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF + ConPTY, and designed for working alongside AI coding agents (Claude Code, Codex, …): workspaces, tabs, split panes, sessions that survive restarts, and notifications when an agent needs you, including in **Microsoft Teams**.
+A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF + ConPTY, and designed for working alongside AI coding agents (Claude Code, Codex, …): workspaces, tabs, split panes, sessions that survive restarts, and notifications when an agent needs you, including in **Microsoft Teams**. The app is **Shepherd Term** (`ShepherdTerm.exe`); its command line is **`sterm`**.
 
-**Website:** https://talremez.github.io/shepherd-term/ (live once GitHub Pages is enabled for this repo; source in [`site/`](site/README.md))
+Shepherd Term is a fun family project: I built it for my own agent-heavy days and for a few close friends. Missing something? [Add it to the wishlist](https://github.com/TalRemez/shepherd-term/issues/new?template=feature-wish.yml) and I'll build it as quickly as I can.
 
-> This repository is a fork of [mkurman/cmux-windows](https://github.com/mkurman/cmux-windows) with many fixes and additions (terminal emulation fixes, Unicode/Nerd Font support, a large test suite, Teams notifications). `main` is the current version; `upstream-main` mirrors the original project.
+**Website:** https://talremez.github.io/shepherd-term/ (source in [`site/`](site/README.md))
+
+> Formerly **cmux for Windows**; a fork of [mkurman/cmux-windows](https://github.com/mkurman/cmux-windows) with many fixes and additions (terminal emulation fixes, Unicode/Nerd Font support, a large test suite, Teams notifications). `main` is the current version; `upstream-main` mirrors the original project. Coming from cmux? See [Upgrading from cmux](#upgrading-from-cmux).
 
 > 🤖 **Are you an AI agent?** Read [`AGENTS.md`](AGENTS.md) instead. It has the architecture map, exact commands, and the rules for working in this repo.
 
@@ -18,7 +20,7 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 - [Install](#install)
 - [First five minutes](#first-five-minutes)
 - [Keyboard shortcuts](#keyboard-shortcuts)
-- [The `Shepherd Term` CLI](#the-sterm-cli) (and [Automation](#automation))
+- [The `sterm` CLI](#the-sterm-cli) (and [Automation](#automation))
 - [Notifications from AI agents](#notifications-from-ai-agents)
 - [Agent status colors](#agent-status-colors) (and [Agent attention](#agent-attention))
 - [Agent dashboard](#agent-dashboard)
@@ -49,7 +51,7 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 | "Which agent printed that error?" | **Search all panes**: scrollback of every pane in every workspace, regex optional | `Ctrl+Alt+F` |
 | Setting up the same agents every day | **Layout presets**: save a workspace's splits, folders, shells and startup commands (`claude`) and recreate it | Workspace menu → *Save layout as preset…* / *New workspace from preset…* |
 | Fancy prompts render as boxes | **Nerd Font / emoji / CJK aware** rendering with automatic font fallback | Automatic |
-| Scripting the UI | **Named-pipe CLI** (`Shepherd Term`) | `sterm workspace create`, `sterm split right`, … |
+| Scripting the UI | **Named-pipe CLI** (`sterm`) | `sterm workspace create`, `sterm split right`, … |
 | Where did that command start, did it fail? | **Command blocks** (Warp-style, from OSC 133): ✓ / ✗ + exit code per command, copy output, collapse, re-run, sticky command header | Automatic with shell integration; `Ctrl+Shift+↑/↓` jump |
 | Jumping from an error to the file | **Clickable file paths**: `C:\…`, `/c/…`, `src/foo.cs:12:5`, `Foo.cs(12,5)` open in VS Code / Cursor / your editor | `Ctrl+click` |
 | Agent output is a wall of one color | **Highlight rules**: tool calls, diffs, errors, paths, durations colored (color-blind-safe palette) | On by default; Settings → Highlighting |
@@ -67,7 +69,7 @@ Releases are self-contained: you don't need the .NET SDK or runtime.
 irm https://raw.githubusercontent.com/TalRemez/shepherd-term/main/scripts/install-release.ps1 | iex
 ```
 
-or download [`scripts/install-release.ps1`](scripts/install-release.ps1) and run `powershell -ExecutionPolicy Bypass -File install-release.ps1 -Launch`. It downloads `ShepherdTerm-<version>-win-x64.zip` from the [latest release](https://github.com/TalRemez/shepherd-term/releases/latest), **verifies its SHA-256** against the published `.sha256` file (it refuses to install on a missing or wrong checksum), and installs it like `install.ps1` below: `%LOCALAPPDATA%\Programs\ShepherdTerm`, user `PATH`, Start Menu shortcut. Options: `-Version 1.2.3`, `-Repository owner/name` (forks), `-InstallDir`, `-NoPath`, `-NoShortcut`, `-Launch`, `-Force` (stops a running Shepherd Term and its daemon: **closes open Shepherd Term shells**).
+or download [`scripts/install-release.ps1`](scripts/install-release.ps1) and run `powershell -ExecutionPolicy Bypass -File install-release.ps1 -Launch`. It downloads `ShepherdTerm-<version>-win-x64.zip` from the [latest release](https://github.com/TalRemez/shepherd-term/releases/latest), **verifies its SHA-256** against the published `.sha256` file (it refuses to install on a missing or wrong checksum), and installs it like `install.ps1` below: `%LOCALAPPDATA%\Programs\ShepherdTerm`, user `PATH`, Start Menu shortcut. Options: `-Version 1.2.3`, `-Repository owner/name` (forks), `-InstallDir`, `-NoPath`, `-NoShortcut`, `-DesktopShortcut`, `-Launch`, `-Force` (stops a running Shepherd Term and its daemon: **closes open Shepherd Term shells**), `-UninstallLegacyCmux` (see [Upgrading from cmux](#upgrading-from-cmux)).
 
 You can also unzip a release by hand anywhere and run `ShepherdTerm.exe`.
 
@@ -92,10 +94,10 @@ The script:
 
 1. builds the app (`ShepherdTerm.exe`), CLI (`sterm.exe`) and session daemon (`sterm-daemon.exe`);
 2. installs them to `%LOCALAPPDATA%\Programs\ShepherdTerm`;
-3. adds that folder to your user `PATH` (open a new terminal to use `Shepherd Term`);
+3. adds that folder to your user `PATH` (open a new terminal to use `sterm`);
 4. creates a **Shepherd Term** Start Menu shortcut.
 
-Options: `-InstallDir <path>`, `-Configuration Debug`, `-NoPath`, `-NoShortcut`, `-Launch`, `-Force` (see below), `-ClaudeHooks` (next step).
+Options: `-InstallDir <path>`, `-Configuration Debug`, `-NoPath`, `-NoShortcut`, `-DesktopShortcut`, `-Launch`, `-Force` (see below), `-ClaudeHooks` (next step), `-UninstallLegacyCmux` (see [Upgrading from cmux](#upgrading-from-cmux)).
 
 ### Connect Claude Code (recommended)
 
@@ -116,10 +118,19 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Force -Launch
 
 **Important:** the background `sterm-daemon.exe` keeps your shells alive after the window closes, so it keeps running old code after an update until it's stopped. `-Force` stops Shepherd Term and the daemon from the install folder before copying. This **closes any open Shepherd Term shells**. Without `-Force`, the script refuses to install while Shepherd Term is running.
 
+### Upgrading from cmux
+
+Shepherd Term used to be called **cmux for Windows** (1.0.x). The rename changed the names of everything, so cmux's built-in updater can't install 1.1.0; install it once with `install-release.ps1` (or `install.ps1` from source). Nothing of yours is lost:
+
+- **Side by side by default.** The new install goes to `%LOCALAPPDATA%\Programs\ShepherdTerm`; the old `%LOCALAPPDATA%\Programs\cmux` is left alone and both can run.
+- **Your data is copied, never moved.** On its first start Shepherd Term copies `%LOCALAPPDATA%\cmux` (settings, sessions/restore state, layout presets, snippets, Teams state, `cmux.env` as `sterm.env`; not the logs) into `%LOCALAPPDATA%\ShepherdTerm`, if that folder doesn't exist yet. The old folder stays as a backup.
+- **Old hooks keep working.** Panes get both the new `STERM_*` variables and the old `CMUX_*` ones, `sterm` reads either, the app also answers on the old `cmux` pipe while no cmux app is running, and installs ship a deprecated `cmux.exe` (a copy of `sterm.exe`). Run `sterm integrate claude` (and `sterm integrate codex`) once: it **replaces** the `cmux hook` entries with `sterm hook` ones instead of adding a second set.
+- **Switch over completely** with `-UninstallLegacyCmux` (e.g. `install-release.ps1 -UninstallLegacyCmux -Launch`): it stops cmux and its daemon from the old install folder (**open cmux shells close**; layouts come back through [Restart & resume](#restart--resume)), removes that folder, its Start Menu/desktop shortcuts, its PATH entry and Startup entries (replaced by Shepherd Term ones), and re-runs `sterm integrate` for hooks that still call cmux. `%LOCALAPPDATA%\cmux` is kept.
+
 ### Uninstall
 
 1. Quit Shepherd Term, then stop the daemon: `Stop-Process -Name sterm-daemon`
-2. Delete `%LOCALAPPDATA%\Programs\ShepherdTerm` and the Start Menu shortcut (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\ShepherdTerm.lnk`)
+2. Delete `%LOCALAPPDATA%\Programs\ShepherdTerm` and the Start Menu shortcut (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Shepherd Term.lnk`)
 3. Remove `%LOCALAPPDATA%\Programs\ShepherdTerm` from your user `PATH`
 4. Optional: delete your data in `%LOCALAPPDATA%\ShepherdTerm` (settings, sessions, logs; see [below](#configuration-and-where-files-live))
 
@@ -153,7 +164,7 @@ Close the window whenever you like: your shells keep running in the daemon and r
 
 ---
 
-## The `Shepherd Term` CLI
+## The `sterm` CLI
 
 The CLI talks to the running app over a named pipe (`\\.\pipe\sterm`).
 
@@ -235,8 +246,8 @@ Run `sterm integrate claude --bell` once (or **Settings → Notifications → Cl
 - **Why async:** starting `sterm.exe` takes up to a second. A synchronous hook would make Claude wait that long on every event; with `"async": true` Claude carries on at once and the pane updates a moment later.
 - **Why only five events:** every hook is a new process. `PreToolUse` / `PostToolUse` would start one per tool call for little gain; the prompt (working), `Notification` (needs you), `Stop` (idle) and session start/end are what the status needs.
 - **The bell (`--bell`, the Settings checkbox):** sets `"preferredNotifChannel": "terminal_bell"`, so Claude Code rings the bell when it needs you; Shepherd Term turns a bell from a pane you're not looking at into "needs you" (see [Agent attention](#agent-attention)). The previous value is remembered in Shepherd Term's settings and put back by `--no-bell`, `--remove` or unticking the box.
-- **Safe edits:** the file is parsed as JSON (unknown keys and your other hooks, events and matchers stay as they are), backed up to `settings.json.sterm-bak-<timestamp>` before every write, and replaced atomically. A file that isn't valid JSON is refused, not touched. Comments and trailing commas are accepted when reading, but the file is written back as plain JSON (the backup keeps them). Installing twice changes nothing; **Remove** removes only commands containing `sterm.exe" hook` or `sterm hook`.
-- **Status:** `sterm integrate claude --status` or the Settings card says *Hooks installed ✓ (5 events, async)*, *Not installed*, *Installed, but pointing at a different sterm.exe* (an old install or a dev build: **Repair** / run it again), or *Custom hook found* (a hook command of yours mentions Shepherd Term; left alone).
+- **Safe edits:** the file is parsed as JSON (unknown keys and your other hooks, events and matchers stay as they are), backed up to `settings.json.sterm-bak-<timestamp>` before every write, and replaced atomically. A file that isn't valid JSON is refused, not touched. Comments and trailing commas are accepted when reading, but the file is written back as plain JSON (the backup keeps them). Installing twice changes nothing; **Remove** removes only commands containing `sterm.exe" hook` or `sterm hook`, and the `cmux hook` ones cmux installed before the rename (Install **replaces** those with the `sterm hook` entry, so you never get two sets).
+- **Status:** `sterm integrate claude --status` or the Settings card says *Hooks installed ✓ (5 events, async)*, *Not installed*, *Installed, but pointing at a different sterm.exe* (an old install, a dev build or the old cmux.exe: **Repair** / run it again), or *Custom hook found* (a hook command of yours mentions sterm or cmux; left alone).
 
 `sterm hook` is silent (prints nothing) and always exits 0, also when Shepherd Term isn't running or the hook runs outside Shepherd Term, so it never gets in Claude's way. It never stores or forwards the prompt, tool input or transcript: only the event name, the session id, the working directory and, for `Notification`, the message Claude shows you.
 
@@ -327,11 +338,11 @@ Only standard Power Automate connectors are used (Teams, OneDrive for Business):
    STERM_TEAMS_WEBHOOK_URL=https://<env>.environment.api.powerplatform.com:443/powerautomate/automations/direct/.../invoke?api-version=1&sp=...&sv=1.0&sig=...
    ```
 
-3. **Test round trip.** Tick **Send notifications to Teams**, **Save**, click **Test round trip**, then tap **Send** on the card in Teams. Shepherd Term shows **✅ Round trip works (answered from Teams in N s)**. In File Explorer, right-click your `OneDrive - <company>\ShepherdTerm` folder → **OneDrive → Always keep on this device**, so answers reach Shepherd Term within seconds.
+3. **Test round trip.** Tick **Send notifications to Teams**, **Save**, click **Test round trip**, then tap **Send** on the card in Teams. Shepherd Term shows **✅ Round trip works (answered from Teams in N s)**. In File Explorer, right-click your `OneDrive - <company>\cmux` folder (the flow writes to `/cmux/answers`; the folder keeps the former name) → **OneDrive → Always keep on this device**, so answers reach Shepherd Term within seconds.
 
 Details, troubleshooting and how to export the flow for others: [docs/teams-flow.md](docs/teams-flow.md).
 
-> ⚠️ Anyone with the URL can post into your Teams chat. Don't commit it, paste it into issues, or share screenshots of it. Shepherd Term looks the URL up fresh on every send, first match wins: `sterm.env`, then the `STERM_TEAMS_WEBHOOK_URL` user environment variable, then the URL saved in Settings (encrypted with Windows DPAPI). The Settings page shows where it came from, never the URL itself. `.gitignore` blocks `*.env` files.
+> ⚠️ Anyone with the URL can post into your Teams chat. Don't commit it, paste it into issues, or share screenshots of it. Shepherd Term looks the URL up fresh on every send, first match wins: `sterm.env`, then the `STERM_TEAMS_WEBHOOK_URL` user environment variable, then the URL saved in Settings (encrypted with Windows DPAPI). The cmux-era name `CMUX_TEAMS_WEBHOOK_URL` (and a `cmux.env`) is still read. The Settings page shows where it came from, never the URL itself. `.gitignore` blocks `*.env` files.
 
 ### Away from Shepherd Term
 
@@ -519,6 +530,7 @@ With shell integration (OSC 133 prompt marks, e.g. oh-my-posh, VS Code's/Windows
 | Snippets | `%LOCALAPPDATA%\ShepherdTerm\snippets.json` |
 | Command logs, transcripts | `%LOCALAPPDATA%\ShepherdTerm\logs\` |
 | Agent chat threads | `%LOCALAPPDATA%\ShepherdTerm\agent\` |
+| Data from cmux (the former name) | `%LOCALAPPDATA%\cmux`: copied once into `%LOCALAPPDATA%\ShepherdTerm` on first start (not the logs), then left alone as a backup; `migrated-from-cmux.txt` in the new folder says when |
 | Daemon log (debugging) | `%LOCALAPPDATA%\ShepherdTerm\daemon-debug.log` |
 | Ghostty-style terminal config (optional) | `%USERPROFILE%\.config\ghostty\config` or `%APPDATA%\ghostty\config` |
 
@@ -536,8 +548,8 @@ With shell integration (OSC 133 prompt marks, e.g. oh-my-posh, VS Code's/Windows
 | Command output missing; only coloured prompt blocks visible | Old daemon (pre-fix) still running. Same fix as above. |
 | Icons/powerline symbols show as boxes | Install a Nerd Font (e.g. `MesloLGM Nerd Font`). Restart Shepherd Term. |
 | Typed characters appear twice, or input goes to the wrong place | Make sure only **one** Shepherd Term window is attached to the session. Two windows on the same pane both receive input. |
-| `Shepherd Term` command not found | Open a **new** terminal after installing (PATH change), or check `%LOCALAPPDATA%\Programs\ShepherdTerm` is on your user PATH. |
-| `Shepherd Term …` says it isn't running | Start the app first. The CLI talks to the app, not the daemon. |
+| `sterm` command not found | Open a **new** terminal after installing (PATH change), or check `%LOCALAPPDATA%\Programs\ShepherdTerm` is on your user PATH. |
+| `sterm …` says Shepherd Term isn't running | Start the app first. The CLI talks to the app, not the daemon. |
 | Teams card not arriving | In Power Automate open the flow's **Run history**: a failed run shows why. Check the URL in `sterm.env` and the status line in Settings. |
 | Agent's own (OSC) notifications never reach Teams | `%LOCALAPPDATA%\ShepherdTerm\logs\teams-inbound.log` has one `DISPATCH outcome=… kind=… pane=… src=…` line per notification that reaches Teams forwarding (plus `ISSUED`, `NOT ISSUED (reason)`, `ERROR …`). No `DISPATCH` line at all means the notification never got there. |
 | Teams answer does nothing | Click **Test round trip** in Settings. Check `%LOCALAPPDATA%\ShepherdTerm\logs\teams-inbound.log` (one line per answer: delivered/rejected + reason), whether `<questionId>.json` reached the OneDrive `cmux\answers` folder on this PC, and the flow's run history. See [docs/teams-flow.md](docs/teams-flow.md#if-something-doesnt-work). |
@@ -596,6 +608,7 @@ demo/            demo kit: fake agents, demo presets, teaser recorder (see demo/
 .github/workflows/
   ci.yml         build + tests on every push / PR to main
   release.yml    builds and publishes a GitHub release for a v* tag
+  pages.yml      publishes site/ to GitHub Pages (build job, then deploy job)
 ```
 
 ### Continuous integration
@@ -643,4 +656,4 @@ Build the same zip locally: `powershell -File scripts\build-release.ps1 -Version
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Formerly cmux for Windows; a fork of [mkurman/cmux-windows](https://github.com/mkurman/cmux-windows).

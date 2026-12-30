@@ -49,7 +49,9 @@ public sealed record TeamsAskOptions
 
     /// <summary>
     /// Configured folder (environment variables expanded), else <c>%OneDriveCommercial%\cmux\answers</c>,
-    /// else <c>%OneDrive%\cmux\answers</c>, else null.
+    /// else <c>%OneDrive%\cmux\answers</c>, else null. The OneDrive folder keeps its cmux-era name on
+    /// purpose: the Power Automate flow (docs/teams-flow/sterm-teams-flow.zip, and every flow users
+    /// already imported) writes answers to <c>/cmux/answers</c>.
     /// </summary>
     public static string? ResolveAnswersFolder(string? configured, Func<string, string?> environment)
     {

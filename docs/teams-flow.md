@@ -83,7 +83,7 @@ The last two rows are only accepted so cards already sitting in your chat keep w
 
 ### "✅ Sent to Shepherd Term" and the "still waiting" card
 
-*Post adaptive card and wait for a response* accepts **one** response per card. Its **Update message** (step 18, `✅ Sent to Shepherd Term`) replaces the card in your chat as soon as you tap Send, so a card can't be answered twice and you can see at a glance which questions you've answered. The update only means the flow got your answer; Shepherd Term types it into the pane a few seconds later, once OneDrive has synced the answer file.
+*Post adaptive card and wait for a response* accepts **one** response per card. Its **Update message** (step 18, `✅ Sent to Shepherd Term`; the packaged flow, exported before the rename, says `✅ Sent to cmux`) replaces the card in your chat as soon as you tap Send, so a card can't be answered twice and you can see at a glance which questions you've answered. The update only means the flow got your answer; Shepherd Term types it into the pane a few seconds later, once OneDrive has synced the answer file.
 
 Because the old card is gone, Shepherd Term watches the pane after typing an answer. If the pane prints no new line within **Settings → Notifications → Still waiting after** seconds (default 8; 0 turns it off), the agent probably didn't accept the answer, so Shepherd Term sends a **new** question card for the same pane: *"<pane> is still waiting"*, the original question and choices, and *"Your answer '…' was typed but the agent hasn't moved on."* At most 3 such cards per question, none if you typed into the pane at the PC or closed it, and like any question it waits while Shepherd Term is focused (unless **Away** is on). `teams-inbound.log` shows `FOLLOWUP sent q=… after=… pane=…` or `FOLLOWUP skipped reason=<moved on|local input|pane closed|cap>`.
 
@@ -142,7 +142,7 @@ The template already has a step **Initialize variable** (for *Attachments*) foll
     - **Should update card** (under *Advanced parameters*, if shown): **Yes**
 19. Below it, click **+** → **Add an action** → search **`Create file`** → choose **OneDrive for Business → Create file**. Sign in to OneDrive for Business if asked.
 20. Fill it in:
-    - **Folder Path**: type `/cmux/answers`. If the picker insists on an existing folder, first create the folders `Shepherd Term` → `answers` in your OneDrive (web or File Explorer).
+    - **Folder Path**: type `/cmux/answers`. If the picker insists on an existing folder, first create the folders `cmux` → `answers` in your OneDrive (web or File Explorer).
     - **File Name**: **fx** → `concat(triggerBody()?['questionId'], '.json')` → **Add**
     - **File Content**: **fx** → `string(body('Post_adaptive_card_and_wait_for_a_response'))` → **Add**
       (If you renamed the wait action, use its name with spaces replaced by `_`.)
@@ -159,7 +159,7 @@ The template already has a step **Initialize variable** (for *Attachments*) foll
 25. Give the URL to Shepherd Term, either way:
     - **Settings → Notifications → Flow URL**: paste, then **Save**. It is stored encrypted and never shown again.
     - Or add a line to `%LOCALAPPDATA%\ShepherdTerm\sterm.env`: `STERM_TEAMS_WEBHOOK_URL=<the URL>`
-26. In File Explorer, right-click your `OneDrive - <company>\ShepherdTerm` folder → **Always keep on this device**, so answers download immediately.
+26. In File Explorer, right-click your `OneDrive - <company>\cmux` folder → **Always keep on this device**, so answers download immediately.
 27. In Shepherd Term **Settings → Notifications**: tick **Send notifications to Teams** and **Two-way replies**, click **Save**, then click **Test round trip**. Tap **Send** on the card that arrives in Teams (from *Workflows* / Flow bot; the text box can stay empty). Shepherd Term shows **✅ Round trip works (answered from Teams in N s)**.
 
 > ⚠️ Anyone with the HTTP POST URL can post into your Teams chat. Don't commit it, paste it into issues or share screenshots of it.
@@ -196,7 +196,7 @@ The exported package contains the flow definition only: no URL, no passwords and
 5. If the flow is off, click **Turn on** (or **My flows** → **⋯** → **Turn on**).
 6. In the editor click the trigger **When a Teams webhook request is received** and copy **HTTP POST URL**. If it's empty, click **Save** first. Every imported copy gets its own URL.
 7. Paste the URL into Shepherd Term **Settings → Notifications → Flow URL** and click **Save**, or put it in `%LOCALAPPDATA%\ShepherdTerm\sterm.env` as `STERM_TEAMS_WEBHOOK_URL=<the URL>`.
-8. In File Explorer, right-click `OneDrive - <company>\ShepherdTerm` (it appears after the first answer, or create `cmux\answers` yourself) → **Always keep on this device**.
+8. In File Explorer, right-click `OneDrive - <company>\cmux` (it appears after the first answer, or create `cmux\answers` yourself) → **Always keep on this device**.
 9. Back in Shepherd Term: tick **Send notifications to Teams**, **Save**, click **Test round trip**, and tap **Send** on the card in Teams.
 
 ---

@@ -4,6 +4,8 @@
 
 It was exported from a working flow (verified end to end: text answers, button answers and plain notifications). Before committing, the creator/last-modified ids and the connection display name were replaced with placeholders; there's no e-mail, tenant id or URL inside. The flow logic: `kind == question` → *Post adaptive card and wait for a response* → OneDrive *Create file* `/cmux/answers/<questionId>.json` → *Terminate*; otherwise the template's *Post card in a chat or channel* steps post the card. Every Teams step uses *Flow bot → Chat with Flow bot*, Recipient `triggerBody()?['recipient']`, card `triggerBody()?['card']`.
 
+It was exported before the rename from cmux, so inside it the flow is still called *cmux Teams flow*, the card update reads *✅ Sent to cmux*, and answers go to `/cmux/answers`. The folder name is load-bearing (Shepherd Term watches `%OneDriveCommercial%\cmux\answers` by default, for this package and for flows users already imported); the display texts are cosmetic and can be renamed in Power Automate after importing.
+
 To update it, export again:
 
 Export it from **My flows → ⋯ → Export → Package (.zip)**, with the flow set to **Create as new** and every connection set to **Select during import** ([export steps](../teams-flow.md#export-the-flow-to-share-it)).

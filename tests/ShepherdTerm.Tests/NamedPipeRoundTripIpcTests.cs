@@ -77,7 +77,7 @@ public class NamedPipeRoundTripIpcTests : IDisposable
     {
         // Regression (was a bug): NamedPipeClient.SendCommand and NamedPipeServer.HandleConnection both build
         // StreamWriter(pipe, Encoding.UTF8) { AutoFlush = true } before reading; the AutoFlush setter synchronously writes
-        // the UTF-8 BOM and blocks until the peer reads, while the peer does the same, so every `Shepherd Term` CLI call hangs
+        // the UTF-8 BOM and blocks until the peer reads, while the peer does the same, so every `sterm` CLI call hangs
         // forever (the client timeout covers only Connect/Read, not this write). Fix: new UTF8Encoding(false).
         var send = Task.Run(() => NamedPipeClient.SendCommand("status", null, _tag, 3000));
         var finished = await Task.WhenAny(send, Task.Delay(TimeSpan.FromSeconds(6)));

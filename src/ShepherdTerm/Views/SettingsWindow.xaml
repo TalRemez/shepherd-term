@@ -2061,6 +2061,9 @@
                                 <TextBlock Text="A modern terminal multiplexer designed for AI coding agents. Split panes, workspaces, command palette, and intelligent terminal management."
                                            Foreground="{StaticResource ForegroundDimBrush}" FontSize="13"
                                            TextWrapping="Wrap" LineHeight="20" Margin="0,0,0,12" />
+                                <TextBlock Text="Formerly cmux for Windows; a fork of mkurman/cmux-windows."
+                                           Foreground="{StaticResource ForegroundDimBrush}" FontSize="12"
+                                           TextWrapping="Wrap" Margin="0,0,0,12" />
                                 <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,4,0,12" />
                                 <TextBlock Foreground="{StaticResource ForegroundDimBrush}" FontSize="12">
                                     <Run Text="Runtime: .NET 10" /><LineBreak />

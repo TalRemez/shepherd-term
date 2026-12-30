@@ -672,7 +672,7 @@ public partial class MainWindow : Window
     private void MenuAbout_Click(object sender, RoutedEventArgs e)
     {
         MessageBox.Show(
-            $"Shepherd Term {ShepherdTerm.Services.UpdateHub.DisplayVersion}\nA terminal multiplexer optimized for modern workflows.",
+            $"Shepherd Term {ShepherdTerm.Services.UpdateHub.DisplayVersion}\nShepherd many AI coding agents at once: a terminal multiplexer for Windows.\n\nFormerly cmux for Windows; a fork of mkurman/cmux-windows.\nhttps://github.com/TalRemez/shepherd-term",
             "About Shepherd Term",
             MessageBoxButton.OK,
             MessageBoxImage.Information);
