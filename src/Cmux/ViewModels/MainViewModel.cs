@@ -141,6 +141,7 @@ public partial class MainViewModel : ObservableObject
             Cmux.Services.TeamsNotificationBridge.IsTeamsConfigured);
         Cmux.Services.TeamsNotificationBridge.Attach(this);
         Cmux.Services.PaneActivityHub.Attach(this);
+        Cmux.Services.AgentDashboardHub.Attach(this);
 
         // Wire up the named pipe command handler
         if (App.PipeServer != null)

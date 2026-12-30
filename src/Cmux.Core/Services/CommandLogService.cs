@@ -489,7 +489,7 @@ public class CommandLogService : IDisposable
 
     private static string Truncate(string value) => value.Length > 4096 ? value[..4096] : value;
 
-    private static string RedactSecrets(string text)
+    internal static string RedactSecrets(string text)
     {
         var sanitized = SecretEnvAssignmentRegex.Replace(text, "$1[REDACTED]");
         sanitized = SecretFlagRegex.Replace(sanitized, "$1[REDACTED]");

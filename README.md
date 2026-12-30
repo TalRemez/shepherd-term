@@ -17,6 +17,7 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 - [The `cmux` CLI](#the-cmux-cli)
 - [Notifications from AI agents](#notifications-from-ai-agents)
 - [Agent status colors](#agent-status-colors)
+- [Agent dashboard](#agent-dashboard)
 - [Microsoft Teams notifications](#microsoft-teams-notifications)
 - [Restart & resume](#restart--resume)
 - [Highlighting](#highlighting)
@@ -109,7 +110,7 @@ Close the window whenever you like: your shells keep running in the daemon and r
 
 **Panes**: `Ctrl+D` split right · `Ctrl+Shift+D` split down · `Ctrl+Alt+Arrow` focus neighbour · `Ctrl+Shift+Z` zoom
 
-**Productivity**: `Ctrl+Shift+P` command palette · `Ctrl+Shift+F` search · `Ctrl+Shift+L` command logs · `Ctrl+Shift+V` session vault · `Ctrl+Alt+H` history picker · `Ctrl+I` notifications · `Ctrl+Shift+U` latest unread · `Ctrl+Shift+Y` away from cmux (Teams) · `Ctrl+,` settings
+**Productivity**: `Ctrl+Shift+P` command palette · `Ctrl+Shift+F` search · `Ctrl+Shift+L` command logs · `Ctrl+Shift+V` session vault · `Ctrl+Alt+H` history picker · `Ctrl+I` notifications · `Ctrl+Shift+U` latest unread · `Ctrl+Shift+Y` away from cmux (Teams) · `Ctrl+Shift+G` agent dashboard · `Ctrl+,` settings
 
 **In the terminal**: `Ctrl+C` copies when text is selected, otherwise interrupts · `Ctrl+V` / `Shift+Insert` paste · `Ctrl+Backspace` delete word · `Ctrl+←/→` word movement · `Alt+<key>` is sent as Meta to the shell
 
@@ -198,6 +199,27 @@ Colors are never the only cue: working has a spinner, needs-you has a **!** and 
 **Exact states come from hooks.** Without hooks cmux guesses from output, notifications and the agent process; with the [`cmux hook`](#claude-code) setup above it knows exactly (prompt or tool use = working, `Notification` = needs you, `Stop` = idle, `SessionEnd` = back to guessing). A hook report wins over the guesses until the next report or 10 minutes without output. From any script: `cmux state working|idle|needs-input|clear`.
 
 **Settings → Notifications → Agent status:** turn the colors, symbols, pulse, workspace flash, taskbar flash, bell-means-needs-you, tab dots and status-bar counts on or off (all on by default), set the "working" window, and pick the colors: *Default (blue / black / red)*, *Color-blind friendly (blue / grey / yellow)*, or your own three colors.
+
+---
+
+## Agent dashboard
+
+All your agents in one list, across every workspace: `Ctrl+Shift+G`, the dashboard button in the toolbar, or **Agent dashboard** in the command palette (`Ctrl+Shift+P`). It opens as a panel on the right.
+
+- **Header:** "2 need you · 3 working · 1 idle".
+- **One row per pane that has or had an agent:** the same status badge as the pane header (red **!** pulsing = needs you, blue spinner = working, dark dot = idle), *workspace / pane*, the agent (Claude / Codex) and the first 8 characters of its session id, the folder and the workspace's git branch, how long ("waiting for 3 min", "working for 12 min", "idle since 14:02"), the last notification or question (shortened), and **⇗ Teams question pending** when a card is waiting for your answer on Teams.
+- **Order:** needs you first (longest waiting on top), then working, then idle, then panes whose agent exited.
+- **Click a row** (or Enter) to jump to that pane: its workspace and tab are selected and the pane is focused. Each row also has **Open timeline** and **Copy resume command** (when the agent's session id is known; uses your resume command templates from Settings).
+
+The list updates live on the same 400 ms cadence as the status colors, only while the panel is open.
+
+### Agent timeline
+
+Each pane keeps a timeline of its agent's last 500 events: status changes with their cause (*hook*, *output*, *bell*, *notification*, *teams*, *input*, *shell prompt*), notifications and questions (title and a shortened body), questions sent to Teams, answers (**typed locally** or **from Teams**; never the answer text), "still waiting" follow-ups, resume after a restart, and agent session start / end. Open it from a dashboard row, from the pane header's right-click menu (**Agent timeline…**) or **Agent timeline (focused pane)** in the command palette. Newest first, an icon per event type, a type filter and **Copy as text**.
+
+Timelines are also appended to `%LOCALAPPDATA%\cmux\logs\agent-timeline\<date>.jsonl` (one JSON object per line), kept 14 days. They contain no prompt or answer text: notification text is cut to one short line with secrets redacted and URLs reduced to their host, and session ids are shortened.
+
+**Settings → Agent → Agent dashboard:** show the toolbar button, save timelines to disk, and how many days to keep them (all on by default; 0 days = keep forever).
 
 ---
 
@@ -359,6 +381,7 @@ The palette avoids telling things apart by red vs green (added/removed are blue/
 | Saved sessions / layout (saved continuously, incl. each pane's agent) | `%LOCALAPPDATA%\cmux\session.json` |
 | Agent session per pane (from `cmux hook`: agent, session id, cwd) | `%LOCALAPPDATA%\cmux\pane-agents.json` (also in `session.json` as `agentSession`) |
 | Restore decisions after a restart | `%LOCALAPPDATA%\cmux\logs\restore.log` |
+| Agent timelines (per day, kept 14 days) | `%LOCALAPPDATA%\cmux\logs\agent-timeline\<date>.jsonl` |
 | Snippets | `%LOCALAPPDATA%\cmux\snippets.json` |
 | Command logs, transcripts | `%LOCALAPPDATA%\cmux\logs\` |
 | Agent chat threads | `%LOCALAPPDATA%\cmux\agent\` |
