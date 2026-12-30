@@ -70,6 +70,13 @@ public sealed class SemVersion : IComparable<SemVersion>, IEquatable<SemVersion>
         return true;
     }
 
+    /// <summary>
+    /// The running cmux version as text ("1.0.7"), from the entry assembly (falls back to Core's).
+    /// Use this instead of hard-coding a version: release builds set it from the git tag.
+    /// </summary>
+    public static string CurrentText =>
+        (FromAssembly(Assembly.GetEntryAssembly()) ?? FromAssembly(typeof(SemVersion).Assembly))?.ToString() ?? "0.0.0";
+
     /// <summary>The running app's version from AssemblyInformationalVersion (falls back to the assembly version).</summary>
     public static SemVersion? FromAssembly(Assembly? assembly)
     {

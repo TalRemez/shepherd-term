@@ -10,7 +10,7 @@
     <!-- One version for cmuxw, cmux and cmux-daemon. Release builds override it from the tag
          (release.yml: -p:Version=X.Y.Z); the SDK writes it to AssemblyInformationalVersion
          (plus +commit), which the app shows in Help → About and compares with GitHub releases. -->
-    <Version>1.0.6</Version>
+    <Version>1.0.7</Version>
     <Product>cmux for Windows</Product>
   </PropertyGroup>
 </Project>

@@ -465,7 +465,7 @@ public static class Program
 
     private static int PrintVersion()
     {
-        Console.WriteLine("cmux 1.0.6 (Windows)");
+        Console.WriteLine($"cmux {Cmux.Core.Services.Updates.SemVersion.CurrentText} (Windows)");
         return 0;
     }
 
