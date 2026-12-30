@@ -87,5 +87,7 @@ if (-not $NoShortcut) {
 }
 
 if ($Launch) {
-    Start-Process (Join-Path $InstallDir 'cmuxw.exe')
+    # Launch through Explorer so cmux (and its daemon and shells) get a clean user environment,
+    # not whatever this script's caller has set (e.g. NO_COLOR from an agent's tool environment).
+    Start-Process explorer.exe -ArgumentList ('"' + (Join-Path $InstallDir 'cmuxw.exe') + '"')
 }

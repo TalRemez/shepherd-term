@@ -247,3 +247,41 @@ public class CliAskArgsTests
         Cmux.Cli.Program.BuildNotifyArgs(["--menu"], ask: true, _ => null).Should().NotContainKey("menu");
     }
 }
+
+public class ParentAgentSessionEnvironmentTests
+{
+    private static System.Collections.Hashtable Env(params (string Name, string Value)[] vars)
+    {
+        var h = new System.Collections.Hashtable(StringComparer.OrdinalIgnoreCase);
+        foreach (var (n, v) in vars) h[n] = v;
+        return h;
+    }
+
+    [Fact]
+    public void LaunchedFromClaudeCode_StripsSessionVariablesAndInheritedNoColor()
+    {
+        var merged = ProcessEnvironment.Merge(Env(
+            ("CLAUDECODE", "1"), ("CLAUDE_CODE_CHILD_SESSION", "1"), ("CLAUDE_CODE_MESSAGING_TOKEN", "secret"),
+            ("CLAUDE_PID", "123"), ("NO_COLOR", "1"), ("Path", @"C:\Windows"), ("CLAUDE_CONFIG_DIR", @"C:\cfg")), null);
+
+        merged.Keys.Should().NotContain(["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_PID", "NO_COLOR"]);
+        merged["Path"].Should().Be(@"C:\Windows");
+        merged["CLAUDE_CONFIG_DIR"].Should().Be(@"C:\cfg", "user configuration for Claude is not session state");
+    }
+
+    [Fact]
+    public void UsersOwnNoColor_IsKept_WhenNotLaunchedFromAnAgentSession()
+    {
+        var merged = ProcessEnvironment.Merge(Env(("NO_COLOR", "1"), ("Path", @"C:\Windows")), null);
+        merged["NO_COLOR"].Should().Be("1");
+    }
+
+    [Fact]
+    public void PaneOverrides_StillApply_AfterStripping()
+    {
+        var merged = ProcessEnvironment.Merge(Env(("CLAUDECODE", "1"), ("NO_COLOR", "1")), CmuxPaneEnvironment.For("w", "s", "p"));
+        merged["COLORTERM"].Should().Be("truecolor");
+        merged["CMUX_PANE_ID"].Should().Be("p");
+        merged.Should().NotContainKey("NO_COLOR");
+    }
+}

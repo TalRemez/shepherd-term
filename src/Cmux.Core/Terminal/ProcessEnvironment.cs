@@ -58,6 +58,7 @@ public static class ProcessEnvironment
                     continue;
                 merged[name] = entry.Value?.ToString() ?? "";
             }
+            RemoveParentAgentSession(merged);
         }
 
         if (overrides != null)
@@ -70,6 +71,30 @@ public static class ProcessEnvironment
             }
         }
         return merged;
+    }
+
+    /// <summary>
+    /// When cmux itself was started from inside a Claude Code session (e.g. by an agent running the
+    /// installer), that session's private variables would leak into every shell: agents there then
+    /// think they're a child session (no transcript saving) and see the tool environment's
+    /// <c>NO_COLOR=1</c>, which turns all colors off. Shells in cmux are new, independent sessions.
+    /// </summary>
+    internal static void RemoveParentAgentSession(IDictionary<string, string> env)
+    {
+        if (!env.ContainsKey("CLAUDECODE") && !env.Keys.Any(k => k.StartsWith("CLAUDE_CODE_", StringComparison.OrdinalIgnoreCase)))
+            return;
+
+        foreach (var name in env.Keys.ToList())
+        {
+            if (name.Equals("CLAUDECODE", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("CLAUDE_PID", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("CLAUDE_CODE_", StringComparison.OrdinalIgnoreCase)
+                // Set by the agent's tool environment, not by the user, when it comes with the markers above.
+                || name.Equals("NO_COLOR", StringComparison.OrdinalIgnoreCase))
+            {
+                env.Remove(name);
+            }
+        }
     }
 
     /// <summary>
