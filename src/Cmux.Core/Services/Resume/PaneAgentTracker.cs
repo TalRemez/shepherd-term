@@ -25,7 +25,7 @@ public sealed class PaneAgentTracker : IPaneAgentSessionSource
     public const int PromptsToForgetSticky = 2;
 
     public AgentSessionInfo? Get(string paneId) =>
-        _entries.TryGetValue(paneId, out var e) ? e.Info.Clone() : null;
+        _entries.TryGetValue(paneId, out var e) ? e.Info.Copy() : null;
 
     /// <summary>When detection last found the pane's shell idle (no agent), if it is idle now.</summary>
     public DateTimeOffset? IdleSince(string paneId) =>
@@ -36,7 +36,7 @@ public sealed class PaneAgentTracker : IPaneAgentSessionSource
     {
         if (info == null || string.IsNullOrWhiteSpace(info.Agent))
             return;
-        _entries[paneId] = new Entry(info.Clone(), sticky, null);
+        _entries[paneId] = new Entry(info.Copy(), sticky, null);
     }
 
     /// <summary>The resume command was typed while the pane had drawn <paramref name="promptCount"/> prompts.</summary>
@@ -117,17 +117,17 @@ public sealed class CompositeAgentSessionSource(Func<IPaneAgentSessionSource?> p
             hook = null;
 
         if (hook == null) return detected;
-        if (detected == null) return hook.Clone();
+        if (detected == null) return hook.Copy();
 
         if (string.Equals(hook.Agent, detected.Agent, StringComparison.OrdinalIgnoreCase))
         {
-            var merged = hook.Clone();
+            var merged = hook.Copy();
             merged.SessionId ??= detected.SessionId;
             merged.Cwd ??= detected.Cwd;
             merged.LaunchArgs ??= detected.LaunchArgs;
             return merged;
         }
 
-        return hook.UpdatedAt >= detected.UpdatedAt ? hook.Clone() : detected;
+        return hook.UpdatedAt >= detected.UpdatedAt ? hook.Copy() : detected;
     }
 }

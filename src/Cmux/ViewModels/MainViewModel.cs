@@ -416,7 +416,6 @@ public partial class MainViewModel : ObservableObject
                             CapturedAt = kvp.Value.CapturedAt,
                             WorkingDirectory = kvp.Value.WorkingDirectory,
                             Shell = kvp.Value.Shell,
-                            AgentSession = kvp.Value.AgentSession,
                             CommandHistory = kvp.Value.CommandHistory.ToList(),
                             BufferSnapshot = kvp.Value.BufferSnapshot == null
                                 ? null
@@ -429,7 +428,7 @@ public partial class MainViewModel : ObservableObject
                                     ScrollbackLines = kvp.Value.BufferSnapshot.ScrollbackLines.ToList(),
                                     ScreenLines = kvp.Value.BufferSnapshot.ScreenLines.ToList(),
                                 },
-                            AgentSession = kvp.Value.AgentSession?.Clone(),
+                            AgentSession = kvp.Value.AgentSession?.Copy(),
                         }),
                 };
 

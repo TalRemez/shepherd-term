@@ -60,7 +60,7 @@ public sealed class PaneRestoreService
         var agent = snapshot?.AgentSession;
         if (agent != null && string.IsNullOrWhiteSpace(agent.Agent))
             agent = null;
-        _plans[paneId] = new Plan(snapshot?.WorkingDirectory, agent?.Clone());
+        _plans[paneId] = new Plan(snapshot?.WorkingDirectory, agent?.Copy());
     }
 
     public bool IsExpected(string paneId) => _plans.ContainsKey(paneId);
@@ -70,7 +70,7 @@ public sealed class PaneRestoreService
     /// the record instead of dropping it.
     /// </summary>
     public AgentSessionInfo? PendingAgent(string paneId) =>
-        _plans.TryGetValue(paneId, out var plan) ? plan.Agent?.Clone() : null;
+        _plans.TryGetValue(paneId, out var plan) ? plan.Agent?.Copy() : null;
 
     /// <summary>
     /// Where a restored pane's shell should start: the agent's folder when it still exists (Claude

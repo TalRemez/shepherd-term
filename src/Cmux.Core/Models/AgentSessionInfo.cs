@@ -29,5 +29,5 @@ public sealed record AgentSessionInfo
     /// <summary>Last hook event name ("Stop", "SessionEnd", …), when reported by <c>cmux hook</c>.</summary>
     public string? LastEvent { get; set; }
 
-    public AgentSessionInfo Clone() => this with { LaunchArgs = LaunchArgs?.ToArray() };
+    public AgentSessionInfo Copy() => this with { LaunchArgs = LaunchArgs?.ToArray() };
 }

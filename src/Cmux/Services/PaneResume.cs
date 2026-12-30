@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Cmux.Core.Config;
 using Cmux.Core.Models;
+using Cmux.Core.Services;
 using Cmux.Core.Services.Resume;
 using Cmux.Core.Terminal;
 
