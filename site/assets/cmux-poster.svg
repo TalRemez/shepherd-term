@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 960 540" width="960" height="540" role="img" aria-labelledby="t">
+<title id="t">A cmux window with three Claude Code and Codex panes: one working (blue border, spinner), one needing you (red border, exclamation badge) and one idle (dark)</title>
+<style>
+text{white-space:pre;font-family:"Cascadia Mono","Cascadia Code",Consolas,monospace;font-size:11px;fill:#c9c9d6}
+.ui{font-family:"Segoe UI",system-ui,sans-serif}
+.b{font-weight:700}.d{fill:#7c7c92}.w{fill:#ececf4}.a{fill:#818CF8}.bl{fill:#60A5FA}.cy{fill:#8fd3e8}
+.or{fill:#FB923C}.rd{fill:#F87171}.tl{fill:#5eead4}.s{font-size:10px}.h{font-size:12px}
+</style>
+<rect x="1" y="1" width="958" height="538" rx="14" fill="#0b0b10" stroke="#2a2a3a" stroke-width="2"/>
+<path d="M1 38V15A14 14 0 0 1 15 1h930a14 14 0 0 1 14 14v23z" fill="#111118"/>
+<text x="18" y="24" class="ui b a h">cmux</text>
+<rect x="198" y="8" width="92" height="24" rx="6" fill="#1b1b28"/>
+<text x="210" y="24" class="ui w">shop-api</text>
+<circle cx="276" cy="20" r="6" fill="#F87171"/><text x="273.6" y="24" class="ui b s" fill="#0b0b10">!</text>
+<text x="306" y="24" class="ui d">web-client</text>
+<text x="384" y="24" class="ui d">+</text>
+<text x="868" y="24" class="ui d">–   ▢   ✕</text>
+<rect x="1" y="38" width="189" height="474" fill="#0e0e15"/>
+<text x="18" y="62" class="ui d s b">WORKSPACES</text>
+<rect x="8" y="72" width="174" height="44" rx="8" fill="#1b1b28"/>
+<circle cx="24" cy="88" r="7" fill="#F87171"/><text x="21.2" y="92" class="ui b" fill="#0b0b10">!</text>
+<text x="38" y="92" class="ui w h">shop-api</text><text x="38" y="108" class="ui d s">main · needs you</text>
+<circle cx="24" cy="138" r="7" fill="none" stroke="#60A5FA" stroke-width="2.5" stroke-dasharray="30 14"/>
+<text x="38" y="142" class="ui h">web-client</text><text x="38" y="158" class="ui d s">feature/cart · working</text>
+<circle cx="24" cy="188" r="6" fill="#1f1f2a" stroke="#6b7280" stroke-width="1.5"/>
+<text x="38" y="192" class="ui h">docs</text><text x="38" y="208" class="ui d s">main · idle</text>
+<text x="38" y="242" class="ui h d">scratch</text>
+<!-- pane 1: working -->
+<rect x="199" y="47" width="244" height="458" rx="6" fill="#0d0d14" stroke="#60A5FA" stroke-width="2"/>
+<rect x="200" y="48" width="242" height="26" rx="5" fill="#141c2e"/>
+<text x="210" y="65" class="ui w">api · Claude</text>
+<circle cx="372" cy="61" r="7" fill="none" stroke="#60A5FA" stroke-width="2.5" stroke-dasharray="30 14"/>
+<text x="384" y="65" class="ui bl b s">Working</text>
+<text x="208" y="94" class="d">~/projects/shop-api&gt; claude</text>
+<text x="208" y="112" class="w">&gt; add quantity to cart totals</text>
+<text x="208" y="134"><tspan class="w">⏺ </tspan><tspan class="bl b">Read</tspan><tspan class="cy">(src/cart.ts)</tspan></text>
+<text x="208" y="150" class="d">  ⎿  Read 84 lines</text>
+<text x="208" y="170"><tspan class="w">⏺ </tspan><tspan class="bl b">Update</tspan><tspan class="cy">(src/cart.ts)</tspan></text>
+<text x="208" y="186" class="d">  ⎿  1 addition, 1 removal</text>
+<text x="208" y="202" class="or">   12 - sum + i.price</text>
+<text x="208" y="218" class="bl">   12 + sum + i.price * i.qty</text>
+<text x="208" y="240"><tspan class="w">⏺ </tspan><tspan class="bl b">Bash</tspan><tspan class="cy">(npm test)</tspan></text>
+<text x="208" y="256" class="d">  ⎿  PASS src/cart.test.ts</text>
+<text x="208" y="278"><tspan class="bl">  Tests: 42 passed</tspan><tspan class="tl"> (3.1s)</tspan></text>
+<text x="208" y="300"><tspan class="w">⏺ </tspan><tspan class="bl b">Bash</tspan><tspan class="cy">(git diff --stat)</tspan></text>
+<text x="208" y="316" class="d">  ⎿  src/cart.ts      | 2 +-</text>
+<text x="208" y="332" class="d">     src/cart.test.ts | 9 +++++</text>
+<text x="208" y="354" class="w">⏺ Quantities are now included in</text>
+<text x="208" y="370" class="w">  cart totals, with a new test for</text>
+<text x="208" y="386" class="w">  multi-item carts. Next I'll</text>
+<text x="208" y="402" class="w">  update the checkout summary.</text>
+<text x="208" y="424"><tspan class="w">⏺ </tspan><tspan class="bl b">Read</tspan><tspan class="cy">(src/checkout.ts)</tspan></text>
+<text x="208" y="440" class="d">  ⎿  Read 120 lines</text>
+<text x="208" y="466"><tspan class="a">✻ Thinking… </tspan><tspan class="tl">(37s · ↓ 1.2k tokens)</tspan></text>
+<!-- pane 2: needs you -->
+<rect x="451" y="47" width="244" height="458" rx="6" fill="#0d0d14" stroke="#F87171" stroke-width="3"/>
+<rect x="452.5" y="48.5" width="241" height="25.5" rx="5" fill="#2a1418"/>
+<text x="462" y="65" class="ui w">tests · Claude</text>
+<circle cx="608" cy="61" r="8" fill="#F87171"/><text x="605.2" y="65.5" class="ui b" fill="#0b0b10">!</text>
+<text x="620" y="65" class="ui rd b s">Needs you</text>
+<text x="460" y="94" class="d">~/projects/shop-api&gt; claude</text>
+<text x="460" y="116"><tspan class="w">⏺ </tspan><tspan class="bl b">Bash</tspan><tspan class="cy">(npm run migrate)</tspan></text>
+<rect x="460" y="128" width="226" height="134" rx="6" fill="none" stroke="#818CF8" stroke-width="1.2"/>
+<text x="470" y="148" class="w b">Bash command</text>
+<text x="470" y="166" class="cy">  npm run migrate</text>
+<text x="470" y="190" class="w">Do you want to proceed?</text>
+<text x="470" y="210" class="a b">❯ 1. Yes</text>
+<text x="470" y="228">  2. Yes, don't ask again</text>
+<text x="470" y="246">  3. No</text>
+<text x="460" y="282" class="d">Esc to cancel · Tab to add notes</text>
+<text x="460" y="318" class="d">Earlier:</text>
+<text x="460" y="336"><tspan class="w">⏺ </tspan><tspan class="bl b">Write</tspan><tspan class="cy">(db/0042_qty.sql)</tspan></text>
+<text x="460" y="352" class="d">  ⎿  Wrote 14 lines</text>
+<text x="460" y="374"><tspan class="w">⏺ </tspan><tspan class="bl b">Bash</tspan><tspan class="cy">(npm run lint)</tspan></text>
+<text x="460" y="390" class="d">  ⎿  <tspan class="bl">✓</tspan> no problems</text>
+<text x="460" y="412" class="w">⏺ The migration adds a qty column</text>
+<text x="460" y="428" class="w">  (default 1). Running it needs</text>
+<text x="460" y="444" class="w">  your approval.</text>
+<!-- pane 3: idle -->
+<rect x="703" y="47" width="246" height="222" rx="6" fill="#0d0d14" stroke="#2a2a3a" stroke-width="1.5"/>
+<rect x="704" y="48" width="244" height="26" rx="5" fill="#13131b"/>
+<line x1="704" y1="74" x2="948" y2="74" stroke="#4b4b5e" stroke-width="2"/>
+<text x="714" y="65" class="ui w">docs · Codex</text>
+<circle cx="890" cy="61" r="6" fill="#1f1f2a" stroke="#6b7280" stroke-width="1.5"/>
+<text x="902" y="65" class="ui d b s">Idle</text>
+<text x="712" y="94" class="d">~/projects/docs&gt; codex</text>
+<text x="712" y="116"><tspan class="w">• </tspan><tspan class="bl b">Ran</tspan><tspan class="cy"> git status</tspan></text>
+<text x="712" y="132" class="d">  └ nothing to commit</text>
+<text x="712" y="152"><tspan class="w">• </tspan><tspan class="bl b">Edited</tspan><tspan class="cy"> README.md</tspan><tspan class="bl"> (+12 -3)</tspan></text>
+<text x="712" y="174" class="w">Done. Anything else?</text>
+<text x="712" y="196"><tspan class="a">› </tspan><tspan class="a">▌</tspan></text>
+<rect x="703" y="277" width="246" height="228" rx="6" fill="#0d0d14" stroke="#2a2a3a" stroke-width="1.5"/>
+<rect x="704" y="278" width="244" height="26" rx="5" fill="#13131b"/>
+<text x="714" y="295" class="ui w">server · pwsh</text>
+<text x="712" y="324" class="d">~/projects/shop-api&gt; npm run dev</text>
+<text x="712" y="342">  VITE v6  ready in <tspan class="tl">412 ms</tspan></text>
+<text x="712" y="358">  ➜  Local: <tspan class="bl">http://localhost:5173/</tspan></text>
+<text x="712" y="378" class="d">  12:04:31 [hmr] update /src/cart.ts</text>
+<text x="712" y="394" class="d">  12:05:02 [hmr] update /src/cart.ts</text>
+<text x="712" y="410" class="d">  12:06:17 GET /api/cart 200 8ms</text>
+<!-- status bar -->
+<path d="M1 512h958v13a14 14 0 0 1-14 14H15A14 14 0 0 1 1 525z" fill="#111118"/>
+<text x="18" y="530" class="ui s"><tspan class="rd b">! 1 needs you</tspan><tspan class="d"> · </tspan><tspan class="bl b">⟳ 1 working</tspan><tspan class="d"> · ○ 1 idle</tspan></text>
+<text x="820" y="530" class="ui d s">pwsh · Ctrl+Shift+G</text>
+</svg>
