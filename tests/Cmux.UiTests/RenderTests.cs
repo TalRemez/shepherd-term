@@ -198,8 +198,11 @@ public class RenderTests
         var px = h.Snapshot();
 
         var cell = h.CellRect(0, 0);
-        px.CountDifferent(cell, TerminalHarness.Bg).Should().BeGreaterThan(cell.Width * cell.Height / 5,
-            "the powerline separator should fill a good part of its cell");
+        // With a Nerd Font the separator is a big filled triangle. Without one (e.g. CI runners) it
+        // comes from a fallback font and is smaller, so only require that it's clearly drawn.
+        var minimum = Cmux.Controls.TerminalFontResolver.NerdFont != null ? cell.Width * cell.Height / 5 : cell.Width * cell.Height / 20;
+        px.CountDifferent(cell, TerminalHarness.Bg).Should().BeGreaterThan(minimum,
+            "the powerline separator should be drawn in its cell");
         px.CountDifferent(h.CellRect(0, 1, 3, inset: 1), TerminalHarness.Bg).Should().Be(0, "the glyph must stay inside its cell");
     });
 
