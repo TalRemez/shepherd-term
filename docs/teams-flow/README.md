@@ -1,6 +1,6 @@
-# Exported cmux Teams flow
+# Exported Shepherd Term Teams flow
 
-**[`cmux-teams-flow.zip`](cmux-teams-flow.zip)** is the exported Power Automate package. New users import it ([import steps](../teams-flow.md#import-the-flow-new-users)); nothing in it is tied to one person.
+**[`sterm-teams-flow.zip`](sterm-teams-flow.zip)** is the exported Power Automate package. New users import it ([import steps](../teams-flow.md#import-the-flow-new-users)); nothing in it is tied to one person.
 
 It was exported from a working flow (verified end to end: text answers, button answers and plain notifications). Before committing, the creator/last-modified ids and the connection display name were replaced with placeholders; there's no e-mail, tenant id or URL inside. The flow logic: `kind == question` → *Post adaptive card and wait for a response* → OneDrive *Create file* `/cmux/answers/<questionId>.json` → *Terminate*; otherwise the template's *Post card in a chat or channel* steps post the card. Every Teams step uses *Flow bot → Chat with Flow bot*, Recipient `triggerBody()?['recipient']`, card `triggerBody()?['card']`.
 
@@ -11,6 +11,6 @@ Export it from **My flows → ⋯ → Export → Package (.zip)**, with the flow
 Before committing:
 
 - **No connection secrets.** A package holds connection *references*, never credentials. Each importer picks their own Microsoft Teams and OneDrive for Business connections. Don't add exported connection files or anything else from your environment.
-- **No trigger URL.** The HTTP POST URL is a secret, and it isn't part of the package anyway: every imported copy gets a new URL. Never commit it here or in `cmux.env`.
-- **No personal addresses.** Every Teams action must use Recipient = `triggerBody()?['recipient']` (cmux sends it), not a typed e-mail. Search the package's `definition.json` for `@` and check that none of the hits is someone's e-mail address.
+- **No trigger URL.** The HTTP POST URL is a secret, and it isn't part of the package anyway: every imported copy gets a new URL. Never commit it here or in `sterm.env`.
+- **No personal addresses.** Every Teams action must use Recipient = `triggerBody()?['recipient']` (Shepherd Term sends it), not a typed e-mail. Search the package's `definition.json` for `@` and check that none of the hits is someone's e-mail address.
 - Update this folder whenever the flow changes, and note the change in the commit message.

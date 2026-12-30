@@ -41,15 +41,15 @@ jobs:
 
       # Warnings are errors (Directory.Build.props: TreatWarningsAsErrors).
       - name: Build
-        run: dotnet build Cmux.sln -c Release
+        run: dotnet build ShepherdTerm.sln -c Release
 
       # The gate from AGENTS.md: Live tests need a real shell profile, KnownBug tests document open bugs.
-      - name: Test (Cmux.Tests)
-        run: dotnet test tests/Cmux.Tests -c Release --no-build --filter "Category!=Live&Status!=KnownBug" --logger "trx;LogFileName=cmux-tests.trx" --results-directory TestResults
+      - name: Test (ShepherdTerm.Tests)
+        run: dotnet test tests/ShepherdTerm.Tests -c Release --no-build --filter "Category!=Live&Status!=KnownBug" --logger "trx;LogFileName=sterm-tests.trx" --results-directory TestResults
 
       # WPF tests render offscreen (RenderTargetBitmap on STA threads); hosted Windows runners support that.
-      - name: Test (Cmux.UiTests)
-        run: dotnet test tests/Cmux.UiTests -c Release --no-build --logger "trx;LogFileName=cmux-uitests.trx" --results-directory TestResults
+      - name: Test (ShepherdTerm.UiTests)
+        run: dotnet test tests/ShepherdTerm.UiTests -c Release --no-build --logger "trx;LogFileName=sterm-uitests.trx" --results-directory TestResults
 
       # Surface each failed test as an error annotation (readable on the run page and via the API
       # without downloading logs or artifacts).

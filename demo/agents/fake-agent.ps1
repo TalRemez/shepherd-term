@@ -1,18 +1,18 @@
 ﻿<#
 .SYNOPSIS
-    A scripted, fake Claude Code session for cmux demos and screen recordings.
+    A scripted, fake Claude Code session for Shepherd Term demos and screen recordings.
 
 .DESCRIPTION
     Prints Claude Code-style output (tool headers, results, numbered diffs, test runs, file paths,
-    durations, token counts, a warning and an error) at typing speed, and drives cmux's agent
-    status through the real CLI: `cmux state working|idle|needs-input` (uses CMUX_PANE_ID, set in
-    every cmux shell) and `cmux notify` when it needs a permission answer. It then waits for one
-    line of input (type it, or `cmux send --pane <id> --text yes --enter`) and carries on.
+    durations, token counts, a warning and an error) at typing speed, and drives Shepherd Term's agent
+    status through the real CLI: `sterm state working|idle|needs-input` (uses STERM_PANE_ID, set in
+    every Shepherd Term shell) and `sterm notify` when it needs a permission answer. It then waits for one
+    line of input (type it, or `sterm send --pane <id> --text yes --enter`) and carries on.
 
     Nothing real happens: no files are read or changed, no commands are run.
 
-    Runs on Windows PowerShell 5.1 and PowerShell 7. Outside cmux (no CMUX_PANE_ID, or no
-    cmux.exe) it still prints everything; it just doesn't report a state.
+    Runs on Windows PowerShell 5.1 and PowerShell 7. Outside Shepherd Term (no STERM_PANE_ID, or no
+    sterm.exe) it still prints everything; it just doesn't report a state.
 
 .PARAMETER Role
     api      - a Redis cache layer for the products API (asks at ~20 s)
@@ -27,15 +27,15 @@
     Answer our own question after this many seconds when nobody types (0 = wait for input).
 
 .PARAMETER NoNotify
-    Don't call `cmux notify` (no notification toast, nothing forwarded to Teams); the pane still
-    turns "needs you" through `cmux state needs-input`.
+    Don't call `sterm notify` (no notification toast, nothing forwarded to Teams); the pane still
+    turns "needs you" through `sterm state needs-input`.
 
 .PARAMETER ExitWhenDone
     Exit after the final summary. By default the session stays open at an idle "> " prompt, like
     a real agent waiting for its next task (a shell prompt would mark the agent as exited).
 
-.PARAMETER CmuxPath
-    cmux.exe to use. Default: cmux.exe on PATH, else %LOCALAPPDATA%\Programs\cmux\cmux.exe.
+.PARAMETER StermPath
+    sterm.exe to use. Default: sterm.exe on PATH, else %LOCALAPPDATA%\Programs\ShepherdTerm\sterm.exe.
 
 .EXAMPLE
     & .\demo\agents\fake-agent.ps1 -Role api -Speed 1.5
@@ -48,7 +48,7 @@ param(
     [double]$AutoContinueSeconds = 0,
     [switch]$NoNotify,
     [switch]$ExitWhenDone,
-    [string]$CmuxPath
+    [string]$StermPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,27 +61,27 @@ $Dim = "$ESC[90m"
 $Accent = "$ESC[38;5;209m"   # Claude's orange for the spinner and the permission box
 $Bold = "$ESC[1m"
 
-# ── cmux CLI ─────────────────────────────────────────────────────────
+# ── Shepherd Term CLI ─────────────────────────────────────────────────────────
 
-function Find-Cmux {
-    if ($CmuxPath) { if (Test-Path -LiteralPath $CmuxPath) { return $CmuxPath } else { return $null } }
-    $cmd = Get-Command cmux.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+function Find-ShepherdTerm {
+    if ($StermPath) { if (Test-Path -LiteralPath $StermPath) { return $StermPath } else { return $null } }
+    $cmd = Get-Command sterm.exe -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($cmd) { return $cmd.Source }
-    $installed = Join-Path $env:LOCALAPPDATA 'Programs\cmux\cmux.exe'
+    $installed = Join-Path $env:LOCALAPPDATA 'Programs\ShepherdTerm\sterm.exe'
     if (Test-Path -LiteralPath $installed) { return $installed }
     return $null
 }
 
-$script:Cmux = if ($env:CMUX_PANE_ID) { Find-Cmux } else { $null }
+$script:ShepherdTerm = if ($env:STERM_PANE_ID) { Find-ShepherdTerm } else { $null }
 
-# Starts cmux.exe without waiting (it takes up to ~1 s to start) and without letting its JSON reply
+# Starts sterm.exe without waiting (it takes up to ~1 s to start) and without letting its JSON reply
 # reach the terminal. Calls are seconds apart, so they arrive in order.
-function Invoke-Cmux {
+function Invoke-ShepherdTerm {
     param([string[]]$Arguments)
-    if (-not $script:Cmux) { return }
+    if (-not $script:ShepherdTerm) { return }
     try {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = $script:Cmux
+        $psi.FileName = $script:ShepherdTerm
         $psi.Arguments = ($Arguments | ForEach-Object { '"' + ($_ -replace '"', '\"') + '"' }) -join ' '
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
@@ -89,11 +89,11 @@ function Invoke-Cmux {
         $psi.RedirectStandardError = $true
         [void][System.Diagnostics.Process]::Start($psi)
     } catch {
-        # A demo must never stop because cmux isn't reachable.
+        # A demo must never stop because Shepherd Term isn't reachable.
     }
 }
 
-function Set-AgentState([string]$State) { Invoke-Cmux @('state', $State) }
+function Set-AgentState([string]$State) { Invoke-ShepherdTerm @('state', $State) }
 
 # ── Output helpers ───────────────────────────────────────────────────
 
@@ -168,7 +168,7 @@ function Show-Diff([string[]]$Lines) {
     Pause-For 300
 }
 
-# Permission question: raise attention through cmux, wait for one line, report working again.
+# Permission question: raise attention through Shepherd Term, wait for one line, report working again.
 function Ask([string]$Title, [string]$Command, [string]$Question) {
     Line ''
     Line "$Accent╭──────────────────────────────────────────────────╮$Reset"
@@ -183,7 +183,7 @@ function Ask([string]$Title, [string]$Command, [string]$Question) {
     Set-AgentState 'needs-input'
     Write-Verbose ("needs-input at {0:N1}s" -f ((Get-Date) - $script:Started).TotalSeconds)
     if (-not $NoNotify) {
-        Invoke-Cmux @('notify', '--title', "Claude Code ($Role)", '--body', "Permission needed: $Question")
+        Invoke-ShepherdTerm @('notify', '--title', "Claude Code ($Role)", '--body', "Permission needed: $Question")
     }
 
     [Console]::Out.Write('> ')

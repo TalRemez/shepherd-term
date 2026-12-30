@@ -42,7 +42,7 @@ def og_image():
     small_b = font("segoeuib.ttf", 22 * s)
 
     x0 = 72 * s
-    d.text((x0, 70 * s), "cmux", font=font("segoeuib.ttf", 40 * s), fill=ACCENT)
+    d.text((x0, 70 * s), "Shepherd Term", font=font("segoeuib.ttf", 40 * s), fill=ACCENT)
     d.text((x0 + 108 * s, 74 * s), "for Windows", font=font("segoeui.ttf", 36 * s), fill=MUTED)
     y = 150 * s
     for line in ("The terminal built", "for running many AI", "coding agents at once"):
@@ -70,7 +70,7 @@ def og_image():
     # tiny window mockup, right
     wx, wy, ww, wh = 760 * s, 150 * s, 380 * s, 330 * s
     d.rounded_rectangle((wx, wy, wx + ww, wy + wh), radius=16 * s, fill=BG2, outline=LINE, width=2 * s)
-    d.text((wx + 16 * s, wy + 12 * s), "cmux", font=font("segoeuib.ttf", 16 * s), fill=ACCENT)
+    d.text((wx + 16 * s, wy + 12 * s), "Shepherd Term", font=font("segoeuib.ttf", 16 * s), fill=ACCENT)
     pw = (ww - 4 * 10 * s) // 3
     panes = ((BLUE, "Working", "⟳"), (RED, "Needs you", "!"), ("#3a3a4e", "Idle", ""))
     for i, (col, label, glyph) in enumerate(panes):

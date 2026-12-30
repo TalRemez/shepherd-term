@@ -61,7 +61,7 @@ jobs:
           restore-keys: nuget-release-${{ runner.os }}-
 
       - name: Test
-        run: dotnet test tests/Cmux.Tests -c Release --filter "Category!=Live&Status!=KnownBug"
+        run: dotnet test tests/ShepherdTerm.Tests -c Release --filter "Category!=Live&Status!=KnownBug"
 
       # Self-contained win-x64 app + CLI + daemon in one folder, zipped, with a .sha256 next to it.
       - name: Build release zip
@@ -78,7 +78,7 @@ jobs:
           $previous = git describe --tags --abbrev=0 --match 'v*' "$head^" 2>$null
           $range = if ($LASTEXITCODE -eq 0 -and $previous) { "$previous..$head" } else { $head }
           $lines = git log $range --no-merges --pretty=format:'- %s (%h)'
-          $body = @("## Changes", "") + $lines + @("", "Install: download ``cmux-$($env:TAG.TrimStart('v'))-win-x64.zip`` (no .NET needed) or run ``scripts/install-release.ps1``. Verify with the ``.sha256`` file.")
+          $body = @("## Changes", "") + $lines + @("", "Install: download ``ShepherdTerm-$($env:TAG.TrimStart('v'))-win-x64.zip`` (no .NET needed) or run ``scripts/install-release.ps1``. Verify with the ``.sha256`` file.", "", "Coming from cmux (the former name, 1.0.x)? Its built-in updater can't install Shepherd Term: run ``scripts/install-release.ps1`` once (side by side; add ``-UninstallLegacyCmux`` to remove the old install). Your settings and sessions are copied from ``%LOCALAPPDATA%\cmux`` on first start.")
           if ($previous) { $body += "", "Full diff: https://github.com/$env:GITHUB_REPOSITORY/compare/$previous...$env:TAG" }
           $body -join "`n" | Set-Content -Encoding utf8 dist/release-notes.md
           Get-Content dist/release-notes.md
@@ -91,8 +91,8 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
-          $assets = @("dist/cmux-$env:VERSION-win-x64.zip", "dist/cmux-$env:VERSION-win-x64.zip.sha256")
-          $flags = @('--title', "cmux $env:VERSION", '--notes-file', 'dist/release-notes.md', '--target', $env:GITHUB_SHA)
+          $assets = @("dist/ShepherdTerm-$env:VERSION-win-x64.zip", "dist/ShepherdTerm-$env:VERSION-win-x64.zip.sha256")
+          $flags = @('--title', "Shepherd Term $env:VERSION", '--notes-file', 'dist/release-notes.md', '--target', $env:GITHUB_SHA)
           if ($env:PRERELEASE -eq 'true') { $flags += '--prerelease' }
           gh release create $env:TAG @assets @flags
           if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }

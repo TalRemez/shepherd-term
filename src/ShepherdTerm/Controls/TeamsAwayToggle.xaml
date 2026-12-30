@@ -1,0 +1,49 @@
+<UserControl x:Class="ShepherdTerm.Controls.TeamsAwayToggle"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- "Away from Shepherd Term" pill in the title bar. Colours are local so the control also renders
+         without the app's theme resources (UI tests). -->
+    <UserControl.Resources>
+        <SolidColorBrush x:Key="AwayOffForeground" Color="#FF9CA3AF" />
+        <SolidColorBrush x:Key="AwayOffBorder" Color="#FF3F4451" />
+        <SolidColorBrush x:Key="AwayOnBackground" Color="#33FBBF24" />
+        <SolidColorBrush x:Key="AwayOnForeground" Color="#FFFBBF24" />
+        <SolidColorBrush x:Key="AwayHover" Color="#1AFFFFFF" />
+    </UserControl.Resources>
+    <Button x:Name="AwayButton"
+                  Command="{Binding ToggleCommand}"
+                  ToolTip="{Binding ToolTip}"
+                  ToolTipService.ShowOnDisabled="True"
+                  Focusable="False"
+                  Cursor="Hand"
+                  AutomationProperties.Name="Away from Shepherd Term">
+        <Button.Template>
+            <ControlTemplate TargetType="Button">
+                <Border x:Name="Pill" CornerRadius="10" Padding="9,2,10,2" BorderThickness="1"
+                        Background="Transparent" BorderBrush="{StaticResource AwayOffBorder}">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="Glyph" Text="&#xE7EE;" FontFamily="Segoe MDL2 Assets" FontSize="11"
+                                   Foreground="{StaticResource AwayOffForeground}" VerticalAlignment="Center" Margin="0,0,5,0" />
+                        <TextBlock x:Name="Caption" Text="{Binding Label}" FontSize="11"
+                                   Foreground="{StaticResource AwayOffForeground}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Setter TargetName="Pill" Property="Background" Value="{StaticResource AwayHover}" />
+                    </Trigger>
+                    <DataTrigger Binding="{Binding IsActive}" Value="True">
+                        <Setter TargetName="Pill" Property="Background" Value="{StaticResource AwayOnBackground}" />
+                        <Setter TargetName="Pill" Property="BorderBrush" Value="{StaticResource AwayOnForeground}" />
+                        <Setter TargetName="Glyph" Property="Foreground" Value="{StaticResource AwayOnForeground}" />
+                        <Setter TargetName="Caption" Property="Foreground" Value="{StaticResource AwayOnForeground}" />
+                        <Setter TargetName="Caption" Property="FontWeight" Value="SemiBold" />
+                    </DataTrigger>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter TargetName="Pill" Property="Opacity" Value="0.45" />
+                    </Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate>
+        </Button.Template>
+    </Button>
+</UserControl>

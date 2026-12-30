@@ -1,4 +1,4 @@
-# Commands the recorder types into the "shell" pane of the "cmux demo 2" workspace (in
+# Commands the recorder types into the "shell" pane of the "Shepherd Term demo 2" workspace (in
 # ~/shop-api, a copy of demo/projects/shop-api), one per line, at a real PowerShell prompt. Each
 # becomes a command block with a check / cross + exit code in the gutter; the third one fails.
 Get-ChildItem -Name

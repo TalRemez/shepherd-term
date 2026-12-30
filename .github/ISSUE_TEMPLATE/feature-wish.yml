@@ -1,16 +1,16 @@
 name: Feature wish
-description: Add something you'd like cmux to do to the wishlist.
+description: Add something you'd like Shepherd Term to do to the wishlist.
 title: "[Wish] "
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for adding to the wishlist! Upvote existing wishes with a 👍 reaction instead of opening a duplicate: [see the wishlist](https://github.com/TalRemez/cmux_windows/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement+sort%3Areactions-%2B1-desc).
+        Thanks for adding to the wishlist! Upvote existing wishes with a 👍 reaction instead of opening a duplicate: [see the wishlist](https://github.com/TalRemez/shepherd-term/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement+sort%3Areactions-%2B1-desc).
   - type: textarea
     id: wish
     attributes:
-      label: What would you like cmux to do?
+      label: What would you like Shepherd Term to do?
       placeholder: e.g. "Show each agent's token spend in the dashboard"
     validations:
       required: true
