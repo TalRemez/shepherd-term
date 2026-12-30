@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="currentColor">
+  <title>Shepherd Term</title>
+  <defs>
+    <mask id="fleece" maskUnits="userSpaceOnUse">
+      <rect width="512" height="512" fill="white"/>
+      <ellipse cx="156" cy="250" rx="72" ry="86" transform="rotate(-18 156 250)" fill="black"/>
+      <ellipse cx="94" cy="202" rx="54" ry="33" transform="rotate(28 94 202)" fill="black"/>
+      <ellipse cx="212" cy="188" rx="50" ry="31" transform="rotate(-30 212 188)" fill="black"/>
+    </mask>
+    <mask id="legs" maskUnits="userSpaceOnUse">
+      <rect width="512" height="512" fill="white"/>
+      <ellipse cx="300" cy="244" rx="114" ry="80" fill="black"/>
+      <circle cx="398.88" cy="253.86" r="64" fill="black"/>
+      <circle cx="375.1" cy="287.58" r="64" fill="black"/>
+      <circle cx="327.48" cy="307.46" r="64" fill="black"/>
+      <circle cx="271.14" cy="307.19" r="64" fill="black"/>
+      <circle cx="223.96" cy="286.86" r="64" fill="black"/>
+      <circle cx="200.92" cy="252.92" r="64" fill="black"/>
+      <circle cx="209.34" cy="216.15" r="64" fill="black"/>
+      <circle cx="246.54" cy="188.22" r="64" fill="black"/>
+      <circle cx="300.72" cy="178" r="64" fill="black"/>
+      <circle cx="354.67" cy="188.74" r="64" fill="black"/>
+      <circle cx="391.26" cy="217.02" r="64" fill="black"/>
+    </mask>
+    <mask id="face" maskUnits="userSpaceOnUse">
+      <rect width="512" height="512" fill="white"/>
+      <circle cx="154" cy="184" r="40" fill="black"/>
+      <circle cx="184" cy="178" r="38" fill="black"/>
+      <circle cx="128" cy="194" r="34" fill="black"/>
+      <circle cx="134" cy="250" r="10" fill="black"/>
+      <circle cx="176" cy="243" r="10" fill="black"/>
+    </mask>
+  </defs>
+  <g mask="url(#legs)">
+    <rect x="218" y="300" width="32" height="96" rx="16"/>
+    <rect x="272" y="300" width="32" height="90" rx="16"/>
+    <rect x="328" y="300" width="32" height="90" rx="16"/>
+    <rect x="382" y="300" width="32" height="96" rx="16"/>
+  </g>
+  <g mask="url(#fleece)">
+    <ellipse cx="300" cy="244" rx="100" ry="66"/>
+    <circle cx="398.88" cy="253.86" r="50"/>
+    <circle cx="375.1" cy="287.58" r="50"/>
+    <circle cx="327.48" cy="307.46" r="50"/>
+    <circle cx="271.14" cy="307.19" r="50"/>
+    <circle cx="223.96" cy="286.86" r="50"/>
+    <circle cx="200.92" cy="252.92" r="50"/>
+    <circle cx="209.34" cy="216.15" r="50"/>
+    <circle cx="246.54" cy="188.22" r="50"/>
+    <circle cx="300.72" cy="178" r="50"/>
+    <circle cx="354.67" cy="188.74" r="50"/>
+    <circle cx="391.26" cy="217.02" r="50"/>
+  </g>
+  <g mask="url(#face)">
+    <ellipse cx="94" cy="202" rx="40" ry="19" transform="rotate(28 94 202)"/>
+    <ellipse cx="212" cy="188" rx="36" ry="17" transform="rotate(-30 212 188)"/>
+    <ellipse cx="156" cy="250" rx="58" ry="72" transform="rotate(-18 156 250)"/>
+  </g>
+  <circle cx="154" cy="184" r="26"/>
+  <circle cx="184" cy="178" r="24"/>
+  <circle cx="128" cy="194" r="20"/>
+</svg>
