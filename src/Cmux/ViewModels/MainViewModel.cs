@@ -166,6 +166,9 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     public void CreateNewWorkspace()
     {
+        if (TryCreateWorkspaceFromDefaultPreset())
+            return;
+
         var workspace = new Workspace { Name = $"Workspace {Workspaces.Count + 1}" };
         var surface = new Surface { Name = "Terminal 1" };
         workspace.Surfaces.Add(surface);
@@ -220,17 +223,7 @@ public partial class MainViewModel : ObservableObject
                     WorkingDirectory = snapshot.WorkingDirectory,
                     Shell = snapshot.Shell,
                     CommandHistory = snapshot.CommandHistory.ToList(),
-                    BufferSnapshot = snapshot.BufferSnapshot == null
-                        ? null
-                        : new Cmux.Core.Terminal.TerminalBufferSnapshot
-                        {
-                            Cols = snapshot.BufferSnapshot.Cols,
-                            Rows = snapshot.BufferSnapshot.Rows,
-                            CursorRow = snapshot.BufferSnapshot.CursorRow,
-                            CursorCol = snapshot.BufferSnapshot.CursorCol,
-                            ScrollbackLines = snapshot.BufferSnapshot.ScrollbackLines.ToList(),
-                            ScreenLines = snapshot.BufferSnapshot.ScreenLines.ToList(),
-                        },
+                    BufferSnapshot = snapshot.BufferSnapshot?.Clone(),
                 };
             }
 
@@ -418,17 +411,7 @@ public partial class MainViewModel : ObservableObject
                             WorkingDirectory = kvp.Value.WorkingDirectory,
                             Shell = kvp.Value.Shell,
                             CommandHistory = kvp.Value.CommandHistory.ToList(),
-                            BufferSnapshot = kvp.Value.BufferSnapshot == null
-                                ? null
-                                : new Cmux.Core.Terminal.TerminalBufferSnapshot
-                                {
-                                    Cols = kvp.Value.BufferSnapshot.Cols,
-                                    Rows = kvp.Value.BufferSnapshot.Rows,
-                                    CursorRow = kvp.Value.BufferSnapshot.CursorRow,
-                                    CursorCol = kvp.Value.BufferSnapshot.CursorCol,
-                                    ScrollbackLines = kvp.Value.BufferSnapshot.ScrollbackLines.ToList(),
-                                    ScreenLines = kvp.Value.BufferSnapshot.ScreenLines.ToList(),
-                                },
+                            BufferSnapshot = kvp.Value.BufferSnapshot?.Clone(),
                             AgentSession = kvp.Value.AgentSession?.Copy(),
                         }),
                 };

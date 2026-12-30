@@ -121,7 +121,8 @@ public sealed class DaemonSessionManager : IDaemonSessionHost, IDisposable
             return null;
 
         var snapshot = session.CreateBufferSnapshot(maxScrollbackLines: 3000);
-        return System.Text.Json.JsonSerializer.Serialize(snapshot);
+        // Default JSON names: older apps read it with JsonSerializer defaults and ignore the style fields.
+        return snapshot.ToJson();
     }
 
     public TerminalSession? GetSession(string paneId)

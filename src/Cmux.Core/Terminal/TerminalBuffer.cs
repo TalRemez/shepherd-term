@@ -7,7 +7,7 @@ namespace Cmux.Core.Terminal;
 /// and scroll regions. This is the core data structure that the VT parser
 /// operates on and the renderer reads from.
 /// </summary>
-public class TerminalBuffer
+public partial class TerminalBuffer
 {
     private TerminalCell[,] _cells;
     private readonly ScrollbackBuffer<TerminalCell[]> _scrollback;
@@ -1258,65 +1258,6 @@ public class TerminalBuffer
         return string.Join(Environment.NewLine, lines.Take(lastNonEmpty + 1));
     }
 
-    /// <summary>
-    /// Creates a plain-text snapshot of scrollback and visible rows.
-    /// Used for restoring terminal context across app restarts.
-    /// </summary>
-    public TerminalBufferSnapshot CreateSnapshot(int maxScrollbackLines = 3000)
-    {
-        lock (SyncRoot)
-            return CreateSnapshotCore(maxScrollbackLines);
-    }
-
-    private TerminalBufferSnapshot CreateSnapshotCore(int maxScrollbackLines)
-    {
-        var snapshot = new TerminalBufferSnapshot
-        {
-            Cols = Cols,
-            Rows = Rows,
-            CursorRow = CursorRow,
-            CursorCol = CursorCol,
-        };
-
-        int scrollbackStart = Math.Max(0, _scrollback.Count - Math.Max(0, maxScrollbackLines));
-        for (int i = scrollbackStart; i < _scrollback.Count; i++)
-            snapshot.ScrollbackLines.Add(LineToText(_scrollback[i]));
-
-        for (int row = 0; row < Rows; row++)
-            snapshot.ScreenLines.Add(LineToText(GetLine(row)));
-
-        return snapshot;
-    }
-
-    /// <summary>
-    /// Restores a previously captured plain-text snapshot.
-    /// </summary>
-    public void RestoreSnapshot(TerminalBufferSnapshot snapshot)
-    {
-        if (snapshot == null) return;
-
-        _scrollback.Clear();
-        foreach (var line in snapshot.ScrollbackLines)
-            _scrollback.Add(TextToLine(line, Cols));
-
-        Clear();
-
-        int rowCount = Math.Min(Rows, snapshot.ScreenLines.Count);
-        for (int row = 0; row < rowCount; row++)
-        {
-            var line = TextToLine(snapshot.ScreenLines[row], Cols);
-            for (int col = 0; col < Cols; col++)
-                _cells[row, col] = line[col];
-        }
-
-        CursorRow = Math.Clamp(snapshot.CursorRow, 0, Rows - 1);
-        CursorCol = Math.Clamp(snapshot.CursorCol, 0, Cols - 1);
-        _wrapPending = false;
-        ResetScrollRegion();
-        MarkAllDirty();
-        RaiseContentChanged();
-    }
-
     private bool ClampCursorToBounds()
     {
         if (Rows <= 0 || Cols <= 0)
@@ -1325,83 +1266,6 @@ public class TerminalBuffer
         CursorRow = Math.Clamp(CursorRow, 0, Rows - 1);
         CursorCol = Math.Clamp(CursorCol, 0, Cols - 1);
         return true;
-    }
-
-    private static string LineToText(TerminalCell[] line)
-    {
-        var sb = new StringBuilder(line.Length);
-        foreach (var cell in line)
-            AppendCellText(sb, cell);
-        return sb.ToString().TrimEnd();
-    }
-
-    /// <summary>
-    /// Lays out text into a row of cells, re-measuring code point widths so wide chars take
-    /// two cells, surrogate pairs stay together and combining marks attach to their base.
-    /// </summary>
-    private static TerminalCell[] TextToLine(string? text, int cols)
-    {
-        var line = new TerminalCell[cols];
-        for (int i = 0; i < cols; i++)
-            line[i] = TerminalCell.Empty;
-
-        if (string.IsNullOrEmpty(text)) return line;
-
-        int col = 0;
-        int lastCol = -1;
-        for (int i = 0; i < text.Length; i++)
-        {
-            char hi = text[i];
-            char lo = '\0';
-            int cp = hi;
-            if (char.IsHighSurrogate(hi) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
-            {
-                lo = text[++i];
-                cp = char.ConvertToUtf32(hi, lo);
-            }
-            else if (char.IsSurrogate(hi))
-            {
-                continue;
-            }
-
-            int width = CharWidth.Of(cp);
-            if (width == 0)
-            {
-                if (lastCol >= 0)
-                {
-                    string extra = lo == '\0' ? hi.ToString() : new string([hi, lo]);
-                    line[lastCol].Combining = line[lastCol].Combining == null ? extra : line[lastCol].Combining + extra;
-                }
-                continue;
-            }
-
-            if (col + width > cols)
-                break;
-
-            line[col] = new TerminalCell
-            {
-                Character = hi,
-                LowSurrogate = lo,
-                Attribute = TerminalAttribute.Default,
-                IsDirty = true,
-                Width = width,
-            };
-            if (width == 2)
-            {
-                line[col + 1] = new TerminalCell
-                {
-                    Character = '\0',
-                    Attribute = TerminalAttribute.Default,
-                    IsDirty = true,
-                    Width = 0,
-                };
-            }
-
-            lastCol = col;
-            col += width;
-        }
-
-        return line;
     }
 
     /// <summary>
@@ -1425,16 +1289,6 @@ public class TerminalBuffer
     }
 
     private void RaiseContentChanged() => ContentChanged?.Invoke();
-}
-
-public class TerminalBufferSnapshot
-{
-    public int Cols { get; set; }
-    public int Rows { get; set; }
-    public int CursorRow { get; set; }
-    public int CursorCol { get; set; }
-    public List<string> ScrollbackLines { get; set; } = [];
-    public List<string> ScreenLines { get; set; } = [];
 }
 
 /// <summary>
