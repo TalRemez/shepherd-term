@@ -13,16 +13,28 @@ public sealed record LegacyMigrationResult(LegacyMigrationOutcome Outcome, int F
 /// <summary>
 /// Shepherd Term was called cmux: its data lived in <c>%LOCALAPPDATA%\cmux</c> (settings, session and
 /// restore state, layout presets, snippets, Teams state, the webhook <c>cmux.env</c>, …). On the first
-/// run after the rename the new folder doesn't exist yet; then the old folder is <b>copied</b> into
-/// it. The old folder is never moved, changed or deleted: it stays as a backup, and an old cmux that
-/// is still installed keeps working with it.
+/// run after the rename the old folder is <b>copied</b> into the new one. The old folder is never
+/// moved, changed or deleted: it stays as a backup, and an old cmux that is still installed keeps
+/// working with it.
+/// <para>
+/// "First run" means the new folder has no <see cref="MarkerFileName"/> and none of the
+/// <see cref="UserStateItems"/>. A new folder that holds only logs or debug output (a
+/// <c>daemon-debug.log</c>, <c>logs\</c>, an <c>agent\</c> folder written by an early start or a
+/// test run) still counts as empty: checking only "does the folder exist" once skipped a real
+/// user's migration because a test run had written a debug log there. A folder with real user data
+/// is never migrated over.
+/// </para>
 /// <para>
 /// Copied: everything except the <c>logs</c> folder and <c>*.log</c> files at the top (transcripts
 /// and debug logs can be large and are history, not state). <c>cmux.env</c> is copied as
 /// <c>sterm.env</c> (its <c>CMUX_TEAMS_WEBHOOK_URL</c> key is still read). The copy goes to a staging
-/// folder next to the new one and is renamed into place at the end, so a process that starts at
-/// the same moment never sees a half-copied folder, and two processes migrating at once can't both
-/// win. Files that can't be read are skipped and listed in the marker file.
+/// folder next to the new one. If the new folder doesn't exist, the staging folder is renamed into
+/// place, so a process that starts at the same moment never sees a half-copied folder, and two
+/// processes migrating at once can't both win. If it exists (logs only), the staged items are moved
+/// in one by one (renames on the same volume) without replacing anything already there; the
+/// <see cref="UserStateItems"/> go last and the marker after them, so another process keeps seeing
+/// "not migrated" until the data is in. Files that can't be read are skipped and listed in the
+/// marker file.
 /// </para>
 /// </summary>
 public static class LegacyDataMigration
@@ -32,11 +44,27 @@ public static class LegacyDataMigration
     public const string LegacyEnvFileName = "cmux.env";
     public const string EnvFileName = "sterm.env";
 
+    /// <summary>
+    /// Top-level items whose presence in the new folder means it holds real user data: it is then
+    /// never migrated into. Anything else there (logs, debug output) doesn't count.
+    /// </summary>
+    public static IReadOnlyList<string> UserStateItems { get; } = ["settings.json", "session.json", "layouts", "pane-agents.json"];
+
     private static readonly string[] SkippedTopLevelDirectories = ["logs"];
 
     /// <summary>
-    /// Copies <paramref name="legacyHome"/> to <paramref name="newHome"/> if the new folder doesn't
-    /// exist and the old one does; otherwise does nothing. Never throws.
+    /// True when <paramref name="newHome"/> may receive the cmux data: it doesn't exist, or it has
+    /// neither the migration marker nor any of the <see cref="UserStateItems"/>.
+    /// </summary>
+    public static bool NeedsMigration(string newHome) =>
+        !Directory.Exists(newHome)
+        || (!Path.Exists(Path.Combine(newHome, MarkerFileName))
+            && !UserStateItems.Any(item => Path.Exists(Path.Combine(newHome, item))));
+
+    /// <summary>
+    /// Copies <paramref name="legacyHome"/> into <paramref name="newHome"/> if the old folder exists
+    /// and the new one holds neither migrated nor real user data (<see cref="NeedsMigration"/>);
+    /// otherwise does nothing. Never throws.
     /// </summary>
     public static LegacyMigrationResult Migrate(string legacyHome, string newHome, Func<DateTimeOffset>? clock = null)
     {
@@ -45,7 +73,7 @@ public static class LegacyDataMigration
         {
             var source = Path.GetFullPath(legacyHome);
             var target = Path.GetFullPath(newHome);
-            if (Directory.Exists(target) || !Directory.Exists(source)
+            if (!NeedsMigration(target) || !Directory.Exists(source)
                 || string.Equals(Path.TrimEndingDirectorySeparator(source), Path.TrimEndingDirectorySeparator(target), StringComparison.OrdinalIgnoreCase))
                 return LegacyMigrationResult.NothingToDo;
 
@@ -69,27 +97,114 @@ public static class LegacyDataMigration
                 marker.Add("Could not copy:");
                 marker.AddRange(errors.Select(e => "  " + e));
             }
-            File.WriteAllLines(Path.Combine(staging, MarkerFileName), marker);
+            if (!Directory.Exists(target))
+            {
+                File.WriteAllLines(Path.Combine(staging, MarkerFileName), marker);
+                try
+                {
+                    Directory.Move(staging, target);
+                    return Migrated(copied, errors, source, target);
+                }
+                catch (IOException) when (Directory.Exists(target))
+                {
+                    // Another process created the folder meanwhile. If it migrated (or the app
+                    // already saved real state), keep that; if it only wrote a log, merge below.
+                    if (!NeedsMigration(target))
+                    {
+                        TryDelete(staging);
+                        staging = null;
+                        return LegacyMigrationResult.NothingToDo;
+                    }
+                    File.Delete(Path.Combine(staging, MarkerFileName));
+                }
+            }
 
-            try
+            // The new folder exists but holds only logs or debug output: move the staged items in
+            // without replacing anything there, the user-state items last, then the marker.
+            var kept = new List<string>();
+            var entries = Directory.EnumerateFileSystemEntries(staging)
+                .OrderBy(path => UserStateItems.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase) ? 1 : 0)
+                .ToList();
+            foreach (var entry in entries)
+                MoveInto(entry, Path.Combine(target, Path.GetFileName(entry)), target, kept);
+            if (kept.Count > 0)
             {
-                Directory.Move(staging, target);
+                marker.Add("Already in the new folder, kept as they were (not copied over):");
+                marker.AddRange(kept.Select(k => "  " + k));
             }
-            catch (IOException) when (Directory.Exists(target))
-            {
-                // Another process (app, daemon or a hook's CLI) migrated first: keep its copy.
-                TryDelete(staging);
-                return LegacyMigrationResult.NothingToDo;
-            }
+            WriteMarker(Path.Combine(target, MarkerFileName), marker);
+            TryDelete(staging);
             staging = null;
-            return new LegacyMigrationResult(LegacyMigrationOutcome.Migrated, copied, errors,
-                $"Copied {copied} file(s) from {source} to {target}.");
+            return Migrated(copied, errors, source, target);
         }
         catch (Exception ex)
         {
             if (staging != null)
                 TryDelete(staging);
             return LegacyMigrationResult.Failed(ex.Message);
+        }
+    }
+
+    private static LegacyMigrationResult Migrated(int copied, List<string> errors, string source, string target) =>
+        new(LegacyMigrationOutcome.Migrated, copied, errors, $"Copied {copied} file(s) from {source} to {target}.");
+
+    /// <summary>
+    /// Moves a staged file or folder to <paramref name="destination"/>. Never replaces an existing
+    /// file (it is listed in <paramref name="kept"/> instead); merges into an existing folder.
+    /// </summary>
+    private static void MoveInto(string staged, string destination, string root, List<string> kept)
+    {
+        if (Directory.Exists(staged))
+        {
+            if (!Path.Exists(destination))
+            {
+                try
+                {
+                    Directory.Move(staged, destination);
+                    return;
+                }
+                catch (IOException) when (Path.Exists(destination))
+                {
+                    // Created meanwhile: merge below.
+                }
+            }
+            if (!Directory.Exists(destination))
+            {
+                kept.Add(Path.GetRelativePath(root, destination));
+                return;
+            }
+            foreach (var entry in Directory.EnumerateFileSystemEntries(staged))
+                MoveInto(entry, Path.Combine(destination, Path.GetFileName(entry)), root, kept);
+            return;
+        }
+
+        if (Path.Exists(destination))
+        {
+            kept.Add(Path.GetRelativePath(root, destination));
+            return;
+        }
+        try
+        {
+            File.Move(staged, destination, overwrite: false);
+        }
+        catch (IOException) when (Path.Exists(destination))
+        {
+            kept.Add(Path.GetRelativePath(root, destination));
+        }
+    }
+
+    private static void WriteMarker(string path, List<string> lines)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            using var writer = new StreamWriter(stream);
+            foreach (var line in lines)
+                writer.WriteLine(line);
+        }
+        catch (IOException) when (File.Exists(path))
+        {
+            // Another process finished the same merge first; it copied the same data.
         }
     }
 

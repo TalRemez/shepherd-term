@@ -204,17 +204,12 @@ public class ShepherdInstanceTests
     // ── Default paths are unchanged ─────────────────────────────
 
     [Fact]
-    public void DefaultPaths_WithoutShepherdTermHome_StayUnderLocalAppDataShepherdTerm()
+    public void DefaultPaths_AreTheFixedNamesInsideTheHome()
     {
-        // The test process itself is the default instance unless someone runs the tests inside a
-        // separate one; then this check doesn't apply.
-        if (Environment.GetEnvironmentVariable("STERM_HOME") is { Length: > 0 }
-            || Environment.GetEnvironmentVariable("STERM_INSTANCE") is { Length: > 0 })
-            return;
-
-        var root = Path.Combine(LocalAppData, "ShepherdTerm");
-        ShepherdInstance.Current.Should().Be(new ShepherdInstance(null, root));
-        ShepherdPaths.Home.Should().Be(root);
+        // The test process runs with a temp home (TestDataHome), never %LOCALAPPDATA%\ShepherdTerm;
+        // the default home itself is pinned by Resolve_NothingSet_IsTheDefaultInstance.
+        ShepherdInstance.DefaultHome.Should().Be(Path.Combine(LocalAppData, "ShepherdTerm"));
+        var root = ShepherdPaths.Home;
         SettingsService.DefaultPath.Should().Be(Path.Combine(root, "settings.json"));
         SessionPersistenceService.DefaultStatePath.Should().Be(Path.Combine(root, "session.json"));
         LayoutPresetStore.DefaultDirectory.Should().Be(Path.Combine(root, "layouts"));

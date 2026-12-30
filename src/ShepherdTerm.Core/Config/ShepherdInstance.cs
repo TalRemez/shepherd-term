@@ -209,7 +209,8 @@ public static class ShepherdPaths
 
     /// <summary>
     /// First run after the rename: copies the cmux-era data folder into <see cref="Home"/> when
-    /// <see cref="Home"/> doesn't exist yet (<see cref="LegacyDataMigration"/>). Cheap when there's
+    /// <see cref="Home"/> doesn't exist yet or holds only logs (no migration marker, no settings,
+    /// session, layouts or pane agents; <see cref="LegacyDataMigration.NeedsMigration"/>). Cheap when there's
     /// nothing to do; the app, the daemon and the CLI call it before they touch the data folder.
     /// Never throws.
     /// </summary>

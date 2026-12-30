@@ -113,6 +113,108 @@ public sealed class LegacyCmuxCompatTests : IDisposable
         File.Exists(Path.Combine(_home, "session.json")).Should().BeFalse();
     }
 
+    private void WriteHome(string relative, string content)
+    {
+        var path = Path.Combine(_home, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
+    }
+
+    [Fact]
+    public void Migrate_NewFolderHoldsOnlyLogs_MigratesAndKeepsTheLogs()
+    {
+        // The real upgrade that was skipped: a test run (or an early start) had written a debug log,
+        // logs and an agent folder into the new home before the first real start.
+        SeedLegacyFolder();
+        WriteHome("daemon-debug.log", "[TerminalSession:ui-test] First DaemonWrite");
+        WriteHome(@"logs\restore.log", "new log");
+        Directory.CreateDirectory(Path.Combine(_home, "agent"));
+        var legacyBefore = Directory.GetFiles(_legacy, "*", SearchOption.AllDirectories)
+            .ToDictionary(f => f, File.ReadAllText);
+
+        var result = LegacyDataMigration.Migrate(_legacy, _home);
+
+        result.Outcome.Should().Be(LegacyMigrationOutcome.Migrated);
+        File.ReadAllText(Path.Combine(_home, "settings.json")).Should().Contain("\"fontSize\": 15");
+        File.Exists(Path.Combine(_home, "session.json")).Should().BeTrue();
+        File.Exists(Path.Combine(_home, "pane-agents.json")).Should().BeTrue();
+        File.Exists(Path.Combine(_home, "layouts", "3 agents.json")).Should().BeTrue();
+        File.Exists(Path.Combine(_home, "agent", "conversations.json")).Should().BeTrue();
+        File.ReadAllText(Path.Combine(_home, "sterm.env")).Should().Contain("CMUX_TEAMS_WEBHOOK_URL=");
+        File.Exists(Path.Combine(_home, LegacyDataMigration.MarkerFileName)).Should().BeTrue();
+
+        // The new folder's own logs are untouched; the old logs are not copied over them.
+        File.ReadAllText(Path.Combine(_home, "daemon-debug.log")).Should().Contain("ui-test");
+        File.ReadAllText(Path.Combine(_home, "logs", "restore.log")).Should().Be("new log");
+        Directory.GetFiles(Path.Combine(_home, "logs"), "*", SearchOption.AllDirectories).Should().HaveCount(1);
+
+        // No staging folder left behind; the old folder is exactly as it was.
+        Directory.GetDirectories(_root).Select(Path.GetFileName).Should().BeEquivalentTo(["cmux", "ShepherdTerm"]);
+        Directory.GetFiles(_legacy, "*", SearchOption.AllDirectories).ToDictionary(f => f, File.ReadAllText)
+            .Should().Equal(legacyBefore);
+
+        LegacyDataMigration.Migrate(_legacy, _home).Outcome.Should().Be(LegacyMigrationOutcome.NothingToDo);
+    }
+
+    [Fact]
+    public void Migrate_NewFolderWithLogsAndOtherFiles_NeverReplacesAnExistingFile()
+    {
+        SeedLegacyFolder();
+        WriteHome("daemon-debug.log", "noise");
+        WriteHome(@"agent\conversations.json", "[\"new\"]");
+
+        LegacyDataMigration.Migrate(_legacy, _home).Outcome.Should().Be(LegacyMigrationOutcome.Migrated);
+
+        File.ReadAllText(Path.Combine(_home, "agent", "conversations.json")).Should().Be("[\"new\"]");
+        File.Exists(Path.Combine(_home, "settings.json")).Should().BeTrue();
+        File.ReadAllText(Path.Combine(_home, LegacyDataMigration.MarkerFileName)).Should().Contain(Path.Combine("agent", "conversations.json"));
+    }
+
+    [Theory]
+    [InlineData("settings.json")]
+    [InlineData("session.json")]
+    [InlineData("pane-agents.json")]
+    [InlineData(@"layouts\mine.json")]
+    public void Migrate_NewFolderHasUserState_IsNotTouched(string stateItem)
+    {
+        SeedLegacyFolder();
+        WriteHome("daemon-debug.log", "noise");
+        WriteHome(stateItem, "mine");
+        var before = Directory.GetFiles(_home, "*", SearchOption.AllDirectories).ToDictionary(f => f, File.ReadAllText);
+
+        LegacyDataMigration.Migrate(_legacy, _home).Outcome.Should().Be(LegacyMigrationOutcome.NothingToDo);
+
+        Directory.GetFiles(_home, "*", SearchOption.AllDirectories).ToDictionary(f => f, File.ReadAllText)
+            .Should().Equal(before);
+        Directory.GetDirectories(_root).Select(Path.GetFileName).Should().BeEquivalentTo(["cmux", "ShepherdTerm"]);
+    }
+
+    [Fact]
+    public void Migrate_NewFolderHasTheMarker_IsNotTouched()
+    {
+        // Migrated before, then the user deleted settings/session: never migrate a second time.
+        SeedLegacyFolder();
+        WriteHome(LegacyDataMigration.MarkerFileName, "done");
+        WriteHome("daemon-debug.log", "noise");
+        var before = Directory.GetFiles(_home, "*", SearchOption.AllDirectories).ToDictionary(f => f, File.ReadAllText);
+
+        LegacyDataMigration.Migrate(_legacy, _home).Outcome.Should().Be(LegacyMigrationOutcome.NothingToDo);
+
+        Directory.GetFiles(_home, "*", SearchOption.AllDirectories).ToDictionary(f => f, File.ReadAllText)
+            .Should().Equal(before);
+    }
+
+    [Fact]
+    public void NeedsMigration_MissingOrLogsOnlyFolder_IsTrue_UserStateOrMarker_IsFalse()
+    {
+        LegacyDataMigration.NeedsMigration(_home).Should().BeTrue();
+        WriteHome("daemon-debug.log", "noise");
+        Directory.CreateDirectory(Path.Combine(_home, "logs"));
+        LegacyDataMigration.NeedsMigration(_home).Should().BeTrue();
+        Directory.CreateDirectory(Path.Combine(_home, "layouts"));
+        LegacyDataMigration.NeedsMigration(_home).Should().BeFalse();
+    }
+
     [Fact]
     public void Migrate_NoOldFolder_DoesNothingAndCreatesNothing()
     {
