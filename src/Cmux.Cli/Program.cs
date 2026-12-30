@@ -98,6 +98,7 @@ public static class Program
         if (parsed.TryGetValue("menu", out var menu) && !string.IsNullOrWhiteSpace(menu) && menu != "true")
             cmdArgs["menu"] = menu;
         if (ask) cmdArgs["ask"] = "true";
+        else ApplyUpdateArgs(parsed, cmdArgs);
 
         AddEnv(cmdArgs, "paneId", environment(Cmux.Core.Terminal.CmuxPaneEnvironment.PaneIdVariable));
         AddEnv(cmdArgs, "surfaceId", environment(Cmux.Core.Terminal.CmuxPaneEnvironment.SurfaceIdVariable));
@@ -194,6 +195,21 @@ public static class Program
         return 0;
     }
 
+    /// <summary>
+    /// <c>cmux notify --update "&lt;text&gt;"</c>: an update that doesn't wait for a reply. The text is
+    /// the body (unless <c>--body</c> is given); the title defaults to "Update".
+    /// </summary>
+    private static void ApplyUpdateArgs(Dictionary<string, string> parsed, Dictionary<string, string> cmdArgs)
+    {
+        if (!parsed.TryGetValue("update", out var update))
+            return;
+        cmdArgs["update"] = "true";
+        if (update != "true" && !parsed.ContainsKey("body") && !parsed.ContainsKey("_arg1"))
+            cmdArgs["body"] = update;
+        if (!parsed.ContainsKey("title") && !parsed.ContainsKey("_arg0"))
+            cmdArgs["title"] = "Update";
+    }
+
     private static Dictionary<string, string> ParseArgs(string[] args)
     {
         var result = new Dictionary<string, string>();
@@ -264,6 +280,11 @@ public static class Program
                 --subtitle <text>   Notification subtitle
                 --options <a,b,c>   Expected answers, shown as a hint on the Teams card
                 --menu <a,b,c>      Numbered menu "1) a  2) b", shown as a hint on the Teams card
+                --update <text>     An update that doesn't wait for a reply (e.g. "tests passed,
+                                    starting the build"). The Teams card has an optional reply
+                                    box; a reply is typed into this pane. No "still waiting"
+                                    cards; rate limited like notifications. Title: "Update"
+                                    unless --title is given.
 
               ask                   Ask a question that can be answered from Teams
                 --title <text>      Question title (e.g. the agent name)

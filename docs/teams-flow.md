@@ -40,6 +40,29 @@ Every POST has the same shape. Old "Send webhook alerts" flows read `attachments
 - `recipient` is your Teams sign-in. Using it means the flow has no hardcoded address, so one exported flow works for everyone.
 - `questionId` is only present for questions. It is random, used once, and names the answer file.
 
+### Card kinds (no flow changes needed)
+
+Everything answerable is sent as `kind: "question"`, so the flow above handles all of them the same way: post the card, wait for one response, save it as `<questionId>.json`.
+
+| Card | `kind` | Card content | Submitted `data` |
+|---|---|---|---|
+| Question (`cmux ask`, pane notifications with two-way replies) | `question` | the question, a hint, text box `answer` (*Type your answer…*), **Send** | `questionId`, `action: "text"`, `answer` |
+| Update (`cmux notify --update`, OSC `[update] …`) | `question` (`notify` when not tied to a pane) | *ℹ <pane>: <title>*, the text, text box `answer` (*Reply (optional)…*), **Send to agent** | `questionId`, `action: "text"`, `answer` |
+| 💬 Message an agent | `question` | dropdown `pane` (`Input.ChoiceSet`, choices *workspace / pane title*, values are random per-card tokens), text box `answer`, **Send** | `questionId`, `action: "text"`, `answer`, `pane` |
+| Notification, notices (*… had already finished*) | `notify` | title, text, source line | (not answerable) |
+
+All cards are Adaptive Card **1.4**. The flow merges every input into `data` next to the button's own data, so a *Message an agent* answer looks like:
+
+```json
+{"responder":{"userPrincipalName":"you@company.com"},"submitActionId":"Send","data":{"questionId":"q3…","action":"text","answer":"run the tests again","pane":"k7m2x4abqd"}}
+```
+
+`pane` is a token only that card maps to a pane; cmux never puts pane ids on a card. An unknown token, a missing one, a pane that has closed, or a pane at a shell prompt means nothing is typed.
+
+**Lifetime.** Every answerable card can be answered until it expires: **Settings → Notifications → Question lifetime**, default 24 h, at most 720 h (30 days, how long *Post adaptive card and wait for a response* can wait). Older cards keep working after newer ones were sent, as long as their pane is still open.
+
+**The "Message an agent" card.** cmux keeps one live card. It posts a fresh one right after the live card was used (any submission: the card is spent either way), when it expired, and when panes opened or closed (at most every 5 minutes, and only if the set of panes changed). The live card id is kept in `teams-ask-state.json`, so restarting cmux doesn't post another one. A replaced card is marked superseded and still works. `teams-inbound.log` shows `MESSAGECARD posted q=… reason=<none|used|expired|panes changed> panes=N` and `MESSAGECARD failed …`.
+
 When you tap **Send**, the flow saves the card submission, for example:
 
 ```json
@@ -189,4 +212,6 @@ The exported package contains the flow definition only: no URL, no passwords and
 | Answer rejected: `responder is not my account` | You answered from a different account than the one set in **Recipient** (or the one learned from your first answer). |
 | The agent is still waiting after your answer | A *still waiting* card should follow within a few seconds. If it doesn't, `teams-inbound.log` has a `FOLLOWUP skipped reason=…` line (`moved on` means the pane printed a new line). |
 | Answer rejected: `agent finished` (you got *"… had already finished; your answer … was not typed"*) | The pane was back at a shell prompt when the answer arrived (the agent exited, e.g. a stray Enter answered its last question), so cmux didn't type the answer into the shell. Agents with single-key menus should use `cmux ask --menu`. |
-| Answer rejected: `expired` / `already answered` / `pane no longer exists` | Questions can be answered once, within the question lifetime (default 24 h), while the pane is still open. The rejected file is in `answers\rejected` with a `.reason.txt`. |
+| Answer rejected: `expired` / `already answered` / `pane no longer exists` | Questions can be answered once, within the question lifetime (default 24 h, up to 30 days), while the pane is still open. The rejected file is in `answers\rejected` with a `.reason.txt`. |
+| *Message an agent*: `no agent running` / `unknown pane choice` / `no pane chosen` / `empty message` | The chosen pane was at a shell prompt (nothing is typed there; you got a notice), the dropdown value wasn't one this card offered, no pane was picked, or the text box was empty. A fresh card follows either way. |
+| No *Message an agent* card | **Settings → Notifications → Keep a "Message an agent" card in Teams** must be on, Teams set up (Flow URL, answers folder) and at least one pane open. Look for `MESSAGECARD` lines in `teams-inbound.log`. |

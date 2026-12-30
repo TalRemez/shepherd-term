@@ -36,6 +36,8 @@ public sealed class TeamsAskService : IDisposable
     }
 
     public TeamsQuestionStore Store { get; }
+    /// <summary>The options right now (read per call).</summary>
+    public TeamsAskOptions CurrentOptions => _options();
     public TeamsAskLog Log { get; }
     public TeamsAnswerProcessor Processor { get; }
     /// <summary>"Still waiting" cards after an answer didn't get the agent moving.</summary>
@@ -104,7 +106,7 @@ public sealed class TeamsAskService : IDisposable
     /// </summary>
     public TeamsQuestion? IssueQuestion(
         TeamsPaneRef? pane, string? workspaceName, string? paneTitle,
-        TeamsPaneSnapshot? issuedState = null, int? menuCount = null)
+        TeamsPaneSnapshot? issuedState = null, int? menuCount = null, string? kind = null)
     {
         var options = _options();
         if (pane == null || string.IsNullOrEmpty(pane.PaneId) || !options.Enabled || options.AnswersFolder == null)
@@ -116,8 +118,22 @@ public sealed class TeamsAskService : IDisposable
             return null;
         }
         issuedState ??= Snapshot(pane);
-        var question = Store.Issue(pane, workspaceName, paneTitle, options.QuestionLifetime, issuedState: issuedState, menuCount: menuCount);
-        Log.Write($"ISSUED q={question.Id[..6]}… pane={pane.PaneId}");
+        var question = Store.Issue(pane, workspaceName, paneTitle, options.QuestionLifetime, issuedState: issuedState, menuCount: menuCount, kind: kind);
+        Log.Write($"ISSUED{(kind != null ? " " + kind : "")} q={question.Id[..6]}… pane={pane.PaneId}");
+        return question;
+    }
+
+    /// <summary>
+    /// A "Message an agent" card offering <paramref name="choices"/> (pane-less: the answer names
+    /// the pane through a token), or null when answers can't come back.
+    /// </summary>
+    public TeamsQuestion? IssueMessageCard(IReadOnlyList<TeamsPaneChoice> choices)
+    {
+        var options = _options();
+        if (!options.Enabled || options.AnswersFolder == null || choices.Count == 0)
+            return null;
+        var question = Store.Issue(null, null, "Message an agent", options.QuestionLifetime, kind: TeamsQuestionKind.Message, choices: choices);
+        Log.Write($"ISSUED message q={question.Id[..6]}… panes={choices.Count}");
         return question;
     }
 
@@ -129,6 +145,13 @@ public sealed class TeamsAskService : IDisposable
     {
         if (string.IsNullOrEmpty(notification.PaneId))
             return null;
+        if (notification.IsUpdate)
+        {
+            // Nobody waits on an update: not remembered, so no "still waiting" follow-ups.
+            return IssueQuestion(
+                new TeamsPaneRef(notification.WorkspaceId, notification.SurfaceId, notification.PaneId),
+                context.WorkspaceName, context.PaneTitle, kind: TeamsQuestionKind.Update)?.Id;
+        }
         // A follow-up keeps the original question's baseline: if the agent exited since then, an
         // answer to the follow-up must not reach the shell either.
         var question = IssueQuestion(

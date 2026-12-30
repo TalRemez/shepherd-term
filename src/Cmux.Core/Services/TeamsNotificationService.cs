@@ -41,7 +41,7 @@ public sealed record TeamsNotificationOptions
         TwoWay = settings.TeamsTwoWayReplies,
         Recipient = settings.TeamsNotificationsEnabled ? recipientProvider?.Invoke() : null,
         QuestionIdleSeconds = Math.Clamp(settings.TeamsQuestionIdleSeconds, 5, 86_400),
-        QuestionLifetime = TimeSpan.FromHours(Math.Clamp(settings.TeamsQuestionLifetimeHours, 1, 24 * 14)),
+        QuestionLifetime = TeamsAskOptions.LifetimeFromHours(settings.TeamsQuestionLifetimeHours),
         Away = settings.TeamsAway,
     };
 }
@@ -78,6 +78,8 @@ public sealed record TeamsSendResult(bool Success, int? StatusCode, string Messa
 public sealed record TeamsDispatchResult(TeamsDispatchOutcome Outcome, TeamsSendResult? Send = null, string? QuestionId = null)
 {
     public bool IsQuestion => QuestionId != null;
+    /// <summary>Sent (or skipped) as an update card (<see cref="TerminalNotification.IsUpdate"/>).</summary>
+    public bool IsUpdate { get; init; }
     /// <summary>Set when dispatch threw ("ExceptionType: message", redacted); Outcome is then Failed.</summary>
     public string? Error { get; init; }
 }
@@ -263,7 +265,8 @@ public sealed partial class TeamsNotificationService
         try
         {
             var outcome = result.Error != null ? "Error" : result.Outcome.ToString();
-            var line = $"DISPATCH outcome={outcome} kind={(result.IsQuestion ? "question" : "notify")} pane={LogPane(notification.PaneId)} src={notification.Source}";
+            var kind = result.IsUpdate ? "update" : result.IsQuestion ? "question" : "notify";
+            var line = $"DISPATCH outcome={outcome} kind={kind} pane={LogPane(notification.PaneId)} src={notification.Source}";
             if (result.QuestionId != null)
                 line += $" q={result.QuestionId[..Math.Min(6, result.QuestionId.Length)]}…";
             if (result.Send?.StatusCode is { } status)
@@ -294,6 +297,9 @@ public sealed partial class TeamsNotificationService
             var options = _optionsProvider();
             if (!options.Enabled)
                 return new(TeamsDispatchOutcome.Disabled);
+
+            if (notification.IsUpdate)
+                return await DispatchUpdateAsync(notification, context, options, cancellationToken).ConfigureAwait(false);
 
             // While cmux is focused, plain notifications are dropped but questions are only deferred:
             // an agent waiting for input must reach the user once they switch away or walk off.
@@ -340,31 +346,8 @@ public sealed partial class TeamsNotificationService
                 return new(sent.Success ? TeamsDispatchOutcome.Sent : TeamsDispatchOutcome.Failed, sent, questionId);
             }
 
-            var key = notification.PaneId ?? notification.SurfaceId ?? notification.WorkspaceId ?? "";
-            if (string.IsNullOrEmpty(key))
-                key = notification.WorkspaceId ?? "";
-
-            int suppressed;
-            lock (_lock)
-            {
-                var now = _utcNow();
-                if (!_rateState.TryGetValue(key, out var state))
-                {
-                    state = new PaneRateState { LastSent = DateTimeOffset.MinValue };
-                    _rateState[key] = state;
-                }
-
-                var interval = TimeSpan.FromSeconds(options.MinIntervalSeconds);
-                if (options.MinIntervalSeconds > 0 && state.LastSent != DateTimeOffset.MinValue && now - state.LastSent < interval)
-                {
-                    state.Suppressed++;
-                    return new(TeamsDispatchOutcome.Suppressed);
-                }
-
-                suppressed = state.Suppressed;
-                state.Suppressed = 0;
-                state.LastSent = now;
-            }
+            if (!TryTakeRateSlot(RateKey(notification), options, out var suppressed))
+                return new(TeamsDispatchOutcome.Suppressed);
 
             var json = TeamsCardBuilder.BuildJson(notification, context, options.IncludeWorkingDirectory, suppressed, options.Recipient);
             var result = await PostWithRetryAsync(options.WebhookUrl!.Trim(), json, cancellationToken).ConfigureAwait(false);
@@ -375,6 +358,86 @@ public sealed partial class TeamsNotificationService
             var message = $"Last error: {ex.GetType().Name}";
             SetStatus(message);
             return new(TeamsDispatchOutcome.Failed, new TeamsSendResult(false, null, message, 0)) { Error = DescribeError(ex) };
+        }
+    }
+
+    /// <summary>
+    /// An update: nobody is waiting, so it follows the plain-notification rules (dropped while cmux
+    /// is focused unless Away, agent filter, per-pane rate limit with bursts collapsed) and is never
+    /// deferred. If it is sent and belongs to a pane, it carries a question id so the user can reply
+    /// (the reply is typed into the pane), but it never gets "still waiting" follow-ups.
+    /// </summary>
+    private async Task<TeamsDispatchResult> DispatchUpdateAsync(
+        TerminalNotification notification,
+        TeamsNotificationContext context,
+        TeamsNotificationOptions options,
+        CancellationToken cancellationToken)
+    {
+        if (options.OnlyWhenInactive && context.IsAppActive && !options.Away)
+            return new(TeamsDispatchOutcome.SkippedAppActive) { IsUpdate = true };
+        if (options.OnlyAgentNotifications && !context.IsAgent)
+            return new(TeamsDispatchOutcome.SkippedNotAgent) { IsUpdate = true };
+        if (!ValidateWebhookUrl(options.WebhookUrl, out var urlError))
+        {
+            SetStatus($"Last error: {urlError}");
+            return new(string.IsNullOrWhiteSpace(options.WebhookUrl)
+                ? TeamsDispatchOutcome.NoWebhookUrl
+                : TeamsDispatchOutcome.InvalidWebhookUrl) { IsUpdate = true };
+        }
+
+        // Own rate-limit slot: an update burst must not eat the pane's plain notifications (or vice versa).
+        if (!TryTakeRateSlot("update|" + RateKey(notification), options, out var suppressed))
+            return new(TeamsDispatchOutcome.Suppressed) { IsUpdate = true };
+
+        // Issued only once the update is really going out (suppressed ones would never be answered).
+        string? questionId = null;
+        if (!string.IsNullOrEmpty(notification.PaneId))
+        {
+            try { questionId = QuestionProvider?.Invoke(notification, context); }
+            catch (Exception ex)
+            {
+                Log?.Write($"ERROR question provider pane={LogPane(notification.PaneId)}: {DescribeError(ex)}");
+            }
+        }
+
+        var json = TeamsCardBuilder.BuildUpdateJson(notification, context, questionId, options.IncludeWorkingDirectory, suppressed, options.Recipient);
+        var sent = await PostWithRetryAsync(options.WebhookUrl!.Trim(), json, cancellationToken).ConfigureAwait(false);
+        return new(sent.Success ? TeamsDispatchOutcome.Sent : TeamsDispatchOutcome.Failed, sent, questionId) { IsUpdate = true };
+    }
+
+    private static string RateKey(TerminalNotification notification)
+    {
+        var key = notification.PaneId ?? notification.SurfaceId ?? notification.WorkspaceId ?? "";
+        return string.IsNullOrEmpty(key) ? notification.WorkspaceId ?? "" : key;
+    }
+
+    /// <summary>
+    /// Per-key rate limit: false (and the burst counter goes up) while the last send is younger than
+    /// the minimum interval; else takes the slot and returns how many were collapsed since.
+    /// </summary>
+    private bool TryTakeRateSlot(string key, TeamsNotificationOptions options, out int suppressed)
+    {
+        lock (_lock)
+        {
+            var now = _utcNow();
+            if (!_rateState.TryGetValue(key, out var state))
+            {
+                state = new PaneRateState { LastSent = DateTimeOffset.MinValue };
+                _rateState[key] = state;
+            }
+
+            var interval = TimeSpan.FromSeconds(options.MinIntervalSeconds);
+            if (options.MinIntervalSeconds > 0 && state.LastSent != DateTimeOffset.MinValue && now - state.LastSent < interval)
+            {
+                state.Suppressed++;
+                suppressed = 0;
+                return false;
+            }
+
+            suppressed = state.Suppressed;
+            state.Suppressed = 0;
+            state.LastSent = now;
+            return true;
         }
     }
 

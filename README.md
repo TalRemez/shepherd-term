@@ -116,6 +116,7 @@ The CLI talks to the running app over a named pipe (`\\.\pipe\cmux`).
 
 ```powershell
 cmux notify --title "Claude Code" --body "Waiting for input"
+cmux notify --update "Tests passed, starting the build" [--title "Claude Code"]   # an update: no reply needed (optional reply box in Teams)
 cmux ask --title "Claude Code" --body "Deploy now?" --options "Yes,No"   # answerable from Teams; card hint: "Reply with one of: Yes · No"
 cmux ask --title "Claude Code" --body "Allow edit?" --menu "Yes,Yes always,No"   # card hint: "Reply with the number: 1) Yes  2) Yes always  3) No"
 cmux workspace list
@@ -224,13 +225,36 @@ If the pane prints no new line within **Still waiting after** seconds (default 8
 
 - With **Two-way replies** on (the default), every notification raised from a pane becomes an answerable card. That covers OSC 9/99/777 output and `cmux notify` run inside a cmux pane. cmux sets `CMUX_PANE_ID`, `CMUX_SURFACE_ID` and `CMUX_WORKSPACE_ID` in every shell it starts, so a Claude Code hook knows its pane. Other notifications are plain cards.
 - `cmux ask --title T --body B [--options "a,b,c" | --menu "a,b,c"]` is always a question, even with two-way replies off. `--options` / `--menu` (also on `cmux notify`) list the expected answers on the card, see [Answering a card](#answering-a-card).
-- Each question is its own card. Several agents, and several questions from one pane, can be open at once. An older card still works after the pane asked again, as long as it hasn't been answered or expired.
+- Each question is its own card. Several agents, and several questions from one pane, can be open at once. **Any unanswered card stays usable until it expires** (**Question lifetime**, default 24 h, up to 720 h = 30 days, the flow's wait limit): an older card still works after the pane asked again, as long as its pane is still open.
 
-Other settings: **Only when cmux isn't focused** (default on: plain notifications raised while cmux is focused are skipped; questions wait instead and are sent when the cmux window loses focus or is minimized, or after **Idle before sending** seconds without keyboard/mouse input on the PC, default 60. Typing into the pane first cancels its waiting questions, since you answered locally; the status bar shows *Teams ⇄ (2 waiting)* meanwhile; **Away** overrides it), **Only agent notifications**, **Min interval** (bursts of plain notifications from one pane are collapsed; questions are never rate limited), **Include working directory**, **Answers folder** (default `%OneDriveCommercial%\cmux\answers`, else `%OneDrive%\cmux\answers`), **Question lifetime** (default 24 h), **Still waiting after** (default 8 s, 0 = no follow-up cards) and **Recipient** (your Teams sign-in; empty = your Windows sign-in). After an answer is delivered, the status bar briefly shows *Answered from Teams → pane*.
+### Updates
+
+An update tells you what an agent is doing without waiting for an answer, e.g. *"tests passed, starting the build"*:
+
+```powershell
+cmux notify --update "Tests passed, starting the build" --title "Claude Code"
+```
+
+From an OSC notification, start the title or the text with `[update]` (e.g. `ESC ] 777;notify;[update] Claude Code;Tests passed BEL`, or `ESC ] 9;[update] Tests passed BEL`); the marker is removed.
+
+- The card is titled *ℹ <pane>: <title>* and has an optional reply box (*Reply (optional)…*) and **Send to agent**. A reply is typed into that pane, then Enter (Claude Code accepts typed messages while it works). An empty reply types nothing. The usual rules apply: sanitized text, at most one reply per card, nothing typed if the pane is back at a shell prompt (you get a notice instead).
+- Updates follow the rules for plain notifications: skipped while cmux is focused (unless **Away** is on), never queued, and rate limited per pane by **Min interval** (bursts collapse into *"+N more updates…"*).
+- No *still waiting* cards, and an update doesn't mark the pane as needing input.
+
+### Message an agent
+
+Start a conversation from Teams instead of only answering. cmux keeps **one** *💬 Message an agent* card in your Teams chat: pick a pane from the dropdown (*workspace / pane title*), type a message, **Send**. cmux types it into that pane, then Enter.
+
+- A card takes one response, so cmux posts a fresh card right after you use it. It also replaces the card when panes open or close, at most once every 5 minutes, and when it expires. If the card wasn't used and the list of panes is the same, nothing is posted. Replaced cards still work while they haven't expired and the pane you pick is still open.
+- The dropdown values are random per-card tokens, never pane ids. The usual security model applies (the card id is the capability, the responder must match, at most once), and the pane you pick must still exist.
+- Nothing is typed into a pane that is at a shell prompt (no program running in it): you get *"<pane> is at a shell prompt (no agent running); your message … was not typed."* instead. A pane that was closed gets *"… is no longer open"*.
+- On by default once Teams is set up: **Settings → Notifications → Keep a "Message an agent" card in Teams**. The first card is sent at startup or when you turn it on.
+
+Other settings: **Only when cmux isn't focused** (default on: plain notifications raised while cmux is focused are skipped; questions wait instead and are sent when the cmux window loses focus or is minimized, or after **Idle before sending** seconds without keyboard/mouse input on the PC, default 60. Typing into the pane first cancels its waiting questions, since you answered locally; the status bar shows *Teams ⇄ (2 waiting)* meanwhile; **Away** overrides it), **Only agent notifications**, **Min interval** (bursts of plain notifications, and of updates, from one pane are collapsed; questions are never rate limited), **Include working directory**, **Answers folder** (default `%OneDriveCommercial%\cmux\answers`, else `%OneDrive%\cmux\answers`), **Question lifetime** (default 24 h, up to 720 h), **Message an agent** (default on), **Still waiting after** (default 8 s, 0 = no follow-up cards) and **Recipient** (your Teams sign-in; empty = your Windows sign-in). After an answer is delivered, the status bar briefly shows *Answered from Teams → pane*.
 
 ### Security model
 
-- **The question id is the capability.** Each question card carries a random 128-bit id. An answer file is acted on only if its name and its `data.questionId` match an **outstanding** question this cmux issued, it is the **first** answer to it (at most once, also across restarts), it hasn't **expired**, and the **pane still exists**.
+- **The question id is the capability.** Each answerable card (question, update, *Message an agent*) carries a random 128-bit id. An answer file is acted on only if its name and its `data.questionId` match an **outstanding** card this cmux issued, it is the **first** answer to it (at most once, also across restarts), it hasn't **expired**, and the **pane still exists**. On a *Message an agent* card the chosen pane is a random token that only that card maps to a pane.
 - **Responder check (soft):** if the answer names a responder (`userPrincipalName`) and cmux knows your account (the **Recipient** setting, or learned from your first valid answer), they must match. It is skipped when either side is unknown.
 - Answers are only ever **typed** into the pane as input: control characters are removed, line breaks become spaces, and Enter is sent separately. An answer arriving after the pane went back to a shell prompt is not typed (rejected as `agent finished`, see above). Key buttons can only press whitelisted keys; option buttons type their (sanitized) label like a typed answer. cmux never runs anything itself, but whatever you send reaches the agent or shell in that pane exactly as if you typed it.
 - Rejected answers move to `answers\rejected` with a `.reason.txt`; handled ones to `answers\processed` (the newest 200 of each are kept). Every decision is logged to `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` without the answer text, the URL or full question ids.

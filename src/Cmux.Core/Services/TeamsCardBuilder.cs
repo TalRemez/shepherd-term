@@ -37,6 +37,18 @@ public static partial class TeamsCardBuilder
     /// <summary>Placeholder of the card's text input.</summary>
     public const string AnswerPlaceholder = "Type your answer…";
 
+    /// <summary>Update cards: the agent isn't waiting, a reply is optional.</summary>
+    public const string UpdateTitlePrefix = "ℹ";
+    public const string UpdatePlaceholder = "Reply (optional)…";
+    public const string UpdateSendTitle = "Send to agent";
+
+    /// <summary>"Message an agent" card.</summary>
+    public const string MessageCardTitle = "💬 Message an agent";
+    public const string MessagePlaceholder = "Message…";
+    /// <summary>Id of the message card's pane dropdown; the flow merges its value (a token) into the data as <c>pane</c>.</summary>
+    public const string PaneInputId = "pane";
+    public const int MaxChoiceLabelLength = 80;
+
     private static readonly JsonSerializerOptions CompactJson = new() { WriteIndented = false };
 
     /// <summary>
@@ -124,6 +136,132 @@ public static partial class TeamsCardBuilder
         return Envelope(CreateCard(body, title), KindQuestion, questionId, title, PlainText(notification.Body), recipient);
     }
 
+    /// <summary>
+    /// An update (<c>cmux notify --update</c>): "ℹ &lt;pane&gt;: &lt;title&gt;", the text, and (when
+    /// <paramref name="questionId"/> is set, i.e. replies can come back) an optional reply box with
+    /// "Send to agent". Sent as <c>kind = question</c> so the flow can take the reply; without a
+    /// question id it is a plain <c>notify</c> card.
+    /// </summary>
+    public static JsonObject BuildUpdate(
+        TerminalNotification notification,
+        TeamsNotificationContext context,
+        string? questionId,
+        bool includeWorkingDirectory,
+        int suppressedCount,
+        string? recipient = null)
+    {
+        var body = new JsonArray();
+        var title = UpdateCardTitle(notification, context);
+        body.Add(TextBlock(title, weight: "Bolder", size: "Medium"));
+
+        var subtitle = Clean(notification.Subtitle, MaxFieldLength);
+        if (!string.IsNullOrWhiteSpace(subtitle))
+            body.Add(TextBlock(subtitle, isSubtle: true));
+
+        var text = Clean(notification.Body, MaxBodyLength);
+        if (!string.IsNullOrWhiteSpace(text))
+            body.Add(TextBlock(ToMarkdownParagraphs(text)));
+
+        if (suppressedCount > 0)
+        {
+            var noun = suppressedCount == 1 ? "update" : "updates";
+            body.Add(TextBlock($"+{suppressedCount} more {noun} from this pane collapsed since the last message", isSubtle: true, size: "Small"));
+        }
+
+        body.Add(TextBlock(BuildSourceLine(context, notification.Timestamp), isSubtle: true, size: "Small", spacing: "Medium"));
+        if (includeWorkingDirectory)
+        {
+            var cwd = Clean(context.WorkingDirectory, MaxFieldLength);
+            if (!string.IsNullOrWhiteSpace(cwd))
+                body.Add(TextBlock(cwd, isSubtle: true, size: "Small", monospace: true));
+        }
+
+        if (questionId == null)
+            return Envelope(CreateCard(body, title), KindNotify, null, title, PlainText(notification.Body), recipient);
+        AddAnswerControls(body, questionId, UpdatePlaceholder, UpdateSendTitle);
+        return Envelope(CreateCard(body, title), KindQuestion, questionId, title, PlainText(notification.Body), recipient);
+    }
+
+    public static string BuildUpdateJson(
+        TerminalNotification notification,
+        TeamsNotificationContext context,
+        string? questionId,
+        bool includeWorkingDirectory,
+        int suppressedCount,
+        string? recipient = null) =>
+        BuildUpdate(notification, context, questionId, includeWorkingDirectory, suppressedCount, recipient).ToJsonString(CompactJson);
+
+    /// <summary>"ℹ Claude A: Tests passed" (pane title, else workspace name; title "Update" if empty).</summary>
+    public static string UpdateCardTitle(TerminalNotification notification, TeamsNotificationContext context)
+    {
+        var pane = Clean(!string.IsNullOrWhiteSpace(context.PaneTitle) ? context.PaneTitle : context.WorkspaceName, MaxFieldLength);
+        var title = Clean(notification.Title, MaxTitleLength);
+        if (string.IsNullOrWhiteSpace(title))
+            title = "Update";
+        return string.IsNullOrWhiteSpace(pane) ? $"{UpdateTitlePrefix} {title}" : $"{UpdateTitlePrefix} {pane}: {title}";
+    }
+
+    /// <summary>
+    /// The "Message an agent" card: a dropdown (<c>Input.ChoiceSet</c> <c>pane</c>) of open panes as
+    /// "workspace / pane title" whose values are opaque per-card tokens (never pane ids), a text
+    /// box (<c>answer</c>) and one Send button submitting <c>{questionId, action = "text"}</c>.
+    /// Sent as <c>kind = question</c>: the flow posts it and waits for one response like any question.
+    /// </summary>
+    public static JsonObject BuildMessageCard(string questionId, IReadOnlyList<TeamsPaneChoice> choices, DateTime timestamp, string? recipient = null)
+    {
+        var items = new JsonArray();
+        foreach (var c in choices)
+        {
+            items.Add(new JsonObject
+            {
+                ["title"] = ChoiceLabel(c.Label),
+                ["value"] = c.Token,
+            });
+        }
+
+        var body = new JsonArray
+        {
+            TextBlock(MessageCardTitle, weight: "Bolder", size: "Medium"),
+            TextBlock("Pick a pane and type a message: cmux types it into that pane, then Enter. A fresh card follows after you send.",
+                isSubtle: true, size: "Small"),
+            new JsonObject
+            {
+                ["type"] = "Input.ChoiceSet",
+                ["id"] = PaneInputId,
+                ["style"] = "compact",
+                ["isMultiSelect"] = false,
+                ["placeholder"] = "Choose a pane",
+                ["isRequired"] = true,
+                ["errorMessage"] = "Choose a pane",
+                ["choices"] = items,
+                ["spacing"] = "Medium",
+            },
+            TextBlock("cmux • " + FormatTimestamp(timestamp), isSubtle: true, size: "Small"),
+        };
+        AddAnswerControls(body, questionId, MessagePlaceholder, SendTitle);
+        return Envelope(CreateCard(body, "Message an agent"), KindQuestion, questionId, "Message an agent", "", recipient);
+    }
+
+    public static string BuildMessageCardJson(string questionId, IReadOnlyList<TeamsPaneChoice> choices, DateTime timestamp, string? recipient = null) =>
+        BuildMessageCard(questionId, choices, timestamp, recipient).ToJsonString(CompactJson);
+
+    /// <summary>"Backend / Claude A": a dropdown label is plain text (no markdown), one line, capped.</summary>
+    public static string ChoiceLabel(string? label)
+    {
+        var clean = Truncate(Sanitize(label).Replace('\n', ' '), MaxChoiceLabelLength);
+        return string.IsNullOrWhiteSpace(clean) ? "pane" : clean;
+    }
+
+    /// <summary>"workspace / pane title" for a dropdown entry (either part may be missing).</summary>
+    public static string PaneChoiceLabel(string? workspaceName, string? paneTitle)
+    {
+        var parts = new[] { workspaceName, paneTitle }
+            .Select(p => Sanitize(p).Replace('\n', ' ').Trim())
+            .Where(p => p.Length > 0)
+            .ToList();
+        return ChoiceLabel(parts.Count == 0 ? "pane" : string.Join(" / ", parts));
+    }
+
     /// <summary>Settings → "Test round trip": a question card whose Send completes the test.</summary>
     public static JsonObject BuildTestQuestion(string questionId, DateTime timestamp, string? recipient = null)
     {
@@ -175,13 +313,13 @@ public static partial class TeamsCardBuilder
             : value.Split(',').Select(o => o.Trim()).Where(o => o.Length > 0).Take(MaxOptions).ToList();
 
     /// <summary>The text input and the single Send button (types the text + Enter; empty = Enter alone).</summary>
-    private static void AddAnswerControls(JsonArray body, string questionId)
+    private static void AddAnswerControls(JsonArray body, string questionId, string placeholder = AnswerPlaceholder, string sendTitle = SendTitle)
     {
         body.Add(new JsonObject
         {
             ["type"] = "Input.Text",
             ["id"] = AnswerInputId,
-            ["placeholder"] = AnswerPlaceholder,
+            ["placeholder"] = placeholder,
             ["isMultiline"] = false,
             ["maxLength"] = MaxBodyLength,
             ["spacing"] = "Medium",
@@ -189,7 +327,7 @@ public static partial class TeamsCardBuilder
         body.Add(new JsonObject
         {
             ["type"] = "ActionSet",
-            ["actions"] = new JsonArray { SubmitAction(SendTitle, questionId, TeamsAnswerKeys.TextAction) },
+            ["actions"] = new JsonArray { SubmitAction(sendTitle, questionId, TeamsAnswerKeys.TextAction) },
         });
     }
 

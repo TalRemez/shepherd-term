@@ -49,6 +49,14 @@ public static class TeamsNotificationBridge
             () => UrlResolver.Resolve().Url,
             () => Recipient.Resolve().Upn));
 
+    /// <summary>The "Message an agent" card kept in the Teams chat (Settings → Keep a "Message an agent" card).</summary>
+    public static TeamsMessageCardService MessageCards { get; } = new(
+        Ask,
+        IsTeamsConfigured,
+        PaneHost.ListPanes,
+        () => Recipient.Resolve().Upn,
+        json => Service.SendJsonAsync(UrlResolver.Resolve().Url, json));
+
     /// <summary>Teams forwarding is on and a webhook URL resolves (Away toggle availability).</summary>
     public static bool IsTeamsConfigured() =>
         SettingsService.Current.TeamsNotificationsEnabled && !string.IsNullOrWhiteSpace(UrlResolver.Resolve().Url);
@@ -77,9 +85,11 @@ public static class TeamsNotificationBridge
         Ask.Processor.Answered += OnAnswered;
         SettingsService.SettingsChanged += ApplyAskSettings;
         SettingsService.SettingsChanged += RefreshAway;
+        SettingsService.SettingsChanged += () => RefreshMessageCard("settings");
         if (Application.Current != null)
             Application.Current.Exit += (_, _) => Ask.Stop();
         ApplyAskSettings();
+        RefreshMessageCard("startup");
 
         if (Application.Current != null)
         {
@@ -217,6 +227,26 @@ public static class TeamsNotificationBridge
         ReportFocus();
         if (Service.PendingCount > 0)
             _ = Task.Run(Service.ProcessPendingAsync);
+        RefreshMessageCard("tick");
+    }
+
+    /// <summary>
+    /// Posts the "Message an agent" card if one is due (none yet, used, expired, or the pane set
+    /// changed; the service throttles). Off the UI thread; a no-op while the setting is off.
+    /// </summary>
+    private static void RefreshMessageCard(string trigger)
+    {
+        try
+        {
+            var s = SettingsService.Current;
+            if (!s.TeamsNotificationsEnabled || !s.TeamsMessageCardEnabled)
+                return;
+            _ = Task.Run(() => MessageCards.TickAsync(trigger));
+        }
+        catch (Exception ex)
+        {
+            TeamsForwarding.LogError(Ask.Log, "message card", ex);
+        }
     }
 
     /// <summary>Starts/stops the answers watcher to match the current settings (off the UI thread).</summary>
