@@ -67,7 +67,7 @@ public class TeamsMessageCardTests : IDisposable
         return (id!, Posts[^1]);
     }
 
-    private string LogText() => File.Exists(_h.LogPath) ? File.ReadAllText(_h.LogPath) : "";
+    private string LogText() => SharedFileRead.ReadAllText(_h.LogPath);
 
     // --- Card JSON ---
 

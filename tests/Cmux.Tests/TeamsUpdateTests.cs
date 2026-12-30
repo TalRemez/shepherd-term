@@ -59,7 +59,7 @@ public class TeamsUpdateTests : IDisposable
 
     private static JsonElement Card(JsonElement payload) => JsonDocument.Parse(payload.GetProperty("card").GetString()!).RootElement;
 
-    private string LogText() => File.Exists(_h.LogPath) ? File.ReadAllText(_h.LogPath) : "";
+    private string LogText() => SharedFileRead.ReadAllText(_h.LogPath);
 
     private async Task<string> SendUpdateAsync(string body = "Tests passed, starting the build")
     {

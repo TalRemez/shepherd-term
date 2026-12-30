@@ -64,7 +64,7 @@ public class TeamsDeferredQuestionTests : IDisposable
     private List<string> SentIds() =>
         _handler.Bodies.Select(b => JsonDocument.Parse(b).RootElement.GetProperty("questionId").GetString()!).ToList();
 
-    private string LogText() => File.Exists(_h.LogPath) ? File.ReadAllText(_h.LogPath) : "";
+    private string LogText() => SharedFileRead.ReadAllText(_h.LogPath);
 
     [Fact]
     public async Task FocusedQuestion_IsQueuedNotSent_ThenSentOnDeactivate()

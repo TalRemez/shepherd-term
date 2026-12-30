@@ -89,7 +89,7 @@ public class TeamsFollowUpTests : IDisposable
             .SelectMany(e => e.GetProperty("actions").EnumerateArray())
             .Select(a => a.GetProperty("data").GetProperty("action").GetString()).ToList();
 
-    private string LogText() => File.Exists(_h.LogPath) ? File.ReadAllText(_h.LogPath) : "";
+    private string LogText() => SharedFileRead.ReadAllText(_h.LogPath);
 
     private static string Prefix(string id) => id[..6] + "…";
 

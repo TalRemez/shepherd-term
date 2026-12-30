@@ -456,7 +456,7 @@ public class TeamsAnswerProcessorTests : IDisposable
         var q = _h.Ask(_h.PaneA);
         await _h.Answer(q.Id, "text", "my secret answer");
         await _h.Answer(q.Id, "text", "second secret");
-        var log = File.ReadAllText(_h.LogPath);
+        var log = SharedFileRead.ReadAllText(_h.LogPath);
         log.Should().Contain("DELIVERED").And.Contain("REJECTED reason=\"already answered\"").And.Contain("pane=pane-a");
         log.Should().NotContain("secret");
         log.Should().NotContain(q.Id);

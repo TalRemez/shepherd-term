@@ -55,7 +55,7 @@ public class TeamsDispatchLogAndAwayTests : IDisposable
     private static TeamsNotificationContext Ctx(bool focused) =>
         new() { WorkspaceName = "Backend", PaneTitle = "Claude A", IsAppActive = focused, IsAgent = true };
 
-    private string LogText() => File.Exists(_h.LogPath) ? File.ReadAllText(_h.LogPath) : "";
+    private string LogText() => SharedFileRead.ReadAllText(_h.LogPath);
 
     private List<string> Kinds() =>
         _handler.Bodies.Select(b => JsonDocument.Parse(b).RootElement.GetProperty("kind").GetString()!).ToList();

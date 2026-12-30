@@ -70,7 +70,7 @@ public class TeamsStaleAnswerTests : IDisposable
 
     private JsonElement Payload(int i) => JsonDocument.Parse(_handler.Bodies[i]).RootElement;
 
-    private string LogText() => File.Exists(_h.LogPath) ? File.ReadAllText(_h.LogPath) : "";
+    private string LogText() => SharedFileRead.ReadAllText(_h.LogPath);
 
     // --- Fix 1: stale answers ---
 
