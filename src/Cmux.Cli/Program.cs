@@ -10,6 +10,8 @@ namespace Cmux.Cli;
 /// Usage:
 ///   cmux notify --title "Title" --body "Body" [--options "a,b,c" | --menu "a,b,c"]
 ///   cmux ask --title "Title" --body "Question" [--options "a,b,c" | --menu "a,b,c"]
+///   cmux state working|idle|needs-input|clear
+///   cmux hook [--agent claude|codex] [--state working|idle|needs-input|clear]   (payload JSON on stdin)
 ///   cmux workspace list
 ///   cmux workspace create --name "My Workspace"
 ///   cmux workspace select --index 0
@@ -29,6 +31,15 @@ public static class Program
     /// <summary>Timeout for a whole CLI request (connect + send + response).</summary>
     public static int TimeoutMs { get; set; } = 5000;
 
+    /// <summary>
+    /// Timeout for <c>cmux hook</c>: hooks run on every agent event, so they must never hold the
+    /// agent up for long (and when cmux isn't running they return without connecting at all).
+    /// </summary>
+    public static int HookTimeoutMs { get; set; } = 1500;
+
+    /// <summary>Where <c>cmux hook</c> reads the payload from (null = nothing to read). Settable for tests.</summary>
+    public static Func<TextReader?> HookInput { get; set; } = () => Console.IsInputRedirected ? Console.In : null;
+
     public static async Task<int> Main(string[] args)
     {
         if (args.Length == 0)
@@ -45,6 +56,8 @@ public static class Program
             {
                 "notify" => await HandleNotify(args[1..], ask: false),
                 "ask" => await HandleNotify(args[1..], ask: true),
+                "state" => await HandleState(args[1..]),
+                "hook" => await HandleHook(args[1..]),
                 "workspace" => await HandleWorkspace(args[1..]),
                 "surface" => await HandleSurface(args[1..]),
                 "split" => await HandleSplit(args[1..]),
@@ -109,6 +122,94 @@ public static class Program
             if (!string.IsNullOrWhiteSpace(value))
                 target[key] = value.Trim();
         }
+    }
+
+    private static async Task<int> HandleState(string[] args)
+    {
+        var cmdArgs = BuildStateArgs(args, Environment.GetEnvironmentVariable, out var error);
+        if (cmdArgs == null)
+            return Error(error!);
+        var response = await NamedPipeClient.SendCommand("PANE.STATE", cmdArgs, PipeTag, TimeoutMs);
+        Console.WriteLine(response);
+        return response.Contains("\"error\"", StringComparison.Ordinal) ? 1 : 0;
+    }
+
+    /// <summary>
+    /// Pipe arguments for <c>cmux state &lt;working|idle|needs-input|clear&gt;</c>: the state and the
+    /// pane ids from CMUX_PANE_ID / CMUX_SURFACE_ID / CMUX_WORKSPACE_ID. Null (with an error) for a
+    /// missing/unknown state or when not running inside a cmux pane.
+    /// </summary>
+    public static Dictionary<string, string>? BuildStateArgs(string[] args, Func<string, string?> environment, out string? error)
+    {
+        error = null;
+        var parsed = ParseArgs(args);
+        var raw = parsed.GetValueOrDefault("_arg0") ?? parsed.GetValueOrDefault("state");
+        if (string.IsNullOrWhiteSpace(raw) || !Cmux.Core.Services.PaneActivityTracker.TryParseReport(raw, out var state))
+        {
+            error = $"Usage: cmux state <working|idle|needs-input|clear>{(string.IsNullOrWhiteSpace(raw) ? "" : $" (unknown state: {raw})")}";
+            return null;
+        }
+        var paneId = environment(Cmux.Core.Terminal.CmuxPaneEnvironment.PaneIdVariable);
+        if (string.IsNullOrWhiteSpace(paneId))
+        {
+            error = "cmux state must run inside a cmux pane (CMUX_PANE_ID is not set).";
+            return null;
+        }
+        var cmdArgs = new Dictionary<string, string>
+        {
+            ["state"] = Cmux.Core.Services.PaneActivityTracker.ReportName(state),
+            ["paneId"] = paneId.Trim(),
+        };
+        var surface = environment(Cmux.Core.Terminal.CmuxPaneEnvironment.SurfaceIdVariable);
+        if (!string.IsNullOrWhiteSpace(surface)) cmdArgs["surfaceId"] = surface.Trim();
+        var workspace = environment(Cmux.Core.Terminal.CmuxPaneEnvironment.WorkspaceIdVariable);
+        if (!string.IsNullOrWhiteSpace(workspace)) cmdArgs["workspaceId"] = workspace.Trim();
+        return cmdArgs;
+    }
+
+    /// <summary>
+    /// <c>cmux hook</c>: for agent hooks. Silent (never writes stdout, which some agents read as hook
+    /// output) and always exits 0, even when cmux isn't running, so it can never break the agent.
+    /// </summary>
+    private static async Task<int> HandleHook(string[] args)
+    {
+        try
+        {
+            var parsed = ParseArgs(args);
+            var payload = parsed.GetValueOrDefault("_arg0") is { } inline && inline.TrimStart().StartsWith('{')
+                ? inline // Codex "notify" passes the JSON as an argument
+                : await ReadHookPayloadAsync();
+            var cmdArgs = Cmux.Core.Services.AgentHook.BuildPipeArgs(
+                payload, parsed.GetValueOrDefault("agent"), parsed.GetValueOrDefault("state"), Environment.GetEnvironmentVariable);
+            if (cmdArgs == null || !NamedPipeClient.PipeExists(PipeTag))
+                return 0;
+            await NamedPipeClient.SendCommand(Cmux.Core.Services.AgentHook.PipeCommand, cmdArgs, PipeTag, HookTimeoutMs);
+        }
+        catch (Exception)
+        {
+            // Never fail the agent's hook: cmux not running, busy, or an odd payload are all fine.
+        }
+        return 0;
+    }
+
+    private static async Task<string?> ReadHookPayloadAsync()
+    {
+        var reader = HookInput();
+        if (reader == null)
+            return null;
+        var buffer = new char[8192];
+        var text = new System.Text.StringBuilder();
+        using var cts = new CancellationTokenSource(HookTimeoutMs);
+        while (text.Length < Cmux.Core.Services.AgentHook.MaxPayloadChars)
+        {
+            int read;
+            try { read = await reader.ReadAsync(buffer.AsMemory(), cts.Token); }
+            catch (OperationCanceledException) { break; }
+            if (read <= 0)
+                break;
+            text.Append(buffer, 0, read);
+        }
+        return text.ToString();
     }
 
     private static async Task<int> HandleWorkspace(string[] args)
@@ -276,6 +377,18 @@ public static class Program
                                     the text + Enter; an empty box presses Enter alone.
                                     If the agent is still waiting afterwards, cmux sends a
                                     new card automatically.
+
+              state <s>             Report this pane's agent state (for agent hooks):
+                                    working | idle | needs-input | clear
+                                    (uses CMUX_PANE_ID; clear = back to automatic detection)
+
+              hook                  One command for all agent hook events (Claude Code hooks):
+                                    reads the hook payload JSON on stdin, sets the pane state
+                                    (prompt/tool → working, Notification → needs you, Stop →
+                                    idle, SessionEnd → clear) and records the agent session id.
+                                    Silent, always exits 0.
+                --agent <name>      claude (default) or codex
+                --state <s>         State to report when the payload has no known event
 
               workspace             Manage workspaces
                 list                List all workspaces

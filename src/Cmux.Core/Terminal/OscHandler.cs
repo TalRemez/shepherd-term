@@ -22,6 +22,12 @@ public class OscHandler
     /// </summary>
     public event Action? PromptDrawn;
 
+    /// <summary>
+    /// OSC 9;4;&lt;state&gt;;&lt;progress&gt; (ConEmu / Windows Terminal taskbar progress, emitted by some
+    /// agents while they work): state 0 remove, 1 normal, 2 error, 3 indeterminate, 4 paused.
+    /// </summary>
+    public event Action<int, int>? ProgressChanged;
+
     // Pending OSC 99 (kitty) chunks keyed by notification id, for d=0 (not done) sequences.
     private readonly Dictionary<string, (string? Title, string? Body)> _pendingKitty = new();
 
@@ -118,10 +124,25 @@ public class OscHandler
             {
                 PromptDrawn?.Invoke();
             }
+            else if (sub == 4)
+            {
+                HandleProgress(args);
+            }
             return;
         }
 
         NotificationReceived?.Invoke("Terminal", null, payload);
+    }
+
+    private void HandleProgress(string args)
+    {
+        var parts = args.Split(';');
+        if (parts.Length == 0 || !int.TryParse(parts[0], System.Globalization.NumberStyles.None, null, out int state) || state > 4)
+            return;
+        int progress = 0;
+        if (parts.Length > 1)
+            _ = int.TryParse(parts[1], System.Globalization.NumberStyles.None, null, out progress);
+        ProgressChanged?.Invoke(state, Math.Clamp(progress, 0, 100));
     }
 
     private static bool TryParseConEmuSubcommand(string payload, out int sub, out string args)

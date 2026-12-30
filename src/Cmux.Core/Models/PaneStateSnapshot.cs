@@ -9,4 +9,6 @@ public class PaneStateSnapshot
     public string? Shell { get; set; }
     public List<string> CommandHistory { get; set; } = [];
     public TerminalBufferSnapshot? BufferSnapshot { get; set; }
+    /// <summary>The agent session last reported in this pane (<c>cmux hook</c>); serialized as <c>agentSession</c>.</summary>
+    public AgentSessionInfo? AgentSession { get; set; }
 }

@@ -209,6 +209,7 @@ public class SessionPersistenceService
             CapturedAt = source.CapturedAt,
             WorkingDirectory = source.WorkingDirectory,
             Shell = source.Shell,
+            AgentSession = source.AgentSession,
             CommandHistory = source.CommandHistory.ToList(),
             BufferSnapshot = source.BufferSnapshot == null
                 ? null

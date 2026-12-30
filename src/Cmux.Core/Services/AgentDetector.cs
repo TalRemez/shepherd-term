@@ -32,6 +32,19 @@ public static class AgentDetector
         return AgentType.None;
     }
 
+    /// <summary>The agent a process name belongs to ("claude.exe" → ClaudeCode), else None.</summary>
+    public static AgentType MatchName(string? processName)
+    {
+        if (string.IsNullOrEmpty(processName))
+            return AgentType.None;
+        foreach (var (pattern, type) in Patterns)
+        {
+            if (processName.Contains(pattern, StringComparison.OrdinalIgnoreCase))
+                return type;
+        }
+        return AgentType.None;
+    }
+
     public static string GetLabel(AgentType t) => t switch
     {
         AgentType.ClaudeCode => "Claude Code",

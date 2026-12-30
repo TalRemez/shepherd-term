@@ -74,6 +74,45 @@ public static class ShellChildProcesses
         }
     }
 
+    /// <summary>
+    /// Direct child process names (minus <see cref="Ignored"/> helpers) of each of
+    /// <paramref name="shellPids"/>, from one snapshot (status colors poll every pane at once).
+    /// Shells that are not found map to an empty list; null on failure.
+    /// </summary>
+    public static Dictionary<int, List<string>>? ChildNames(IReadOnlyCollection<int> shellPids)
+    {
+        var result = new Dictionary<int, List<string>>();
+        foreach (var pid in shellPids)
+        {
+            if (pid > 0)
+                result[pid] = [];
+        }
+        if (result.Count == 0)
+            return result;
+        var snapshot = CreateToolhelp32Snapshot(Th32csSnapProcess, 0);
+        if (snapshot == InvalidHandle)
+            return null;
+        try
+        {
+            var entry = new ProcessEntry32 { dwSize = (uint)Marshal.SizeOf<ProcessEntry32>() };
+            if (!Process32FirstW(snapshot, ref entry))
+                return null;
+            do
+            {
+                if (result.TryGetValue((int)entry.th32ParentProcessID, out var names)
+                    && entry.th32ProcessID != entry.th32ParentProcessID
+                    && !Ignored.Contains(entry.szExeFile))
+                    names.Add(entry.szExeFile);
+            }
+            while (Process32NextW(snapshot, ref entry));
+            return result;
+        }
+        finally
+        {
+            CloseHandle(snapshot);
+        }
+    }
+
     private const uint Th32csSnapProcess = 0x00000002;
     private static readonly IntPtr InvalidHandle = new(-1);
 

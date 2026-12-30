@@ -41,6 +41,9 @@ public sealed class TeamsAskService : IDisposable
     /// <summary>"Still waiting" cards after an answer didn't get the agent moving.</summary>
     public TeamsFollowUpService FollowUps { get; }
 
+    /// <summary>A pane question was issued (any thread). Feeds the pane status colors ("needs you").</summary>
+    public event Action<TeamsQuestion>? QuestionIssued;
+
     /// <summary>Folder being watched, or null when stopped.</summary>
     public string? WatchedFolder
     {
@@ -118,6 +121,8 @@ public sealed class TeamsAskService : IDisposable
         issuedState ??= Snapshot(pane);
         var question = Store.Issue(pane, workspaceName, paneTitle, options.QuestionLifetime, issuedState: issuedState, menuCount: menuCount);
         Log.Write($"ISSUED q={question.Id[..6]}… pane={pane.PaneId}");
+        try { QuestionIssued?.Invoke(question); }
+        catch (Exception ex) { Log.Write($"ERROR question issued handler pane={pane.PaneId}: {TeamsNotificationService.DescribeError(ex)}"); }
         return question;
     }
 

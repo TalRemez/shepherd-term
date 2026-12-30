@@ -517,6 +517,12 @@
                                                    Foreground="{StaticResource ForegroundDimBrush}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Border>
+                                <!-- Agent status counts: "● 2 need you · 1 working" -->
+                                <TextBlock x:Name="ActivityStatusText" Text="{Binding ActivityStatusText}" FontSize="10" Margin="0,0,12,0"
+                                           Foreground="{StaticResource ForegroundBrush}" VerticalAlignment="Center"
+                                           ToolTip="{Binding ActivityStatusTooltip}"
+                                           AutomationProperties.Name="{Binding ActivityStatusTooltip}"
+                                           Visibility="{Binding ActivityStatusVisible, Converter={StaticResource BoolToVisibility}}" />
                                 <!-- Teams answers (briefly shows "Answered from Teams -> pane") -->
                                 <TextBlock Text="{Binding TeamsInboundLabel}" FontSize="10" Margin="0,0,12,0"
                                            Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"

@@ -175,6 +175,7 @@ public partial class SettingsWindow : Window
         _clearExaKey = false;
 
         LoadTeamsSettings(s);
+        LoadAgentStatusSettings(s);
 
         UseCustomTerminalColorsCheck.IsChecked = s.UseCustomTerminalColors;
 
@@ -372,6 +373,7 @@ public partial class SettingsWindow : Window
 
         s.Agent = agent;
 
+        SaveAgentStatusSettings(s);
         if (!SaveTeamsSettings(s))
             return false;
 
@@ -1049,6 +1051,109 @@ public partial class SettingsWindow : Window
             "crlf" => 3,
             _ => 0,
         };
+    }
+
+    // ── Agent status ─────────────────────────────────────────────
+
+    private bool _suppressAgentStatusEvents;
+
+    private sealed record StatusPreset(string Name, string Label);
+
+    private void LoadAgentStatusSettings(CmuxSettings s)
+    {
+        AgentStatusEnabledCheck.IsChecked = s.AgentStatusEnabled;
+        AgentStatusGlyphsCheck.IsChecked = s.AgentStatusGlyphs;
+        AgentStatusPulseCheck.IsChecked = s.AgentStatusPulse;
+        AgentStatusFlashWorkspacesCheck.IsChecked = s.AgentStatusFlashWorkspaces;
+        AgentStatusFlashTaskbarCheck.IsChecked = s.AgentStatusFlashTaskbar;
+        AgentStatusBellCheck.IsChecked = s.AgentStatusBellMeansAttention;
+        AgentStatusTabDotsCheck.IsChecked = s.AgentStatusTabDots;
+        AgentStatusBarCountsCheck.IsChecked = s.AgentStatusBarCounts;
+        AgentStatusWorkingWindowBox.Text = Math.Clamp(s.AgentStatusWorkingWindowSeconds, 1, 60).ToString();
+
+        _suppressAgentStatusEvents = true;
+        AgentStatusPresetCombo.ItemsSource = AgentStatusColors.Presets.Select(p => new StatusPreset(p.Name, p.Label)).ToList();
+        var preset = AgentStatusColors.Presets.Any(p => p.Name == s.AgentStatusPreset) ? s.AgentStatusPreset : AgentStatusColors.CustomPreset;
+        AgentStatusPresetCombo.SelectedValue = preset;
+        SetAgentStatusColors(AgentStatusColors.Resolve(s));
+        _suppressAgentStatusEvents = false;
+    }
+
+    private void SaveAgentStatusSettings(CmuxSettings s)
+    {
+        s.AgentStatusEnabled = AgentStatusEnabledCheck.IsChecked == true;
+        s.AgentStatusGlyphs = AgentStatusGlyphsCheck.IsChecked == true;
+        s.AgentStatusPulse = AgentStatusPulseCheck.IsChecked == true;
+        s.AgentStatusFlashWorkspaces = AgentStatusFlashWorkspacesCheck.IsChecked == true;
+        s.AgentStatusFlashTaskbar = AgentStatusFlashTaskbarCheck.IsChecked == true;
+        s.AgentStatusBellMeansAttention = AgentStatusBellCheck.IsChecked == true;
+        s.AgentStatusTabDots = AgentStatusTabDotsCheck.IsChecked == true;
+        s.AgentStatusBarCounts = AgentStatusBarCountsCheck.IsChecked == true;
+        if (int.TryParse(AgentStatusWorkingWindowBox.Text, out var window))
+            s.AgentStatusWorkingWindowSeconds = Math.Clamp(window, 1, 60);
+        s.AgentStatusPreset = AgentStatusPresetCombo.SelectedValue as string ?? AgentStatusColors.DefaultPreset;
+        s.AgentStatusWorkingColor = NormalizeHexColor(AgentStatusWorkingHexBox.Text) ?? AgentStatusColors.Default.Working;
+        s.AgentStatusIdleColor = NormalizeHexColor(AgentStatusIdleHexBox.Text) ?? AgentStatusColors.Default.Idle;
+        s.AgentStatusNeedsInputColor = NormalizeHexColor(AgentStatusNeedsInputHexBox.Text) ?? AgentStatusColors.Default.NeedsInput;
+    }
+
+    private void SetAgentStatusColors(AgentStatusColorSet colors)
+    {
+        var suppress = _suppressAgentStatusEvents;
+        _suppressAgentStatusEvents = true;
+        SetStatusColorField(AgentStatusWorkingHexBox, AgentStatusWorkingPreview, colors.Working);
+        SetStatusColorField(AgentStatusIdleHexBox, AgentStatusIdlePreview, colors.Idle);
+        SetStatusColorField(AgentStatusNeedsInputHexBox, AgentStatusNeedsInputPreview, colors.NeedsInput);
+        _suppressAgentStatusEvents = suppress;
+    }
+
+    private static void SetStatusColorField(TextBox box, Border preview, string? colorText)
+    {
+        var normalized = NormalizeHexColor(colorText);
+        if (normalized == null)
+            return;
+        if (box.Text != normalized)
+            box.Text = normalized;
+        if (TerminalThemes.TryParseHexColor(normalized, out var color))
+            preview.Background = new SolidColorBrush(Color.FromRgb(color.R, color.G, color.B));
+    }
+
+    private void AgentStatusPresetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressAgentStatusEvents)
+            return;
+        if (AgentStatusColors.ForPreset(AgentStatusPresetCombo.SelectedValue as string) is { } colors)
+            SetAgentStatusColors(colors);
+    }
+
+    private void AgentStatusColorHexBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressAgentStatusEvents || sender is not TextBox box)
+            return;
+        var preview = box == AgentStatusWorkingHexBox ? AgentStatusWorkingPreview
+            : box == AgentStatusIdleHexBox ? AgentStatusIdlePreview
+            : AgentStatusNeedsInputPreview;
+        _suppressAgentStatusEvents = true;
+        if (NormalizeHexColor(box.Text) is { } hex && TerminalThemes.TryParseHexColor(hex, out var color))
+            preview.Background = new SolidColorBrush(Color.FromRgb(color.R, color.G, color.B));
+        // Editing a color by hand leaves the preset.
+        AgentStatusPresetCombo.SelectedValue = AgentStatusColors.CustomPreset;
+        _suppressAgentStatusEvents = false;
+    }
+
+    private void PickAgentStatusColor_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string prefix })
+            return;
+        var box = prefix switch
+        {
+            "AgentStatusWorking" => AgentStatusWorkingHexBox,
+            "AgentStatusIdle" => AgentStatusIdleHexBox,
+            _ => AgentStatusNeedsInputHexBox,
+        };
+        var picked = PickColor(box.Text);
+        if (!string.Equals(picked, box.Text, StringComparison.OrdinalIgnoreCase))
+            box.Text = NormalizeHexColor(picked) ?? box.Text; // TextChanged switches to Custom
     }
 
     // ── Teams ────────────────────────────────────────────────────

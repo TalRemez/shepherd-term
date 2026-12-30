@@ -45,6 +45,73 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
 
     public event Action<string>? WorkingDirectoryChanged;
 
+    /// <summary>Worst agent status of this tab's panes (NeedsInput &gt; Working &gt; Idle &gt; None).</summary>
+    [ObservableProperty]
+    private PaneActivity _activity;
+
+    /// <summary>"1 pane needs you · 2 working" for the tab tooltip.</summary>
+    [ObservableProperty]
+    private string _activityTooltip = "";
+
+    /// <summary>A pane's agent status changed (UI thread). The split container recolors that pane.</summary>
+    public event Action<string, PaneActivityInfo>? PaneActivityChanged;
+
+    /// <summary>Pane ids of this tab, in layout order.</summary>
+    public IReadOnlyList<string> PaneIds => RootNode.GetLeaves()
+        .Select(l => l.PaneId)
+        .Where(id => !string.IsNullOrWhiteSpace(id))
+        .Cast<string>()
+        .ToList();
+
+    public PaneActivityInfo GetPaneActivity(string paneId) => Cmux.Services.PaneActivityHub.Tracker.GetInfo(paneId);
+
+    /// <summary>The agent session last reported by the pane's hooks (null when none).</summary>
+    public AgentSessionInfo? GetAgentSession(string paneId) => Cmux.Services.PaneActivityHub.AgentSessions.Get(paneId);
+
+    /// <summary>Called by the activity hub on the UI thread.</summary>
+    public void OnPaneActivityChanged(string paneId, PaneActivityInfo info)
+    {
+        PaneActivityChanged?.Invoke(paneId, info);
+        RefreshActivity();
+    }
+
+    /// <summary>Counts of this tab's panes per state (and how many need attention the user hasn't seen).</summary>
+    public (int NeedsInput, int Unseen, int Working, int Idle) ActivityCounts()
+    {
+        int needs = 0, unseen = 0, working = 0, idle = 0;
+        foreach (var paneId in PaneIds)
+        {
+            var info = GetPaneActivity(paneId);
+            switch (info.State)
+            {
+                case PaneActivity.NeedsInput:
+                    needs++;
+                    if (info.NeedsAttention) unseen++;
+                    break;
+                case PaneActivity.Working: working++; break;
+                case PaneActivity.Idle: idle++; break;
+            }
+        }
+        return (needs, unseen, working, idle);
+    }
+
+    public void RefreshActivity()
+    {
+        var (needs, _, working, idle) = ActivityCounts();
+        Activity = needs > 0 ? PaneActivity.NeedsInput
+            : working > 0 ? PaneActivity.Working
+            : idle > 0 ? PaneActivity.Idle
+            : PaneActivity.None;
+        ActivityTooltip = PaneActivityTracker.Describe(needs, working, idle);
+    }
+
+    /// <summary>The tab is being closed by the user: forget its panes' status and agent sessions.</summary>
+    public void ForgetPanes()
+    {
+        foreach (var paneId in PaneIds)
+            Cmux.Services.PaneActivityHub.OnPaneClosed(paneId);
+    }
+
     /// <summary>Gets the shell process PID from the focused pane session.</summary>
     public int? ShellPid
     {
@@ -90,6 +157,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
                         .ToList();
                 }
 
+                Cmux.Services.PaneActivityHub.OnPaneRestored(leaf.PaneId, snapshot?.AgentSession);
                 StartSession(leaf.PaneId, snapshot?.WorkingDirectory, snapshot, snapshot?.Shell);
             }
         }
@@ -289,6 +357,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
             state.WorkingDirectory = session.WorkingDirectory;
             state.Shell = _paneShells.GetValueOrDefault(paneId);
             state.BufferSnapshot = session.CreateBufferSnapshot(maxScrollbackLines: 3000);
+            state.AgentSession = GetAgentSession(paneId);
 
             if (_paneCommandHistory.TryGetValue(paneId, out var history))
                 state.CommandHistory = history.TakeLast(500).ToList();
@@ -533,6 +602,8 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
                 WorkingDirectoryChanged?.Invoke(dir);
         };
 
+        Cmux.Services.PaneActivityHub.Wire(session, paneId);
+
         Cmux.Services.PaneNotificationRelay.Wire(
             session, _notificationService, _workspaceId, Surface.Id, paneId,
             System.Windows.Application.Current?.Dispatcher);
@@ -606,6 +677,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
 
         CapturePaneTranscript(paneId, "pane-close");
         Cmux.Services.TeamsNotificationBridge.OnPaneClosed(paneId);
+        Cmux.Services.PaneActivityHub.OnPaneClosed(paneId);
 
         // Get adjacent pane before removal
         var nextLeaf = RootNode.GetNextLeaf(paneId) ?? RootNode.GetPreviousLeaf(paneId);
@@ -635,6 +707,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
             FocusedPaneId = nextPaneId;
 
         OnPropertyChanged(nameof(RootNode));
+        RefreshActivity();
     }
 
     public void FocusPane(string paneId)

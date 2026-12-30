@@ -1,4 +1,5 @@
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 
@@ -347,6 +348,24 @@ public static class NamedPipeClient
                 : $"Could not connect to cmux (pipe '{pipeName}') within {timeoutMs} ms. Is cmux running?");
         }
     }
+
+    /// <summary>
+    /// Is a server listening on the pipe? Answers immediately (WaitNamedPipe with a 1 ms wait): only
+    /// "no such pipe" is false, a pipe whose instances are all busy still exists. Lets agent hooks
+    /// return at once when cmux isn't running instead of waiting for a connect timeout.
+    /// </summary>
+    public static bool PipeExists(string? tag = null)
+    {
+        var path = @"\\.\pipe\" + NamedPipeServer.PipeNameForTag(tag);
+        if (WaitNamedPipe(path, 1))
+            return true;
+        return Marshal.GetLastWin32Error() != ErrorFileNotFound;
+    }
+
+    private const int ErrorFileNotFound = 2;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "WaitNamedPipeW")]
+    private static extern bool WaitNamedPipe(string name, uint timeout);
 
     /// <summary>Serializes a request as one JSON line: {"command":..,"args":{..}}.</summary>
     public static string FormatRequest(string command, Dictionary<string, string>? args)

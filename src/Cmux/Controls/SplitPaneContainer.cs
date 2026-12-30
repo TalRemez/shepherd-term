@@ -17,6 +17,8 @@ public class SplitPaneContainer : ContentControl
 {
     private SurfaceViewModel? _surface;
     private readonly Dictionary<string, TerminalControl> _terminalCache = [];
+    // Status accents of the panes currently shown (rebuilt with the layout).
+    private readonly Dictionary<string, PaneActivityChrome> _activityChrome = [];
 
     public event Action? SearchRequested;
 
@@ -30,6 +32,12 @@ public class SplitPaneContainer : ContentControl
     {
         Background = Brushes.Transparent;
         DataContextChanged += OnDataContextChanged;
+        Loaded += (_, _) =>
+        {
+            ActivityVisualSettings.Changed -= RefreshActivityChrome;
+            ActivityVisualSettings.Changed += RefreshActivityChrome;
+        };
+        Unloaded += (_, _) => ActivityVisualSettings.Changed -= RefreshActivityChrome;
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -37,6 +45,7 @@ public class SplitPaneContainer : ContentControl
         if (e.OldValue is SurfaceViewModel oldSurface)
         {
             oldSurface.PropertyChanged -= OnSurfacePropertyChanged;
+            oldSurface.PaneActivityChanged -= OnPaneActivityChanged;
         }
 
         // Clear terminal cache when switching surfaces/workspaces
@@ -48,6 +57,7 @@ public class SplitPaneContainer : ContentControl
         if (_surface != null)
         {
             _surface.PropertyChanged += OnSurfacePropertyChanged;
+            _surface.PaneActivityChanged += OnPaneActivityChanged;
             Rebuild();
         }
         else
@@ -67,6 +77,19 @@ public class SplitPaneContainer : ContentControl
         {
             Dispatcher.BeginInvoke(UpdateFocusState);
         }
+    }
+
+    private void OnPaneActivityChanged(string paneId, Cmux.Core.Services.PaneActivityInfo info)
+    {
+        if (_activityChrome.TryGetValue(paneId, out var chrome))
+            chrome.Apply(info.State);
+    }
+
+    /// <summary>Re-applies the status accents (settings changed).</summary>
+    public void RefreshActivityChrome()
+    {
+        foreach (var chrome in _activityChrome.Values)
+            chrome.Refresh();
     }
 
     /// <summary>
@@ -93,6 +116,8 @@ public class SplitPaneContainer : ContentControl
     private void Rebuild()
     {
         if (_surface == null) return;
+
+        _activityChrome.Clear();
 
         // Zoom mode: show only the focused pane full-size
         if (_surface.IsZoomed && _surface.FocusedPaneId != null)
@@ -163,7 +188,11 @@ public class SplitPaneContainer : ContentControl
         terminal.ZoomRequested += () => _surface?.ToggleZoom();
         terminal.ClosePaneRequested += () => _surface?.ClosePane(paneId);
         terminal.SearchRequested += () => SearchRequested?.Invoke();
-        terminal.UserInputWritten += () => Cmux.Services.TeamsNotificationBridge.OnLocalInput(paneId);
+        terminal.UserInputWritten += () =>
+        {
+            Cmux.Services.TeamsNotificationBridge.OnLocalInput(paneId);
+            Cmux.Services.PaneActivityHub.OnLocalInput(paneId);
+        };
         terminal.IsPaneFocused = paneId == _surface?.FocusedPaneId;
         terminal.IsSurfaceZoomed = _surface?.IsZoomed == true;
 
@@ -215,6 +244,7 @@ public class SplitPaneContainer : ContentControl
         var headerGrid = new Grid();
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) }); // Focus indicator
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // Title
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) }); // Agent status
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Auto) }); // Close button
 
         // Focus indicator (shows which pane is focused)
@@ -256,10 +286,14 @@ public class SplitPaneContainer : ContentControl
             ToolTip = "Close pane",
         };
         closeButton.Click += (s, e) => _surface?.ClosePane(paneId);
-        Grid.SetColumn(closeButton, 2);
+        Grid.SetColumn(closeButton, 3);
+
+        var activityBadge = new ActivityBadge { Kind = ActivityBadgeKind.Pane, Margin = new Thickness(6, 0, 4, 0) };
+        Grid.SetColumn(activityBadge, 2);
 
         headerGrid.Children.Add(focusIndicator);
         headerGrid.Children.Add(titleText);
+        headerGrid.Children.Add(activityBadge);
         headerGrid.Children.Add(closeButton);
         header.Child = headerGrid;
 
@@ -267,14 +301,19 @@ public class SplitPaneContainer : ContentControl
         panel.Children.Add(terminal);
 
         var focusedAccent = GetThemeColor("AccentColor");
-        return new Border
+        Brush frameBrush = terminal.IsPaneFocused
+            ? new SolidColorBrush(Color.FromArgb(153, focusedAccent.R, focusedAccent.G, focusedAccent.B))
+            : GetThemeBrush("BorderBrush");
+        var frame = new Border
         {
             Child = panel,
-            BorderBrush = terminal.IsPaneFocused
-                ? new SolidColorBrush(Color.FromArgb(153, focusedAccent.R, focusedAccent.G, focusedAccent.B))
-                : GetThemeBrush("BorderBrush"),
+            BorderBrush = frameBrush,
             BorderThickness = new Thickness(1),
         };
+        var chrome = new PaneActivityChrome(header, frame, activityBadge, frameBrush);
+        chrome.Apply(_surface?.GetPaneActivity(paneId).State ?? Cmux.Core.Services.PaneActivity.None);
+        _activityChrome[paneId] = chrome;
+        return frame;
     }
 
 
