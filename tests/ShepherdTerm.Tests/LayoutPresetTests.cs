@@ -261,8 +261,8 @@ public class LayoutPresetTests : IDisposable
         LayoutPresetStore.SafeFileName(name).Should().Be(expected);
 
     [Fact]
-    public void DefaultDirectory_IsUnderLocalAppDataShepherdTermLayouts() =>
-        LayoutPresetStore.DefaultDirectory.Should().EndWith(Path.Combine("ShepherdTerm", "layouts"));
+    public void DefaultDirectory_IsLayoutsUnderDataHome() =>
+        LayoutPresetStore.DefaultDirectory.Should().Be(Path.Combine(ShepherdTerm.Core.Config.ShepherdPaths.Home, "layouts"));
 }
 
 /// <summary>Startup commands: pre-typed after the prompt, Enter only for "run on open".</summary>

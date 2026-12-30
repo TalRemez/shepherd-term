@@ -524,8 +524,8 @@ public class SessionPersistenceServiceTests
     }
 
     [Fact]
-    public void DefaultStatePath_PointsAtLocalAppDataShepherdTerm()
+    public void DefaultStatePath_IsSessionJsonUnderDataHome()
     {
-        SessionPersistenceService.DefaultStatePath.Should().EndWith(Path.Combine("ShepherdTerm", "session.json"));
+        SessionPersistenceService.DefaultStatePath.Should().Be(Path.Combine(ShepherdTerm.Core.Config.ShepherdPaths.Home, "session.json"));
     }
 }
