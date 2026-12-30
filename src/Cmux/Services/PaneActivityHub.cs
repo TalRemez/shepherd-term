@@ -47,6 +47,8 @@ public static class PaneActivityHub
 
         AgentSessions = new PaneAgentSessionStore(PaneAgentSessionStore.DefaultPath) { Log = LogError };
         AgentSessions.Load();
+        // Resume after restart prefers the exact session id reported by the agent's hooks.
+        PaneResume.HookSource = AgentSessions;
         HookHandler = new AgentHookHandler(Tracker, AgentSessions)
         {
             PaneExists = pane => FindSurface(pane) != null,

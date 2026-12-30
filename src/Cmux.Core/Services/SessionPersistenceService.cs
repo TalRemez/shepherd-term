@@ -222,6 +222,7 @@ public class SessionPersistenceService
                     ScrollbackLines = source.BufferSnapshot.ScrollbackLines.ToList(),
                     ScreenLines = source.BufferSnapshot.ScreenLines.ToList(),
                 },
+            AgentSession = source.AgentSession?.Clone(),
         };
     }
 

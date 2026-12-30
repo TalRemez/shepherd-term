@@ -18,6 +18,7 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 - [Notifications from AI agents](#notifications-from-ai-agents)
 - [Agent status colors](#agent-status-colors)
 - [Microsoft Teams notifications](#microsoft-teams-notifications)
+- [Restart & resume](#restart--resume)
 - [Configuration and where files live](#configuration-and-where-files-live)
 - [Troubleshooting](#troubleshooting)
 - [Development](#development)
@@ -289,6 +290,38 @@ Other settings: **Only when cmux isn't focused** (default on: plain notification
 
 ---
 
+## Restart & resume
+
+Your layout survives anything: cmux saves `session.json` about a second after every layout change (workspace, tab or pane created, closed, split, renamed, focused) and every 30 s (Settings → Behavior → Auto Save), always atomically. A killed `cmuxw.exe`, a crash or a reboot loses at most the last second.
+
+What happens when cmux starts again:
+
+| Situation | What you get |
+|---|---|
+| You closed cmux, the daemon kept running | Every pane reattaches to its live shell. Agents are still running; nothing is typed. |
+| Reboot, killed daemon, crash of the daemon | cmux starts the daemon, rebuilds every workspace, tab and split, and starts a new shell in each pane's last folder. |
+
+In the second case each pane enters **resume mode**:
+
+- A dim one-line banner (local to the pane, never sent to the shell): `↻ cmux restarted — previous session ended. Press Enter to resume Claude Code (session 3f2a91c0…) in C:\repo`, or `…restored folder C:\repo; no agent was running.`
+- If an agent was running there, its resume command is **typed at the prompt without pressing Enter**, as soon as the prompt is ready (OSC 133;A / 9;9 prompt marker, e.g. from oh-my-posh; else after ~3 s without output): `claude --resume <id>` (or `claude --continue` when the session id is unknown), `codex resume <id>` (or `codex resume --last`). Press Enter to resume, or Ctrl+C to discard it.
+- If the daemon dies while cmux is open, the panes fall back to local shells and get the same treatment.
+
+**How cmux knows which agent ran where:** every 10 s it looks at each pane's shell process tree (`claude`/`codex`, or `node` running their npm packages) and reads the agent's command line for its permission flags. Only whitelisted flags (`--dangerously-skip-permissions`, `--permission-mode …`, `--dangerously-bypass-approvals-and-sandbox`, `--yolo`, `--full-auto`) and a UUID passed to `--resume` are kept; prompt text never is. The record is saved with the pane in `session.json`. Claude Code hook records, when available, add the exact session id.
+
+**Settings → Behavior → Restore & resume:**
+
+| Setting | Default | |
+|---|---|---|
+| Pre-type resume commands after restart | on | Off: the banner names the command instead. |
+| Show restore banner | on | |
+| Resume agents with permission prompts skipped (`--dangerously-skip-permissions`) | Same as started | `Same as started` adds `--dangerously-skip-permissions` (Claude) / `--dangerously-bypass-approvals-and-sandbox` (Codex) only if the agent was originally started with it; `Always`; `Never`. The flag is always visible in the typed command before you press Enter. |
+| Command templates | `claude --resume {sessionId}`, `claude --continue`, `codex resume {sessionId}`, `codex resume --last` | `{sessionId}` is the session id; the flag goes at `{flags}` if present, else at the end. |
+
+One line per restored pane goes to `%LOCALAPPDATA%\cmux\logs\restore.log`: `REATTACHED`, `RESUME-PREPARED agent=claude session=3f2a91c0… flags=skip pretype=on`, `RESTORED-SHELL-ONLY` or `ERROR`.
+
+---
+
 ## Configuration and where files live
 
 | What | Where |
@@ -298,8 +331,9 @@ Other settings: **Only when cmux isn't focused** (default on: plain notification
 | Local secrets (Teams webhook) | `%LOCALAPPDATA%\cmux\cmux.env` (not in any repo) |
 | Teams questions (outstanding/answered) / decision log | `%LOCALAPPDATA%\cmux\teams-ask-state.json` / `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` |
 | Teams answers (written by the flow, synced by OneDrive) | `%OneDriveCommercial%\cmux\answers` (configurable) |
-| Saved sessions / layout | `%LOCALAPPDATA%\cmux\session.json` |
+| Saved sessions / layout (saved continuously, incl. each pane's agent) | `%LOCALAPPDATA%\cmux\session.json` |
 | Agent session per pane (from `cmux hook`: agent, session id, cwd) | `%LOCALAPPDATA%\cmux\pane-agents.json` (also in `session.json` as `agentSession`) |
+| Restore decisions after a restart | `%LOCALAPPDATA%\cmux\logs\restore.log` |
 | Snippets | `%LOCALAPPDATA%\cmux\snippets.json` |
 | Command logs, transcripts | `%LOCALAPPDATA%\cmux\logs\` |
 | Agent chat threads | `%LOCALAPPDATA%\cmux\agent\` |

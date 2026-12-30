@@ -44,6 +44,7 @@ public partial class SettingsWindow : Window
         ThemeCombo.ItemsSource = TerminalThemes.Names;
         TerminalThemePresetCombo.ItemsSource = TerminalThemes.Names;
         CursorStyleCombo.ItemsSource = new[] { "bar", "block", "underline" };
+        ResumeSkipPermissionsCombo.ItemsSource = ResumeSkipLabels;
 
         var fontFamilies = Fonts.SystemFontFamilies
             .Select(f => f.Source)
@@ -103,6 +104,7 @@ public partial class SettingsWindow : Window
         AutoCopyCheck.IsChecked = s.AutoCopyOnSelect;
         CtrlClickUrlCheck.IsChecked = s.CtrlClickOpensUrls;
         AutoSaveBox.Text = s.AutoSaveIntervalSeconds.ToString();
+        LoadResumeSettings(s);
         LogRetentionDaysBox.Text = Math.Clamp(s.CommandLogRetentionDays, 0, 3650).ToString();
         CaptureOnCloseCheck.IsChecked = s.CaptureTranscriptsOnClose;
         CaptureOnClearCheck.IsChecked = s.CaptureTranscriptsOnClear;
@@ -215,6 +217,7 @@ public partial class SettingsWindow : Window
         s.AutoCopyOnSelect = AutoCopyCheck.IsChecked == true;
         s.CtrlClickOpensUrls = CtrlClickUrlCheck.IsChecked == true;
         if (int.TryParse(AutoSaveBox.Text, out int asv)) s.AutoSaveIntervalSeconds = asv;
+        SaveResumeSettings(s);
         if (int.TryParse(LogRetentionDaysBox.Text, out int retentionDays))
             s.CommandLogRetentionDays = Math.Clamp(retentionDays, 0, 3650);
         s.CaptureTranscriptsOnClose = CaptureOnCloseCheck.IsChecked == true;
