@@ -65,6 +65,29 @@ public sealed class TeamsPaneHost : ITeamsPaneHost
         return new TeamsPaneSnapshot(state.PromptCount, hasChild);
     }
 
+    /// <summary>Every open pane (workspace → tab → split leaves) with its names, on the UI thread.</summary>
+    public IReadOnlyList<TeamsPaneEntry> ListPanes() => OnUi<IReadOnlyList<TeamsPaneEntry>>(() =>
+    {
+        var result = new List<TeamsPaneEntry>();
+        var viewModel = _viewModel();
+        if (viewModel == null)
+            return result;
+        foreach (var workspace in viewModel.Workspaces)
+        {
+            foreach (var surface in workspace.Surfaces)
+            {
+                foreach (var leaf in surface.RootNode.GetLeaves())
+                {
+                    if (string.IsNullOrWhiteSpace(leaf.PaneId) || surface.GetSession(leaf.PaneId) is not { } session)
+                        continue;
+                    var title = surface.GetPaneTitle(leaf.PaneId, string.IsNullOrWhiteSpace(session.Title) ? surface.Surface.Name : session.Title);
+                    result.Add(new TeamsPaneEntry(new TeamsPaneRef(workspace.Workspace.Id, surface.Surface.Id, leaf.PaneId), workspace.Name, title));
+                }
+            }
+        }
+        return result;
+    }) ?? [];
+
     private sealed record SessionState(long PromptCount, int? ShellPid);
 
     private sealed class Unsubscribe(Action action) : IDisposable

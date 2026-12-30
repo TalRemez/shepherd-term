@@ -560,10 +560,15 @@ public partial class MainViewModel : ObservableObject
             NotificationSource.Cli,
             options,
             ask,
-            menu);
+            menu,
+            update: IsUpdateNotification(args));
 
         return JsonSerializer.Serialize(new { ok = true, paneId });
     }
+
+    /// <summary><c>cmux notify --update</c>: an update that doesn't wait for a reply (see TerminalNotification.IsUpdate).</summary>
+    private static bool IsUpdateNotification(Dictionary<string, string> args) =>
+        string.Equals(args.GetValueOrDefault("update"), "true", StringComparison.OrdinalIgnoreCase);
 
     private string HandleWorkspaceList()
     {

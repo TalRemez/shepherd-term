@@ -7,6 +7,31 @@ namespace Cmux.Core.Services;
 /// <summary>Identifies a pane: workspace → surface (tab) → pane.</summary>
 public sealed record TeamsPaneRef(string WorkspaceId, string SurfaceId, string PaneId);
 
+/// <summary>What kind of card a <see cref="TeamsQuestion"/> belongs to (persisted; null = a question).</summary>
+public static class TeamsQuestionKind
+{
+    /// <summary>An update (<c>cmux notify --update</c>): the agent isn't waiting; a reply is optional.</summary>
+    public const string Update = "update";
+    /// <summary>The "Message an agent" card: the answer names the pane (a per-card token).</summary>
+    public const string Message = "message";
+}
+
+/// <summary>
+/// One entry of a "Message an agent" card's pane dropdown. The card only carries the opaque
+/// <see cref="Token"/>; the pane ids never leave cmux.
+/// </summary>
+public sealed record TeamsPaneChoice
+{
+    public string Token { get; set; } = "";
+    public string WorkspaceId { get; set; } = "";
+    public string SurfaceId { get; set; } = "";
+    public string PaneId { get; set; } = "";
+    public string? Label { get; set; }
+
+    [JsonIgnore]
+    public TeamsPaneRef Pane => new(WorkspaceId, SurfaceId, PaneId);
+}
+
 /// <summary>A question card cmux sent; its id is the capability that lets an answer reach the pane.</summary>
 public sealed record TeamsQuestion
 {
@@ -27,6 +52,28 @@ public sealed record TeamsQuestion
     /// </summary>
     public int? MenuCount { get; set; }
 
+    /// <summary><see cref="TeamsQuestionKind"/> (null = a question an agent is waiting on).</summary>
+    public string? Kind { get; set; }
+
+    /// <summary>"Message an agent" card: the panes it offers, by token (null for other kinds).</summary>
+    public List<TeamsPaneChoice>? Choices { get; set; }
+
+    /// <summary>
+    /// "Message an agent" card replaced by a newer one (the pane list changed). Informational: the
+    /// old card still works while it is outstanding and the chosen pane exists.
+    /// </summary>
+    public string? SupersededBy { get; set; }
+
+    [JsonIgnore]
+    public bool IsUpdate => Kind == TeamsQuestionKind.Update;
+
+    [JsonIgnore]
+    public bool IsMessageCard => Kind == TeamsQuestionKind.Message;
+
+    /// <summary>The message card's choice for <paramref name="token"/> (exact match), else null.</summary>
+    public TeamsPaneChoice? FindChoice(string? token) =>
+        string.IsNullOrEmpty(token) ? null : Choices?.FirstOrDefault(c => string.Equals(c.Token, token, StringComparison.Ordinal));
+
     /// <summary>
     /// The pane when the question was issued, to detect that the agent has exited by the time the
     /// answer arrives. In memory only: after a restart prompt counters start over.
@@ -45,6 +92,9 @@ public sealed class TeamsAskState
     public List<TeamsQuestion> Questions { get; set; } = [];
     /// <summary>Responder UPN learned from the first valid answer (soft responder check).</summary>
     public string? MyAccount { get; set; }
+    /// <summary>The live "Message an agent" card (at most one), and when it was posted.</summary>
+    public string? MessageCardId { get; set; }
+    public DateTimeOffset? MessageCardPostedAt { get; set; }
 }
 
 /// <summary>
@@ -124,7 +174,8 @@ public sealed class TeamsQuestionStore
     /// <summary>Issues a question for <paramref name="pane"/> (or a pane-less test question).</summary>
     public TeamsQuestion Issue(
         TeamsPaneRef? pane, string? workspaceName, string? paneTitle, TimeSpan lifetime, bool isTest = false,
-        TeamsPaneSnapshot? issuedState = null, int? menuCount = null)
+        TeamsPaneSnapshot? issuedState = null, int? menuCount = null,
+        string? kind = null, IReadOnlyList<TeamsPaneChoice>? choices = null)
     {
         var now = _utcNow();
         lock (_lock)
@@ -146,6 +197,8 @@ public sealed class TeamsQuestionStore
                 ExpiresAt = now + lifetime,
                 IssuedState = issuedState,
                 MenuCount = menuCount is > 0 ? menuCount : null,
+                Kind = kind,
+                Choices = choices is { Count: > 0 } ? choices.Select(c => c with { }).ToList() : null,
             };
             _state.Questions.Add(question);
             Prune(now);
@@ -189,6 +242,27 @@ public sealed class TeamsQuestionStore
             q.AnsweredAt = now;
             Save();
             return null;
+        }
+    }
+
+    /// <summary>The live "Message an agent" card id and when it was posted (both null if none).</summary>
+    public (string? Id, DateTimeOffset? PostedAt) MessageCard
+    {
+        get { lock (_lock) return (_state.MessageCardId, _state.MessageCardPostedAt); }
+    }
+
+    /// <summary>Records the live "Message an agent" card; the previous one (if unanswered) is marked superseded.</summary>
+    public void SetMessageCard(string id, DateTimeOffset postedAt)
+    {
+        lock (_lock)
+        {
+            var previous = _state.MessageCardId;
+            if (previous != null && !string.Equals(previous, id, StringComparison.OrdinalIgnoreCase)
+                && _state.Questions.FirstOrDefault(q => string.Equals(q.Id, previous, StringComparison.OrdinalIgnoreCase)) is { AnsweredAt: null } old)
+                old.SupersededBy = id;
+            _state.MessageCardId = id;
+            _state.MessageCardPostedAt = postedAt;
+            Save();
         }
     }
 

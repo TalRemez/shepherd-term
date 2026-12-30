@@ -1580,7 +1580,7 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Two-way" Style="{StaticResource SectionLabel}" />
                                     <CheckBox x:Name="TeamsTwoWayCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Two-way replies: pane notifications get answer buttons (cmux ask always does)" />
+                                              Content="Two-way replies: pane notifications become answerable cards (cmux ask and updates always are)" />
                                 </Grid>
 
                                 <Grid Margin="0,0,0,10">
@@ -1605,7 +1605,18 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Question lifetime (h)" Style="{StaticResource SectionLabel}" />
                                     <TextBox x:Name="TeamsQuestionLifetimeBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
-                                             HorizontalAlignment="Left" ToolTip="A question card can be answered for this many hours (1-336)." />
+                                             HorizontalAlignment="Left" ToolTip="Any unanswered card (question, update, Message an agent) can be answered for this many hours, as long as its pane is open. Default 24; up to 720 (30 days, the flow's wait limit)." />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Message an agent" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="TeamsMessageCardCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Keep a &quot;Message an agent&quot; card in Teams"
+                                              ToolTip="cmux keeps one card in your Teams chat with a list of open panes and a text box: pick a pane, type, Send, and cmux types it into that pane (then Enter). A fresh card follows each use, and when panes open or close (at most every 5 minutes). Nothing is typed into a pane that is at a shell prompt." />
                                 </Grid>
 
                                 <Grid Margin="0,0,0,10">
@@ -1670,7 +1681,7 @@
                                     <TextBlock Text="Min Interval (sec)" Style="{StaticResource SectionLabel}" />
                                     <TextBox x:Name="TeamsMinIntervalBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
                                              HorizontalAlignment="Left"
-                                             ToolTip="At most one plain notification per pane in this many seconds; bursts are collapsed and counted in the next message. Questions are never rate limited. 0 = no limit." />
+                                             ToolTip="At most one plain notification (and one update) per pane in this many seconds; bursts are collapsed and counted in the next message. Questions are never rate limited. 0 = no limit." />
                                 </Grid>
 
                                 <Grid Margin="0,0,0,10">

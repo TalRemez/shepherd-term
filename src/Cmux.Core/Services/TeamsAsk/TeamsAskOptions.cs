@@ -16,6 +16,8 @@ public sealed record TeamsAskOptions
     /// <summary>Resolved answers folder (null if none could be determined).</summary>
     public string? AnswersFolder { get; init; }
     public TimeSpan QuestionLifetime { get; init; } = TimeSpan.FromHours(24);
+    /// <summary>Keep a "Message an agent" card in the Teams chat (setting on; Teams configuration is checked separately).</summary>
+    public bool MessageCard { get; init; } = true;
     /// <summary>Configured recipient UPN ("my account"); null = use the one learned from the first answer.</summary>
     public string? MyAccount { get; init; }
     public int MaxAnswerLength { get; init; } = DefaultMaxAnswerLength;
@@ -32,10 +34,18 @@ public sealed record TeamsAskOptions
         Enabled = s.TeamsNotificationsEnabled,
         TwoWay = s.TeamsTwoWayReplies,
         AnswersFolder = ResolveAnswersFolder(s.TeamsAnswersFolder, environment ?? Environment.GetEnvironmentVariable),
-        QuestionLifetime = TimeSpan.FromHours(Math.Clamp(s.TeamsQuestionLifetimeHours, 1, 24 * 14)),
+        QuestionLifetime = LifetimeFromHours(s.TeamsQuestionLifetimeHours),
+        MessageCard = s.TeamsMessageCardEnabled,
         MyAccount = string.IsNullOrWhiteSpace(s.TeamsRecipient) ? null : s.TeamsRecipient.Trim(),
         FollowUpWindow = TimeSpan.FromSeconds(Math.Clamp(s.TeamsFollowUpSeconds, 0, 600)),
     };
+
+    /// <summary>Longest question lifetime: the flow's "wait for a response" gives up after 30 days.</summary>
+    public const int MaxQuestionLifetimeHours = 24 * 30;
+
+    /// <summary>The lifetime setting (hours), clamped to 1 h … 30 days.</summary>
+    public static TimeSpan LifetimeFromHours(int hours) =>
+        TimeSpan.FromHours(Math.Clamp(hours, 1, MaxQuestionLifetimeHours));
 
     /// <summary>
     /// Configured folder (environment variables expanded), else <c>%OneDriveCommercial%\cmux\answers</c>,

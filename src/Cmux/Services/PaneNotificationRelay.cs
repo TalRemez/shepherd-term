@@ -30,9 +30,12 @@ public static class PaneNotificationRelay
     {
         session.NotificationReceived += (title, subtitle, body) =>
         {
+            // "[update] …" marks an update that doesn't wait for a reply (like `cmux notify --update`).
+            var update = TeamsUpdateMarker.TryStrip(title, body, out var cleanTitle, out var cleanBody);
             void Add() => notifications.AddNotification(
                 workspaceId, surfaceId, paneId,
-                title, subtitle, body, NotificationSource.Osc9);
+                update ? (cleanTitle.Length > 0 ? cleanTitle : "Terminal") : title, subtitle, update ? cleanBody : body,
+                NotificationSource.Osc9, update: update);
 
             if (dispatcher == null || dispatcher.CheckAccess())
                 Add();

@@ -41,6 +41,14 @@ public record TerminalNotification
     /// off for ordinary notifications.
     /// </summary>
     public bool Ask { get; init; }
+
+    /// <summary>
+    /// An update that doesn't wait for a reply (<c>cmux notify --update</c>, or an OSC notification
+    /// starting with <c>[update]</c>). Sent to Teams as an answerable card with an optional reply
+    /// box, never deferred, rate limited like plain notifications, no "still waiting" follow-ups.
+    /// The agent is not waiting: pane status trackers must not treat it as needing input.
+    /// </summary>
+    public bool IsUpdate { get; init; }
 }
 
 public record AppNotification

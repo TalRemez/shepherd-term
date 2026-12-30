@@ -56,7 +56,8 @@ public static class PaneActivityHub
         Tracker.StateChanged += OnStateChanged;
         App.NotificationService.NotificationAdded += n =>
         {
-            if (!string.IsNullOrEmpty(n.PaneId))
+            // Updates (`cmux notify --update`, OSC "[update]") are informational: the agent isn't waiting.
+            if (!string.IsNullOrEmpty(n.PaneId) && !n.IsUpdate)
             {
                 Tracker.OnAttention(n.PaneId);
                 QueueFlush();

@@ -3,18 +3,25 @@ using System.Text.Json;
 namespace Cmux.Core.Services;
 
 /// <summary>One card submission, as saved by the flow.</summary>
+/// <param name="Pane">
+/// "Message an agent" card: the chosen dropdown value (<c>data.pane</c>, an opaque per-card token),
+/// else null. Other cards ignore it.
+/// </param>
 public sealed record TeamsAnswer(
     string QuestionId,
     string Action,
     string? Text,
     string? ResponderUpn,
-    string? ResponderName);
+    string? ResponderName,
+    string? Pane = null);
 
 /// <summary>
 /// Parses the answer file the flow writes. "File content = Body of Post adaptive card and wait for
 /// a response" gives <c>{ "data": { questionId, action, answer }, "responder": { userPrincipalName, … } }</c>;
 /// some exports wrap that in <c>{ "body": … }</c>, and a hand-built flow may write the flat
 /// <c>{ questionId, action, answer }</c>. All three are accepted; property names are case-insensitive.
+/// The flow merges every card input into <c>data</c>: <c>answer</c> (text box) and, on the "Message
+/// an agent" card, <c>pane</c> (dropdown). Unknown fields are ignored.
 /// </summary>
 public static class TeamsAnswerParser
 {
@@ -92,7 +99,8 @@ public static class TeamsAnswerParser
                     name = String(r, "displayName");
                 }
 
-                answer = new TeamsAnswer(questionId.Trim(), action.Trim(), String(data.Value, "answer"), Blank(upn), Blank(name));
+                answer = new TeamsAnswer(questionId.Trim(), action.Trim(), String(data.Value, "answer"), Blank(upn), Blank(name),
+                    Blank(String(data.Value, "pane")));
                 return true;
             }
             finally

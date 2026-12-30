@@ -115,8 +115,16 @@ public class CmuxSettings
     public bool TeamsTwoWayReplies { get; set; } = true;
     /// <summary>OneDrive-synced answers folder ("" = %OneDriveCommercial%\cmux\answers, else %OneDrive%\cmux\answers).</summary>
     public string TeamsAnswersFolder { get; set; } = "";
-    /// <summary>A question can be answered for this many hours.</summary>
+    /// <summary>
+    /// A question, update or "Message an agent" card can be answered for this many hours (1-720:
+    /// up to the flow's 30-day wait limit).
+    /// </summary>
     public int TeamsQuestionLifetimeHours { get; set; } = 24;
+    /// <summary>
+    /// Keep one "Message an agent" card in the Teams chat (pick a pane, type a message). Only used
+    /// when Teams forwarding is configured. Missing in older settings.json files = on.
+    /// </summary>
+    public bool TeamsMessageCardEnabled { get; set; } = true;
     /// <summary>
     /// Your Teams sign-in (UPN): sent as "recipient" so the flow knows whom to message, and (when
     /// set here) the only responder whose answers are accepted. Empty = the Windows sign-in UPN,

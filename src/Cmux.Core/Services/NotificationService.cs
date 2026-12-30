@@ -31,7 +31,8 @@ public class NotificationService
         NotificationSource source,
         IReadOnlyList<string>? options = null,
         bool ask = false,
-        IReadOnlyList<string>? menu = null)
+        IReadOnlyList<string>? menu = null,
+        bool update = false)
     {
         var notification = new TerminalNotification
         {
@@ -45,6 +46,7 @@ public class NotificationService
             Options = options is { Count: > 0 } ? options : null,
             Menu = menu is { Count: > 0 } ? menu : null,
             Ask = ask,
+            IsUpdate = update && !ask,
             IsRead = false,
         };
 

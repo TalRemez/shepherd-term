@@ -13,10 +13,30 @@ internal sealed class FakeTeamsPaneHost : ITeamsPaneHost
     private readonly object _lock = new();
     private readonly List<(string Pane, byte[] Data)> _writes = [];
 
-    public void Add(TeamsPaneRef pane, string workspaceName, string paneTitle) =>
-        _panes[pane.PaneId] = new TeamsPaneInfo(workspaceName, paneTitle);
+    private readonly List<TeamsPaneRef> _order = [];
 
-    public void Remove(string paneId) => _panes.TryRemove(paneId, out _);
+    public void Add(TeamsPaneRef pane, string workspaceName, string paneTitle)
+    {
+        _panes[pane.PaneId] = new TeamsPaneInfo(workspaceName, paneTitle);
+        lock (_lock)
+        {
+            _order.RemoveAll(p => p.PaneId == pane.PaneId);
+            _order.Add(pane);
+        }
+    }
+
+    public void Remove(string paneId)
+    {
+        _panes.TryRemove(paneId, out _);
+        lock (_lock) _order.RemoveAll(p => p.PaneId == paneId);
+    }
+
+    public IReadOnlyList<TeamsPaneEntry> ListPanes()
+    {
+        lock (_lock)
+            return _order.Select(p => _panes.TryGetValue(p.PaneId, out var i) ? new TeamsPaneEntry(p, i.WorkspaceName, i.PaneTitle) : null)
+                .Where(e => e != null).Select(e => e!).ToList();
+    }
 
     public TeamsPaneInfo? FindPane(TeamsPaneRef pane) => _panes.TryGetValue(pane.PaneId, out var info) ? info : null;
 
@@ -153,9 +173,11 @@ internal sealed class AskHarness : IDisposable
         Service.IssueQuestion(pane, "Backend", pane == PaneA ? "Claude A" : "Claude B")!;
 
     /// <summary>What the flow writes: the body of "Post adaptive card and wait for a response".</summary>
-    public static string AnswerJson(string questionId, string action, string? text = null, string? upn = Me, string shape = "data")
+    public static string AnswerJson(string questionId, string action, string? text = null, string? upn = Me, string shape = "data", string? pane = null)
     {
         var data = new Dictionary<string, object?> { ["questionId"] = questionId, ["action"] = action, ["answer"] = text ?? "" };
+        if (pane != null)
+            data["pane"] = pane;
         object? responder = upn == null ? null : new { userPrincipalName = upn, displayName = "Tal", id = "29:abc" };
         object doc = shape switch
         {
@@ -166,10 +188,10 @@ internal sealed class AskHarness : IDisposable
         return JsonSerializer.Serialize(doc);
     }
 
-    public Task<TeamsAnswerDecision> Answer(string questionId, string action, string? text = null, string? upn = Me, string? fileStem = null) =>
+    public Task<TeamsAnswerDecision> Answer(string questionId, string action, string? text = null, string? upn = Me, string? fileStem = null, string? pane = null) =>
         Service.Processor.HandleAsync(new TeamsAnswerFile(
             Path.Combine(Answers, (fileStem ?? questionId) + ".json"),
-            AnswerJson(questionId, action, text, upn),
+            AnswerJson(questionId, action, text, upn, pane: pane),
             Now));
 
     /// <summary>Drops an answer file the way OneDrive would deliver it.</summary>

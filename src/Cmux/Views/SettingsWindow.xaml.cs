@@ -1172,7 +1172,8 @@ public partial class SettingsWindow : Window
         TeamsIncludeCwdCheck.IsChecked = s.TeamsIncludeWorkingDirectory;
         TeamsTwoWayCheck.IsChecked = s.TeamsTwoWayReplies;
         TeamsAnswersFolderBox.Text = s.TeamsAnswersFolder ?? "";
-        TeamsQuestionLifetimeBox.Text = Math.Clamp(s.TeamsQuestionLifetimeHours, 1, 336).ToString();
+        TeamsQuestionLifetimeBox.Text = Math.Clamp(s.TeamsQuestionLifetimeHours, 1, TeamsAskOptions.MaxQuestionLifetimeHours).ToString();
+        TeamsMessageCardCheck.IsChecked = s.TeamsMessageCardEnabled;
         TeamsFollowUpBox.Text = Math.Clamp(s.TeamsFollowUpSeconds, 0, 600).ToString();
         TeamsRecipientBox.Text = s.TeamsRecipient ?? "";
 
@@ -1253,7 +1254,8 @@ public partial class SettingsWindow : Window
         s.TeamsTwoWayReplies = TeamsTwoWayCheck.IsChecked == true;
         s.TeamsAnswersFolder = TeamsAnswersFolderBox.Text?.Trim() ?? "";
         if (int.TryParse(TeamsQuestionLifetimeBox.Text, out var hours))
-            s.TeamsQuestionLifetimeHours = Math.Clamp(hours, 1, 336);
+            s.TeamsQuestionLifetimeHours = Math.Clamp(hours, 1, TeamsAskOptions.MaxQuestionLifetimeHours);
+        s.TeamsMessageCardEnabled = TeamsMessageCardCheck.IsChecked == true;
         if (int.TryParse(TeamsFollowUpBox.Text, out var followUpSeconds))
             s.TeamsFollowUpSeconds = Math.Clamp(followUpSeconds, 0, 600);
         s.TeamsRecipient = TeamsRecipientBox.Text?.Trim() ?? "";
