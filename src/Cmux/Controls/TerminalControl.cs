@@ -1764,7 +1764,14 @@ public class TerminalControl : FrameworkElement
         base.OnMouseWheel(e);
         if (_session == null) return;
 
-        // Mouse wheel reporting
+        // Touchpads and smooth-scrolling mice send many small deltas per gesture (a fraction of the
+        // 120-unit notch each). Accumulate them so scrolling is proportional, like Windows Terminal,
+        // instead of moving a fixed amount per event.
+        int lines = WheelLines(e.Delta);
+        e.Handled = true;
+        if (lines == 0) return;
+
+        // Mouse wheel reporting: one report per line scrolled.
         if (IsMouseTrackingActive)
         {
             if (_cols <= 0 || _rows <= 0) return;
@@ -1772,19 +1779,41 @@ public class TerminalControl : FrameworkElement
             var pos = e.GetPosition(this);
             int col = Math.Clamp((int)(pos.X / _cellWidth), 0, _cols - 1);
             int row = Math.Clamp((int)(pos.Y / _cellHeight), 0, _rows - 1);
-            int button = e.Delta > 0 ? 64 : 65; // 64 = scroll up, 65 = scroll down
-            SendMouseReport(button, col, row, true);
-            e.Handled = true;
+            int button = lines < 0 ? 64 : 65; // 64 = scroll up, 65 = scroll down
+            for (int i = 0; i < Math.Min(Math.Abs(lines), 10); i++)
+                SendMouseReport(button, col, row, true);
             return;
         }
 
         // Scrollback navigation
-        int lines = e.Delta > 0 ? -3 : 3;
         _scrollOffset = Math.Clamp(_scrollOffset + lines, -_session.Buffer.ScrollbackCount, 0);
         _followOutput = _scrollOffset == 0;
         _lastScrollbackCount = _session.Buffer.ScrollbackCount;
         RequestRender(System.Windows.Threading.DispatcherPriority.Render);
-        e.Handled = true;
+    }
+
+    private int _wheelRemainder;
+
+    /// <summary>
+    /// Lines to scroll for a wheel delta (negative = up), using the Windows "lines per notch"
+    /// setting and carrying sub-line remainders between events.
+    /// </summary>
+    internal int WheelLines(int delta) => WheelLines(delta, SystemParameters.WheelScrollLines, ref _wheelRemainder);
+
+    internal static int WheelLines(int delta, int linesPerNotch, ref int remainder)
+    {
+        // A wheel direction change drops the leftover from the other direction.
+        if (remainder != 0 && Math.Sign(remainder) != Math.Sign(delta))
+            remainder = 0;
+
+        // -1 means "one page per notch"; treat it as a generous 10 lines.
+        if (linesPerNotch <= 0)
+            linesPerNotch = 10;
+
+        remainder += delta * linesPerNotch;
+        int lines = remainder / Mouse.MouseWheelDeltaForOneLine;
+        remainder -= lines * Mouse.MouseWheelDeltaForOneLine;
+        return -lines;
     }
 
     // --- Visual tree ---
