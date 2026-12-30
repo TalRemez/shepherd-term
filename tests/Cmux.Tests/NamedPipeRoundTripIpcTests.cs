@@ -13,6 +13,8 @@ namespace Cmux.Tests;
 /// Each half is tested against a hand-written raw peer, plus end-to-end client/server tests.
 /// (Previously both sides wrote a UTF-8 BOM before reading and deadlocked each other; neither sends a BOM now.)
 /// </summary>
+// Real pipes with timeouts: run alone so a loaded parallel run can't trip them.
+[Collection("RealTimeTimers")]
 public class NamedPipeRoundTripIpcTests : IDisposable
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
