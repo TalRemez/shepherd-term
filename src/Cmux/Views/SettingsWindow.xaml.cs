@@ -178,6 +178,7 @@ public partial class SettingsWindow : Window
 
         LoadTeamsSettings(s);
         LoadAgentStatusSettings(s);
+        LoadIntegrationSettings();
         LoadHighlightSettings(s);
 
         UseCustomTerminalColorsCheck.IsChecked = s.UseCustomTerminalColors;
@@ -1077,6 +1078,14 @@ public partial class SettingsWindow : Window
         AgentStatusBellCheck.IsChecked = s.AgentStatusBellMeansAttention;
         AgentStatusTabDotsCheck.IsChecked = s.AgentStatusTabDots;
         AgentStatusBarCountsCheck.IsChecked = s.AgentStatusBarCounts;
+        AttentionNotificationsCheck.IsChecked = s.AttentionFromNotifications;
+        AttentionHooksCheck.IsChecked = s.AttentionFromHooks;
+        AttentionHookNotificationCheck.IsChecked = s.AttentionHookCreatesNotification;
+        AttentionBellFocusedCheck.IsChecked = s.AttentionBellFromFocusedPane;
+        AttentionBellDebounceBox.Text = PaneActivityOptions.FromSettings(s).BellDebounce.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        AttentionTeamsCheck.IsChecked = s.AttentionFromTeamsQuestions;
+        AttentionSoundCheck.IsChecked = s.AttentionPlaySound;
+        UpdateAttentionSubOptions();
         AgentStatusWorkingWindowBox.Text = Math.Clamp(s.AgentStatusWorkingWindowSeconds, 1, 60).ToString();
 
         _suppressAgentStatusEvents = true;
@@ -1098,6 +1107,15 @@ public partial class SettingsWindow : Window
         s.AgentStatusBellMeansAttention = AgentStatusBellCheck.IsChecked == true;
         s.AgentStatusTabDots = AgentStatusTabDotsCheck.IsChecked == true;
         s.AgentStatusBarCounts = AgentStatusBarCountsCheck.IsChecked == true;
+        s.AttentionFromNotifications = AttentionNotificationsCheck.IsChecked == true;
+        s.AttentionFromHooks = AttentionHooksCheck.IsChecked == true;
+        s.AttentionHookCreatesNotification = AttentionHookNotificationCheck.IsChecked == true;
+        s.AttentionBellFromFocusedPane = AttentionBellFocusedCheck.IsChecked == true;
+        if (double.TryParse(AttentionBellDebounceBox.Text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var debounce)
+            && double.IsFinite(debounce))
+            s.AttentionBellDebounceSeconds = Math.Clamp(debounce, 0, 60);
+        s.AttentionFromTeamsQuestions = AttentionTeamsCheck.IsChecked == true;
+        s.AttentionPlaySound = AttentionSoundCheck.IsChecked == true;
         if (int.TryParse(AgentStatusWorkingWindowBox.Text, out var window))
             s.AgentStatusWorkingWindowSeconds = Math.Clamp(window, 1, 60);
         s.AgentStatusPreset = AgentStatusPresetCombo.SelectedValue as string ?? AgentStatusColors.DefaultPreset;
@@ -1105,6 +1123,15 @@ public partial class SettingsWindow : Window
         s.AgentStatusIdleColor = NormalizeHexColor(AgentStatusIdleHexBox.Text) ?? AgentStatusColors.Default.Idle;
         s.AgentStatusNeedsInputColor = NormalizeHexColor(AgentStatusNeedsInputHexBox.Text) ?? AgentStatusColors.Default.NeedsInput;
     }
+
+    /// <summary>Sub-options only matter when their parent source is on.</summary>
+    private void UpdateAttentionSubOptions()
+    {
+        AttentionHookNotificationCheck.IsEnabled = AttentionHooksCheck.IsChecked == true;
+        AttentionBellFocusedCheck.IsEnabled = AgentStatusBellCheck.IsChecked == true;
+    }
+
+    private void AttentionSourceCheck_Click(object sender, RoutedEventArgs e) => UpdateAttentionSubOptions();
 
     private void SetAgentStatusColors(AgentStatusColorSet colors)
     {

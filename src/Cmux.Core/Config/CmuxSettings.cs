@@ -64,7 +64,7 @@ public class CmuxSettings
     public bool AgentStatusFlashTaskbar { get; set; } = true;
     /// <summary>Restore cmux if minimized and show it on top (without taking keyboard focus) when a pane starts needing you.</summary>
     public bool AgentStatusPopWindow { get; set; } = true;
-    /// <summary>BEL from a pane that isn't focused means it needs you.</summary>
+    /// <summary>BEL from a pane that isn't focused means it needs you (attention source "Terminal bell").</summary>
     public bool AgentStatusBellMeansAttention { get; set; } = true;
     /// <summary>Status dot on each tab.</summary>
     public bool AgentStatusTabDots { get; set; } = true;
@@ -77,6 +77,31 @@ public class CmuxSettings
     public string AgentStatusWorkingColor { get; set; } = AgentStatusColors.Default.Working;
     public string AgentStatusIdleColor { get; set; } = AgentStatusColors.Default.Idle;
     public string AgentStatusNeedsInputColor { get; set; } = AgentStatusColors.Default.NeedsInput;
+
+    // ── Agent attention: what marks a pane "needs you" (sources) ──
+    // Missing keys in an older settings.json keep these defaults (all on except the focused-pane bell).
+
+    /// <summary>Notifications from panes (OSC 9/99/777, <c>cmux notify</c>/<c>ask</c>) mark the pane.</summary>
+    public bool AttentionFromNotifications { get; set; } = true;
+    /// <summary>Agent hooks (<c>cmux hook</c>, Claude Code / Codex) set the pane state; off = state reports and the hook's notification are ignored.</summary>
+    public bool AttentionFromHooks { get; set; } = true;
+    /// <summary>A hook "needs your input" (Notification event) also creates a cmux notification (panel, badge, Teams).</summary>
+    public bool AttentionHookCreatesNotification { get; set; } = true;
+    /// <summary>A bell even from the pane the user is looking at (while cmux is active) marks it. Needs <see cref="AgentStatusBellMeansAttention"/>.</summary>
+    public bool AttentionBellFromFocusedPane { get; set; } = false;
+    /// <summary>Bells within this many seconds of the last one that counted are one attention event (agents ring repeatedly).</summary>
+    public double AttentionBellDebounceSeconds { get; set; } = 2;
+    /// <summary>Teams questions (<c>cmux ask</c> sent to Teams) mark the pane.</summary>
+    public bool AttentionFromTeamsQuestions { get; set; } = true;
+    /// <summary>Play the Windows "exclamation" sound when a pane starts needing you (at most once per 5 s).</summary>
+    public bool AttentionPlaySound { get; set; } = false;
+
+    // ── Claude Code integration (Settings → Claude Code integration, cmux integrate claude) ──
+
+    /// <summary>True when cmux set Claude Code's <c>preferredNotifChannel</c> to <c>terminal_bell</c> and remembers what was there.</summary>
+    public bool ClaudeNotifChannelRemembered { get; set; } = false;
+    /// <summary>Claude Code's <c>preferredNotifChannel</c> before cmux set it (null = the key was absent); restored when the bell option is turned off.</summary>
+    public string? ClaudePreviousNotifChannel { get; set; }
 
     // ── Restore & resume (after the pane's shell is gone: reboot, killed daemon) ──
 

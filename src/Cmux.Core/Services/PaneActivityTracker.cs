@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Cmux.Core.Config;
 
 namespace Cmux.Core.Services;
 
@@ -28,6 +29,34 @@ public sealed record PaneActivityOptions
     public TimeSpan ExplicitTimeout { get; init; } = TimeSpan.FromMinutes(10);
     /// <summary>BEL from a pane that isn't focused means it needs the user.</summary>
     public bool BellMeansAttention { get; init; } = true;
+    /// <summary>A BEL from the focused pane while cmux is active counts too (needs <see cref="BellMeansAttention"/>).</summary>
+    public bool BellFromFocusedPane { get; init; }
+    /// <summary>Bells within this window of the last bell that counted are the same attention event.</summary>
+    public TimeSpan BellDebounce { get; init; } = TimeSpan.FromSeconds(2);
+    /// <summary>Notifications (OSC 9/99/777, cmux notify/ask, hook notifications) mark the pane.</summary>
+    public bool NotificationsMeanAttention { get; init; } = true;
+    /// <summary>Teams questions mark the pane.</summary>
+    public bool TeamsQuestionsMeanAttention { get; init; } = true;
+
+    /// <summary>The tracker options for the user's settings (attention sources, bell, working window).</summary>
+    public static PaneActivityOptions FromSettings(CmuxSettings s) => new()
+    {
+        WorkingWindow = TimeSpan.FromSeconds(Math.Clamp(s.AgentStatusWorkingWindowSeconds, 1, 60)),
+        BellMeansAttention = s.AgentStatusBellMeansAttention,
+        BellFromFocusedPane = s.AttentionBellFromFocusedPane,
+        BellDebounce = TimeSpan.FromSeconds(double.IsFinite(s.AttentionBellDebounceSeconds) ? Math.Clamp(s.AttentionBellDebounceSeconds, 0, 60) : 2),
+        NotificationsMeanAttention = s.AttentionFromNotifications,
+        TeamsQuestionsMeanAttention = s.AttentionFromTeamsQuestions,
+    };
+}
+
+/// <summary>Where a "needs you" signal came from (each source can be turned off in Settings).</summary>
+public enum AttentionSource
+{
+    /// <summary>OSC 9/99/777, <c>cmux notify</c>/<c>ask</c>, a hook's notification.</summary>
+    Notification,
+    /// <summary>A question sent to Teams.</summary>
+    TeamsQuestion,
 }
 
 /// <summary>Published state of one pane.</summary>
@@ -87,6 +116,7 @@ public sealed class PaneActivityTracker
         public bool AgentSigns;
         public bool AgentDetected;
         public bool HasChild;
+        public DateTimeOffset? LastBell;
     }
 
     private PaneData Get(string paneId)
@@ -141,8 +171,21 @@ public sealed class PaneActivityTracker
             p.Explicit = null;
     });
 
-    /// <summary>A notification or question was raised from the pane (OSC 9/99/777, cmux notify/ask, Teams question).</summary>
-    public void OnAttention(string paneId) => Update(paneId, (p, _) => RaiseAttention(paneId, p));
+    /// <summary>
+    /// A notification or question was raised from the pane (OSC 9/99/777, cmux notify/ask, Teams
+    /// question). Ignored when that source is turned off.
+    /// </summary>
+    public void OnAttention(string paneId, AttentionSource source = AttentionSource.Notification) => Update(paneId, (p, _) =>
+    {
+        var options = _options();
+        var enabled = source switch
+        {
+            AttentionSource.TeamsQuestion => options.TeamsQuestionsMeanAttention,
+            _ => options.NotificationsMeanAttention,
+        };
+        if (enabled)
+            RaiseAttention(paneId, p);
+    });
 
     private void RaiseAttention(string paneId, PaneData p)
     {
@@ -160,13 +203,23 @@ public sealed class PaneActivityTracker
             p.Explicit = null;
     });
 
-    /// <summary>BEL (0x07) from the pane: attention when enabled and the pane isn't the one the user is looking at.</summary>
-    public void OnBell(string paneId) => Update(paneId, (p, _) =>
+    /// <summary>
+    /// BEL (0x07) from the pane: attention when enabled and the pane isn't the one the user is looking
+    /// at (unless <see cref="PaneActivityOptions.BellFromFocusedPane"/>). Agents may ring several times
+    /// in a row: bells within <see cref="PaneActivityOptions.BellDebounce"/> of the last bell that
+    /// counted are the same event, so a burst neither re-flashes after the user looked nor re-marks a
+    /// pane the user just answered.
+    /// </summary>
+    public void OnBell(string paneId) => Update(paneId, (p, now) =>
     {
-        if (!_options().BellMeansAttention)
+        var options = _options();
+        if (!options.BellMeansAttention)
             return;
-        if (_appActive && string.Equals(paneId, _focusedPaneId, StringComparison.Ordinal))
+        if (!options.BellFromFocusedPane && _appActive && string.Equals(paneId, _focusedPaneId, StringComparison.Ordinal))
             return;
+        if (p.LastBell is { } last && now - last < options.BellDebounce)
+            return;
+        p.LastBell = now;
         RaiseAttention(paneId, p);
     });
 

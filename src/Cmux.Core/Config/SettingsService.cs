@@ -191,6 +191,66 @@ public static class SettingsService
         }
     }
 
+    /// <summary>cmux's settings.json (<c>%LOCALAPPDATA%\cmux\settings.json</c>).</summary>
+    public static string DefaultPath => SettingsPath;
+
+    /// <summary>Reads a settings file without touching the cached <see cref="Current"/> (defaults when missing or unreadable).</summary>
+    public static CmuxSettings ReadFile(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? Deserialize(File.ReadAllText(path), out _) : new CmuxSettings();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new CmuxSettings();
+        }
+    }
+
+    /// <summary>
+    /// Sets a few keys of the settings file at <paramref name="path"/> without rewriting the rest
+    /// (for <c>cmux integrate</c>, which runs outside the app). Unknown keys stay; an unparseable file
+    /// is left alone (returns false). Written atomically.
+    /// </summary>
+    public static bool PatchFile(string path, CmuxSettings source, IEnumerable<string> keys)
+    {
+        try
+        {
+            JsonObject root;
+            if (File.Exists(path))
+            {
+                var text = File.ReadAllText(path);
+                if (string.IsNullOrWhiteSpace(text))
+                    root = new JsonObject(NodeOptions);
+                else if (JsonNode.Parse(text, NodeOptions, DocumentOptions) is JsonObject parsed)
+                    root = parsed;
+                else
+                    return false;
+            }
+            else
+            {
+                root = new JsonObject(NodeOptions);
+            }
+
+            var values = JsonSerializer.SerializeToNode(source, JsonOptions) as JsonObject;
+            if (values == null)
+                return false;
+            foreach (var key in keys)
+                root[key] = values[key]?.DeepClone();
+
+            var dir = Path.GetDirectoryName(Path.GetFullPath(path))!;
+            Directory.CreateDirectory(dir);
+            var tmpPath = path + ".tmp-" + Guid.NewGuid().ToString("N");
+            File.WriteAllText(tmpPath, root.ToJsonString(JsonOptions));
+            File.Move(tmpPath, path, overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Resets settings to defaults and persists the result.
     /// </summary>

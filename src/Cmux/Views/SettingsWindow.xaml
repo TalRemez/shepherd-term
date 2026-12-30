@@ -1502,51 +1502,6 @@
                                         <ColumnDefinition Width="160" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Pulse" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="AgentStatusPulseCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Pulse panes and badges that need you" />
-                                </Grid>
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Workspaces" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="AgentStatusFlashWorkspacesCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Flash workspaces that need me" />
-                                </Grid>
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Taskbar" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="AgentStatusFlashTaskbarCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Flash the taskbar button until I switch to cmux when a pane needs me" />
-                                </Grid>
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Pop up" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="AgentStatusPopWindowCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Restore cmux and show it on top when a pane needs me (doesn't take keyboard focus)" />
-                                </Grid>
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Bell" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="AgentStatusBellCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="A bell from a pane I'm not looking at means it needs me" />
-                                </Grid>
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
                                     <TextBlock Text="Tabs" Style="{StaticResource SectionLabel}" />
                                     <CheckBox x:Name="AgentStatusTabDotsCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
                                               Content="Status dot on each tab" />
@@ -1627,6 +1582,214 @@
                                                 Tag="AgentStatusNeedsInput" Click="PickAgentStatusColor_Click" />
                                     </StackPanel>
                                 </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#FF1A1A1A" CornerRadius="6" Padding="14,12" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Agent attention" FontWeight="SemiBold" FontSize="14"
+                                           Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,4" />
+                                <TextBlock Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"
+                                           Text="What marks a pane as &quot;needs you&quot; (red, &quot;!&quot;, pulse) and what cmux does about it. Typing into the pane clears it." />
+                                <TextBlock Text="Sources" FontWeight="SemiBold" FontSize="12"
+                                           Foreground="{StaticResource ForegroundBrush}" Margin="0,6,0,8" />
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Notifications" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AttentionNotificationsCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Notifications from panes (OSC 9/99/777, cmux notify/ask)" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Agent hooks" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AttentionHooksCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}" Click="AttentionSourceCheck_Click"
+                                              Content="Claude Code / Codex hooks (cmux hook)"
+                                              ToolTip="Off: hook state reports (working / idle / needs you) and the hook's notification are ignored. Session ids for resume are still recorded." />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AttentionHookNotificationCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}" Margin="22,0,0,0"
+                                              Content="Hook &quot;needs your input&quot; also creates a cmux notification (panel, badge, Teams)" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Bell" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AgentStatusBellCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}" Click="AttentionSourceCheck_Click"
+                                              Content="Terminal bell (BEL) from a pane I'm not looking at" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AttentionBellFocusedCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}" Margin="22,0,0,0"
+                                              Content="…even from the focused pane"
+                                              ToolTip="A bell while cmux is active and the pane is visible still marks it (no flash: you're looking at it)." />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Bell debounce (s)" Style="{StaticResource SectionLabel}" />
+                                    <TextBox x:Name="AttentionBellDebounceBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
+                                             HorizontalAlignment="Left"
+                                             ToolTip="Bells within this many seconds count as one (agents may ring repeatedly). Default 2." />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Teams" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AttentionTeamsCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Teams questions" />
+                                </Grid>
+                                <TextBlock Text="Actions" FontWeight="SemiBold" FontSize="12"
+                                           Foreground="{StaticResource ForegroundBrush}" Margin="0,6,0,8" />
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Pulse" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AgentStatusPulseCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Pulse panes and badges that need me" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Workspaces" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AgentStatusFlashWorkspacesCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Flash workspaces in the sidebar that need me" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Taskbar" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AgentStatusFlashTaskbarCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Flash the taskbar button until I switch to cmux" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Pop up" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AgentStatusPopWindowCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Restore cmux and show it on top (doesn't take keyboard focus)" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Sound" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AttentionSoundCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Play a sound (Windows &quot;Exclamation&quot;, at most once every 5 s)" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#FF1A1A1A" CornerRadius="6" Padding="14,12" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Claude Code integration" FontWeight="SemiBold" FontSize="14"
+                                           Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,4" />
+                                <TextBlock Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"
+                                           Text="Connects Claude Code to cmux: 5 async hooks (session start, prompt, needs input, stop, session end) run cmux hook, so panes show exactly when Claude works, waits or needs you, and sessions resume after a restart. Async, so Claude never waits for cmux. Edits ~/.claude/settings.json safely: backup first, only cmux's entries. Same as: cmux integrate claude --bell" />
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Status" Style="{StaticResource SectionLabel}" />
+                                    <TextBlock x:Name="ClaudeIntegrationStatusText" Grid.Column="1" Foreground="{StaticResource ForegroundBrush}"
+                                               TextWrapping="Wrap" VerticalAlignment="Center" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Hooks run" Style="{StaticResource SectionLabel}" />
+                                    <TextBlock x:Name="ClaudeIntegrationExeText" Grid.Column="1" Foreground="{StaticResource ForegroundDimBrush}"
+                                               TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Margin="160,0,0,8">
+                                    <Button x:Name="ClaudeIntegrationInstallButton" Content="Install" Style="{StaticResource CmuxButton}" Padding="12,6"
+                                            Click="ClaudeIntegrationInstall_Click" />
+                                    <Button x:Name="ClaudeIntegrationRemoveButton" Content="Remove" Style="{StaticResource CmuxButton}" Padding="12,6" Margin="8,0,0,0"
+                                            Click="ClaudeIntegrationRemove_Click" />
+                                    <Button Content="Open settings file" Style="{StaticResource CmuxButton}" Padding="12,6" Margin="8,0,0,0"
+                                            Click="ClaudeIntegrationOpen_Click" />
+                                </StackPanel>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Bell" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="ClaudeBellCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}" Click="ClaudeBell_Click"
+                                              Content="Ask Claude Code to ring the terminal bell when it needs me"
+                                              ToolTip="Sets preferredNotifChannel to terminal_bell. The previous value is remembered and put back when you untick this." />
+                                </Grid>
+                                <TextBlock x:Name="ClaudeIntegrationResultText" Margin="160,0,0,0" FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{StaticResource ForegroundDimBrush}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#FF1A1A1A" CornerRadius="6" Padding="14,12" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Codex integration" FontWeight="SemiBold" FontSize="14"
+                                           Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,4" />
+                                <TextBlock Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"
+                                           Text="Adds notify = [cmux.exe, hook, --agent, codex] to ~/.codex/config.toml, so a finished Codex turn shows as idle. Codex runs only one notify program: an existing one is left alone. Same as: cmux integrate codex" />
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Status" Style="{StaticResource SectionLabel}" />
+                                    <TextBlock x:Name="CodexIntegrationStatusText" Grid.Column="1" Foreground="{StaticResource ForegroundBrush}"
+                                               TextWrapping="Wrap" VerticalAlignment="Center" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Hooks run" Style="{StaticResource SectionLabel}" />
+                                    <TextBlock x:Name="CodexIntegrationExeText" Grid.Column="1" Foreground="{StaticResource ForegroundDimBrush}"
+                                               TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" />
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Margin="160,0,0,8">
+                                    <Button x:Name="CodexIntegrationInstallButton" Content="Install" Style="{StaticResource CmuxButton}" Padding="12,6"
+                                            Click="CodexIntegrationInstall_Click" />
+                                    <Button x:Name="CodexIntegrationRemoveButton" Content="Remove" Style="{StaticResource CmuxButton}" Padding="12,6" Margin="8,0,0,0"
+                                            Click="CodexIntegrationRemove_Click" />
+                                    <Button Content="Open settings file" Style="{StaticResource CmuxButton}" Padding="12,6" Margin="8,0,0,0"
+                                            Click="CodexIntegrationOpen_Click" />
+                                </StackPanel>
+                                <TextBlock x:Name="CodexIntegrationResultText" Margin="160,0,0,0" FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{StaticResource ForegroundDimBrush}" />
                             </StackPanel>
                         </Border>
 
