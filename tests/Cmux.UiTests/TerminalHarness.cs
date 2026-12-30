@@ -23,7 +23,7 @@ internal sealed class TerminalHarness : IDisposable
     public List<string> Writes { get; } = [];
     public string AllWrites => string.Concat(Writes);
 
-    public TerminalHarness(double width = 480, double height = 160, GhosttyTheme? theme = null, string font = "Consolas", int fontSize = 16)
+    public TerminalHarness(double width = 480, double height = 160, GhosttyTheme? theme = null, string font = "Consolas", int fontSize = 16, HighlightRuleSet? highlight = null)
     {
         Control = new TerminalControl();
         theme ??= new GhosttyTheme
@@ -34,6 +34,8 @@ internal sealed class TerminalHarness : IDisposable
         theme.FontFamily = font;
         theme.FontSize = fontSize;
         Control.UpdateSettings(theme, font, fontSize);
+        // Deterministic: highlight rules only when a test asks for them, never from the user's settings.
+        Control.Highlighting = highlight ?? HighlightRuleSet.Empty;
 
         Control.Measure(new Size(width, height));
         Control.Arrange(new Rect(0, 0, width, height));

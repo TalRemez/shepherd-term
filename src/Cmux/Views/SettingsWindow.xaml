@@ -322,6 +322,14 @@
                             <TextBlock Text="Notifications" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
+                    <Button x:Name="NavHighlighting" Style="{StaticResource NavButton}"
+                            Click="NavButton_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE7E6;" FontFamily="Segoe MDL2 Assets" FontSize="14"
+                                       VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <TextBlock Text="Highlighting" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="NavAbout" Style="{StaticResource NavButton}"
                             Click="NavButton_Click">
                         <StackPanel Orientation="Horizontal">
@@ -1553,6 +1561,59 @@
                                            Foreground="{StaticResource ForegroundDimBrush}" />
                             </StackPanel>
                         </Border>
+                    </StackPanel>
+
+                    <!-- ═══ Highlighting Section ═══ -->
+                    <StackPanel x:Name="HighlightingSection" Visibility="Collapsed">
+                        <TextBlock Text="Highlighting" FontSize="18" FontWeight="SemiBold"
+                                   Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,8" />
+                        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" Margin="0,0,0,16"
+                                   Text="Colors agent output (Claude Code, Codex, shells) while drawing. Only text in the default color is recolored; colors chosen by the program are never changed. Copy, search and transcripts are unaffected." />
+
+                        <CheckBox x:Name="HighlightEnabledCheck" Content="Highlight agent output"
+                                  Style="{StaticResource SettingsCheck}" Margin="0,0,0,14"
+                                  Checked="HighlightEnabledCheck_Changed" Unchecked="HighlightEnabledCheck_Changed" />
+
+                        <TextBlock Text="Built-in rules" Style="{StaticResource SectionLabel}" Margin="0,0,0,6" />
+                        <StackPanel x:Name="HighlightBuiltInPanel" Margin="0,0,0,16" />
+
+                        <TextBlock Text="Custom rules" Style="{StaticResource SectionLabel}" Margin="0,0,0,2" />
+                        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" Margin="0,0,0,6"
+                                   Text="A .NET regular expression and a color (#RRGGBB). Custom rules win over the built-ins." />
+                        <ListBox x:Name="HighlightCustomList" Height="100"
+                                 Style="{StaticResource SettingsListBox}" ItemContainerStyle="{StaticResource SettingsListBoxItem}"
+                                 SelectionChanged="HighlightCustomList_SelectionChanged" Margin="0,0,0,8" />
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Pattern" Style="{StaticResource SectionLabel}" />
+                            <TextBox x:Name="HighlightPatternBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}"
+                                     FontFamily="Cascadia Code" />
+                        </Grid>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Color" Style="{StaticResource SectionLabel}" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                <TextBox x:Name="HighlightColorBox" Style="{StaticResource SettingsTextBox}" Width="100"
+                                         TextChanged="HighlightColorBox_TextChanged" />
+                                <Border x:Name="HighlightColorPreview" Width="24" Height="24" Margin="8,0,0,0" CornerRadius="3"
+                                        BorderThickness="1" BorderBrush="{StaticResource BorderBrush}" />
+                                <CheckBox x:Name="HighlightBoldCheck" Content="Bold" Style="{StaticResource SettingsCheck}"
+                                          Margin="16,0,0,0" />
+                            </StackPanel>
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Margin="0,2,0,6">
+                            <Button Content="Add / Update" Style="{StaticResource CmuxButton}" Padding="12,6" Click="AddOrUpdateHighlightRule_Click" />
+                            <Button Content="Remove Selected" Style="{StaticResource CmuxButton}" Padding="12,6" Margin="8,0,0,0"
+                                    Click="RemoveHighlightRule_Click" />
+                        </StackPanel>
+                        <TextBlock x:Name="HighlightErrorText" Foreground="#FFFB923C" TextWrapping="Wrap" FontSize="12"
+                                   Visibility="Collapsed" />
                     </StackPanel>
 
                     <!-- ═══ About Section ═══ -->

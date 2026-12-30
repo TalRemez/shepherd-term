@@ -17,6 +17,7 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 - [The `cmux` CLI](#the-cmux-cli)
 - [Notifications from AI agents](#notifications-from-ai-agents)
 - [Microsoft Teams notifications](#microsoft-teams-notifications)
+- [Highlighting](#highlighting)
 - [Configuration and where files live](#configuration-and-where-files-live)
 - [Troubleshooting](#troubleshooting)
 - [Development](#development)
@@ -36,6 +37,7 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 | Finding what you ran | **Command logs + history picker**, transcripts, Session Vault | `Ctrl+Shift+L`, `Ctrl+Alt+H`, `Ctrl+Shift+V` |
 | Fancy prompts render as boxes | **Nerd Font / emoji / CJK aware** rendering with automatic font fallback | Automatic |
 | Scripting the UI | **Named-pipe CLI** (`cmux`) | `cmux workspace create`, `cmux split right`, … |
+| Agent output is a wall of one color | **Highlight rules**: tool calls, diffs, errors, paths, durations colored (color-blind-safe palette) | On by default; Settings → Highlighting |
 | Personal taste | Themes, fonts, cursor, Ghostty config import | `Ctrl+,` |
 
 ---
@@ -235,6 +237,31 @@ Other settings: **Only when cmux isn't focused** (default on: plain notification
 - Answers are only ever **typed** into the pane as input: control characters are removed, line breaks become spaces, and Enter is sent separately. An answer arriving after the pane went back to a shell prompt is not typed (rejected as `agent finished`, see above). Key buttons can only press whitelisted keys; option buttons type their (sanitized) label like a typed answer. cmux never runs anything itself, but whatever you send reaches the agent or shell in that pane exactly as if you typed it.
 - Rejected answers move to `answers\rejected` with a `.reason.txt`; handled ones to `answers\processed` (the newest 200 of each are kept). Every decision is logged to `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` without the answer text, the URL or full question ids.
 - Anyone who can write files into your synced answers folder *and* knows an open question id could answer it, so keep that folder private (by default it's in your own OneDrive).
+
+---
+
+## Highlighting
+
+Agent CLIs print most of their output in the default color. cmux adds color while drawing, so tool calls, diffs and problems stand out. It's on by default; turn it (or single rules) off in **Settings → Highlighting**.
+
+| Rule | Example | Color |
+|---|---|---|
+| Agent tool headers | `⏺ Bash(npm test)`, `Read(src/app.ts)`, Codex `• Ran git status` | tool name bold blue, arguments light cyan |
+| Tool results | `  ⎿  Running…` | dim grey |
+| Diff lines | `+added`, `-removed`, `   12 +  code`, `@@ -1,3 +1,4 @@` | added blue, removed orange, hunk magenta |
+| Errors and warnings | `error`, `Error:`, `FAILED`, `…Exception`, `Traceback`, `fatal` / `warning`, `WARN` | bold orange / yellow |
+| File paths | `C:\src\app.cs`, `/c/Users/me`, `/usr/bin/node`, `src/foo.cs`, `foo.py:12` | cyan |
+| Durations and tokens | `37s`, `1.2s`, `416340 tokens`, `↓ 375 tokens` | teal |
+| URLs | `https://…` | light blue |
+| Success words | `passed`, `succeeded`, `done`, `✓` | blue |
+
+The palette avoids telling things apart by red vs green (added/removed are blue/orange).
+
+- Only text in the terminal's **default foreground** is recolored. Anything a program colored itself (`ls` colors, Claude Code's own colors, PowerShell errors) is never changed, nor is inverse, hidden or selected text.
+- It's render-only: copy/paste, search, saved sessions and transcripts see the original text and colors.
+- On light themes the colors are darkened automatically to stay readable.
+- **Custom rules:** add a .NET regular expression, a color (`#RRGGBB`) and optional bold in Settings → Highlighting. Custom rules win over the built-ins; invalid patterns are rejected with a message.
+- Stored in `settings.json` as `highlightRulesEnabled`, `disabledBuiltInRules` (rule ids: `tool-headers`, `tool-results`, `diff`, `errors`, `paths`, `durations`, `urls`, `success`) and `customHighlightRules` (`[{ "pattern": "\\bTODO\\b", "color": "#F472B6", "bold": true, "enabled": true }]`).
 
 ---
 

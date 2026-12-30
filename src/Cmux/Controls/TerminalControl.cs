@@ -20,7 +20,7 @@ namespace Cmux.Controls;
 /// Uses DrawingVisual for efficient rendering of the terminal cell grid.
 /// Features: scrollback, URL detection, search highlights, mouse reporting, visual bell.
 /// </summary>
-public class TerminalControl : FrameworkElement
+public partial class TerminalControl : FrameworkElement
 {
     private TerminalSession? _session;
     private readonly TerminalSelection _selection = new();
@@ -144,6 +144,7 @@ public class TerminalControl : FrameworkElement
         var settings = SettingsService.Current;
         _cursorStyle = settings.CursorStyle;
         _cursorBlink = settings.CursorBlink;
+        RefreshHighlightRules();
 
         CalculateCellSize();
 
@@ -558,6 +559,9 @@ public class TerminalControl : FrameworkElement
                 }
                 if (bgRunColor is { } lastRunColor)
                     DrawCellRect(dc, GetCachedBrush(lastRunColor), bgRunStart, _cols - bgRunStart, y);
+
+                // Highlight rules: recolor default-foreground cells of this row (render-only).
+                ApplyRowHighlights(visRow);
 
                 // Search match highlight (behind text)
                 if (currentMatchBrush != null || searchMatchBrush != null)
@@ -1940,6 +1944,7 @@ public class TerminalControl : FrameworkElement
         var settings = SettingsService.Current;
         _cursorStyle = settings.CursorStyle;
         _cursorBlink = settings.CursorBlink;
+        RefreshHighlightRules();
 
         _typeface = new Typeface(TerminalFontResolver.Resolve(fontFamily), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         InvalidateRenderCaches();
