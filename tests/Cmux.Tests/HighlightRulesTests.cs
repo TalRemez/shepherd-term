@@ -524,7 +524,7 @@ public class HighlightEngineTests
 }
 
 /// <summary>Highlighting must keep large scrolls smooth.</summary>
-// Wall-clock budgets: run alone so a busy parallel test run can\'t blow them.
+// Wall-clock budgets: run alone so a busy parallel test run can't blow them.
 [Collection("RealTimeTimers")]
 public class HighlightPerformanceTests(ITestOutputHelper output)
 {
