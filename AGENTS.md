@@ -169,6 +169,7 @@ Toolchain: .NET 10 SDK, C# 14 (`LangVersion 14`), nullable enabled, implicit usi
 - Feed realistic output split at every byte boundary when testing the parser (ConPTY chunks arbitrarily).
 - UI tests: use the STA helper (`tests/Cmux.UiTests/Sta.cs`) and `TerminalHarness` (offscreen `RenderTargetBitmap`). The harness turns highlight rules off (independent of the user's settings); pass `highlight: HighlightRules.Build(true, null, null)` to test them.
 - Every bug fix comes with a test that fails before and passes after.
+- Tests that wait on real timers or assert wall-clock budgets go in `[Collection("RealTimeTimers")]` (or `"DaemonIpc"`), which run without parallelization: in a parallel full run, delays stretch and such tests flake. Prefer an injectable clock when you can.
 
 ## 7. Code conventions
 

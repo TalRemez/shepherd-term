@@ -88,6 +88,7 @@ internal static class ResumeSamples
 // Continuous saving
 // ---------------------------------------------------------------------------------------------
 
+[Collection("RealTimeTimers")]
 public class SessionAutoSaverTests
 {
     private static SessionState State(string name) => new() { Workspaces = [new WorkspaceState { Id = name, Name = name }] };
@@ -96,8 +97,9 @@ public class SessionAutoSaverTests
     public async Task RequestSave_ManyRequestsInQuickSuccession_SavesOnceAfterQuiet()
     {
         int saves = 0;
+        // A generous debounce: under a loaded test run the 20 ms delays below can stretch a lot.
         using var saver = new SessionAutoSaver(() => State("a"), _ => Interlocked.Increment(ref saves),
-            TimeSpan.FromMilliseconds(1000), TimeSpan.FromHours(1));
+            TimeSpan.FromMilliseconds(3000), TimeSpan.FromHours(1));
 
         for (int i = 0; i < 5; i++)
         {
@@ -1105,3 +1107,8 @@ public class RestoreLayoutEndToEndTests
         service.Tracker.Get(claudeId)!.SessionId.Should().Be(ResumeSamples.ClaudeId);
     }
 }
+
+
+// Tests that wait on real timers: run them alone so a busy parallel run can't stretch their delays.
+[CollectionDefinition("RealTimeTimers", DisableParallelization = true)]
+public sealed class RealTimeTimersCollection;
