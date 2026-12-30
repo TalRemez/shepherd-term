@@ -63,6 +63,9 @@ public static class TeamsNotificationBridge
         App.NotificationService.NotificationAdded += OnNotificationAdded;
 
         Service.QuestionProvider = TeamsForwarding.QuestionProvider(Ask);
+        // "Still waiting" cards take the same path as any pane question: context on the UI thread,
+        // then the focus / Away / defer rules in the Teams service.
+        Ask.FollowUps.Send = SendFollowUp;
 
         Service.Log = Ask.Log;
         Service.PaneExists = pane => PaneHost.FindPane(pane) != null;
@@ -127,13 +130,36 @@ public static class TeamsNotificationBridge
         }
     }
 
-    /// <summary>The user typed into a pane: cancels its deferred (unsent) questions. Per keystroke; cheap.</summary>
-    public static void OnLocalInput(string paneId) => Service.OnLocalInput(paneId);
+    /// <summary>
+    /// The user typed into a pane: cancels its deferred (unsent) questions and any pending "still
+    /// waiting" follow-up. Per keystroke; cheap.
+    /// </summary>
+    public static void OnLocalInput(string paneId)
+    {
+        Service.OnLocalInput(paneId);
+        Ask.FollowUps.OnLocalInput(paneId);
+    }
+
+    private static Task SendFollowUp(TerminalNotification notification)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher == null)
+        {
+            Ask.Log.Write($"ERROR follow-up pane={notification.PaneId ?? "-"}: no UI dispatcher, not forwarded");
+            return Task.CompletedTask;
+        }
+        TeamsForwarding.Forward(notification, dispatcher, Service, ResolveContext, Ask.Log);
+        return Task.CompletedTask;
+    }
 
     /// <summary>The pane closed: its deferred questions are dropped.</summary>
     public static void OnPaneClosed(string paneId)
     {
-        try { Service.OnPaneClosed(paneId); }
+        try
+        {
+            Service.OnPaneClosed(paneId);
+            Ask.FollowUps.OnPaneClosed(paneId);
+        }
         catch (Exception ex) { TeamsForwarding.LogError(Ask.Log, "pane closed", ex); }
     }
 

@@ -1068,6 +1068,7 @@ public partial class SettingsWindow : Window
         TeamsTwoWayCheck.IsChecked = s.TeamsTwoWayReplies;
         TeamsAnswersFolderBox.Text = s.TeamsAnswersFolder ?? "";
         TeamsQuestionLifetimeBox.Text = Math.Clamp(s.TeamsQuestionLifetimeHours, 1, 336).ToString();
+        TeamsFollowUpBox.Text = Math.Clamp(s.TeamsFollowUpSeconds, 0, 600).ToString();
         TeamsRecipientBox.Text = s.TeamsRecipient ?? "";
 
         var hasUrl = !string.IsNullOrWhiteSpace(SecretStoreService.GetSecret(TeamsNotificationService.WebhookSecretName));
@@ -1148,6 +1149,8 @@ public partial class SettingsWindow : Window
         s.TeamsAnswersFolder = TeamsAnswersFolderBox.Text?.Trim() ?? "";
         if (int.TryParse(TeamsQuestionLifetimeBox.Text, out var hours))
             s.TeamsQuestionLifetimeHours = Math.Clamp(hours, 1, 336);
+        if (int.TryParse(TeamsFollowUpBox.Text, out var followUpSeconds))
+            s.TeamsFollowUpSeconds = Math.Clamp(followUpSeconds, 0, 600);
         s.TeamsRecipient = TeamsRecipientBox.Text?.Trim() ?? "";
         RefreshTeamsAnswersFolderHint();
 

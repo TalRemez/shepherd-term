@@ -40,6 +40,37 @@ internal sealed class FakeTeamsPaneHost : ITeamsPaneHost
     {
         get { lock (_lock) return _writes.Count; }
     }
+
+    private readonly List<(string Pane, Action<byte[]> OnOutput)> _watchers = [];
+
+    public IDisposable? WatchOutput(TeamsPaneRef pane, Action<byte[]> onOutput)
+    {
+        if (!_panes.ContainsKey(pane.PaneId))
+            return null;
+        var entry = (pane.PaneId, onOutput);
+        lock (_lock) _watchers.Add(entry);
+        return new Unwatch(() => { lock (_lock) _watchers.Remove(entry); });
+    }
+
+    /// <summary>Output watchers currently subscribed to the pane.</summary>
+    public int Watchers(string paneId)
+    {
+        lock (_lock) return _watchers.Count(w => w.Pane == paneId);
+    }
+
+    /// <summary>Simulates the pane printing <paramref name="text"/>.</summary>
+    public void Output(string paneId, string text)
+    {
+        List<Action<byte[]>> targets;
+        lock (_lock) targets = _watchers.Where(w => w.Pane == paneId).Select(w => w.OnOutput).ToList();
+        foreach (var t in targets)
+            t(Encoding.UTF8.GetBytes(text));
+    }
+
+    private sealed class Unwatch(Action action) : IDisposable
+    {
+        public void Dispose() => action();
+    }
 }
 
 /// <summary>
@@ -72,9 +103,22 @@ internal sealed class AskHarness : IDisposable
         Service = CreateService();
     }
 
+    /// <summary>The follow-up windows that were waited for (fake: they end on <see cref="ElapseFollowUpAsync"/>).</summary>
+    public ConcurrentQueue<TimeSpan> FollowUpDelays { get; } = new();
+    private volatile TaskCompletionSource _followUpGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Ends every running follow-up window and waits for the follow-up decisions (and sends).</summary>
+    public async Task ElapseFollowUpAsync()
+    {
+        _followUpGate.TrySetResult();
+        await Service.FollowUps.WhenIdle().WaitAsync(TimeSpan.FromSeconds(10));
+        _followUpGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
     public TeamsAskService CreateService() => new(
         () => Options, Host, StatePath, LogPath, () => Now,
-        (d, _) => { Delays.Enqueue(d); return Task.CompletedTask; })
+        (d, _) => { Delays.Enqueue(d); return Task.CompletedTask; },
+        (d, _) => { FollowUpDelays.Enqueue(d); return _followUpGate.Task; })
     {
         StableFor = TimeSpan.FromSeconds(1),
         RescanInterval = TimeSpan.FromHours(1),

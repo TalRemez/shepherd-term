@@ -1464,6 +1464,17 @@
                                         <ColumnDefinition Width="160" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Still waiting after (sec)" Style="{StaticResource SectionLabel}" />
+                                    <TextBox x:Name="TeamsFollowUpBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
+                                             HorizontalAlignment="Left"
+                                             ToolTip="If the pane prints no new line this many seconds after an answer from Teams was typed, the agent is probably still waiting: cmux sends a new card (at most 3 per question). 0 = off, up to 600." />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
                                     <TextBlock Text="When" Style="{StaticResource SectionLabel}" />
                                     <CheckBox x:Name="TeamsOnlyWhenInactiveCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
                                               Content="Only when cmux isn't focused (questions wait until you switch away or go idle)"
@@ -1531,7 +1542,7 @@
                                     </Grid.ColumnDefinitions>
                                     <Button x:Name="TeamsRoundTripButton" Grid.Column="1" Content="Test round trip"
                                             Style="{StaticResource CmuxButton}" Padding="10,5" Click="TeamsRoundTrip_Click"
-                                            ToolTip="Sends a question card to Teams. Tap any button on it; cmux confirms when the answer arrives." />
+                                            ToolTip="Sends a question card to Teams. Tap Send on it; cmux confirms when the answer arrives." />
                                     <TextBlock x:Name="TeamsRoundTripText" Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center"
                                                Foreground="{StaticResource ForegroundBrush}" FontSize="12" TextWrapping="Wrap" />
                                 </Grid>

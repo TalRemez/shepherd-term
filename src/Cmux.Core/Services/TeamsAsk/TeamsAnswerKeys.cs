@@ -5,10 +5,13 @@ namespace Cmux.Core.Services;
 
 public enum TeamsAnswerActionKind
 {
-    /// <summary>Press one key (<c>!1</c>, <c>!y</c>, <c>!enter</c>, …).</summary>
+    /// <summary>
+    /// Press one key (<c>!1</c>, <c>!y</c>, <c>!enter</c>, …). New cards no longer have key buttons;
+    /// still accepted so cards already sitting in users' chats keep working.
+    /// </summary>
     Key,
     /// <summary>
-    /// Type text, then press Enter: the card's text input (Send), or an <c>--options</c> button's
+    /// Type text, then press Enter: the card's text input (Send), or an old <c>--options</c> button's
     /// label (<see cref="TeamsAnswerAction.OptionText"/>). Empty text presses Enter alone.
     /// </summary>
     Text,
@@ -34,7 +37,10 @@ public static partial class TeamsAnswerKeys
     /// <summary>The action token of the card's Send button (types the text input).</summary>
     public const string TextAction = "text";
 
-    /// <summary>Prefix of an <c>--options</c> button's action: <c>text:&lt;label&gt;</c> types the label, then Enter.</summary>
+    /// <summary>
+    /// Prefix of an old <c>--options</c> button's action: <c>text:&lt;label&gt;</c> types the label,
+    /// then Enter. New cards only have Send; kept for cards already in users' chats.
+    /// </summary>
     public const string OptionTextPrefix = "text:";
 
     /// <summary>

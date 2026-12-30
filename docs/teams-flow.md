@@ -1,9 +1,9 @@
 # The cmux Teams flow (ask & answer cards)
 
-cmux sends every notification to **one Power Automate flow**. The flow posts it to you in Teams. When an agent asks something, the card has answer buttons and a text box, and the flow saves your answer to OneDrive. OneDrive syncs it to your PC and cmux types it into the pane that asked.
+cmux sends every notification to **one Power Automate flow**. The flow posts it to you in Teams. When an agent asks something, the card has a text box and one **Send** button, and the flow saves your answer to OneDrive. OneDrive syncs it to your PC and cmux types it into the pane that asked.
 
 ```text
-cmux ──POST──▶ flow trigger ──kind = question──▶ Post adaptive card and wait for a response ──▶ you tap a button
+cmux ──POST──▶ flow trigger ──kind = question──▶ Post adaptive card and wait for a response ──▶ you tap Send
                      │                                                    │
                      │                                     Create file /cmux/answers/<questionId>.json
                      │                                                    │  (OneDrive sync)
@@ -40,22 +40,27 @@ Every POST has the same shape. Old "Send webhook alerts" flows read `attachments
 - `recipient` is your Teams sign-in. Using it means the flow has no hardcoded address, so one exported flow works for everyone.
 - `questionId` is only present for questions. It is random, used once, and names the answer file.
 
-When you tap a button, the flow saves the card submission, for example:
+When you tap **Send**, the flow saves the card submission, for example:
 
 ```json
 {"responseTime":"…","responder":{"userPrincipalName":"you@company.com","displayName":"…"},"submitActionId":"Send","data":{"answer":"yes, go ahead","action":"text","questionId":"k2m7q4xz5rbd3n6tyw2c4hj7pa"}}
 ```
 
-`data.action` says what to do:
+`data.action` says what to do. New cards only ever send `text`: a question card is the question, the choices as a hint (`--options` → *Reply with one of: a · b*, `--menu` → *Reply with the number: 1) a  2) b*), a text box and one **Send** button.
 
 | `data.action` | Card button | cmux types into the pane |
 |---|---|---|
-| `text` | **Send (types + Enter)** (every card) | `data.answer`, then Enter as a separate write. Empty or missing `answer` (empty text box): **Enter alone** |
-| `text:<label>` | an `--options "a,b,c"` button, e.g. `text:Yes` | the label, then Enter. The label travels in `action`, not `answer`, because Teams merges the text box into `answer` |
-| `!1`…`!9` | `--menu "a,b,c"` buttons **1) a**, **2) b** …, and the default **⌨ 1**/**⌨ 2**/**⌨ 3** | that digit only, no Enter |
-| `!y`, `!n`, `!enter`, `!esc` (also `!up`, `!down`, `!tab`, `!ctrl-c`) | default **⌨ y**, **⌨ n**, **⏎ Enter**, **Esc** | that key only |
+| `text` | **Send** (the only button) | `data.answer`, then Enter as a separate write. Empty or missing `answer` (empty text box): **Enter alone** |
+| `text:<label>` | older cards' `--options` buttons, e.g. `text:Yes` | the label, then Enter |
+| `!1`…`!9`, `!y`, `!n`, `!enter`, `!esc` (also `!up`, `!down`, `!tab`, `!ctrl-c`) | older cards' key and `--menu` buttons | that key only, no Enter |
 
-Anything else is rejected. Typed text is sanitized (no control characters; line breaks become spaces).
+The last two rows are only accepted so cards already sitting in your chat keep working. Anything else is rejected. Typed text is sanitized (no control characters; line breaks become spaces).
+
+### "✅ Sent to cmux" and the "still waiting" card
+
+*Post adaptive card and wait for a response* accepts **one** response per card. Its **Update message** (step 18, `✅ Sent to cmux`) replaces the card in your chat as soon as you tap Send, so a card can't be answered twice and you can see at a glance which questions you've answered. The update only means the flow got your answer; cmux types it into the pane a few seconds later, once OneDrive has synced the answer file.
+
+Because the old card is gone, cmux watches the pane after typing an answer. If the pane prints no new line within **Settings → Notifications → Still waiting after** seconds (default 8; 0 turns it off), the agent probably didn't accept the answer, so cmux sends a **new** question card for the same pane: *"<pane> is still waiting"*, the original question and choices, and *"Your answer '…' was typed but the agent hasn't moved on."* At most 3 such cards per question, none if you typed into the pane at the PC or closed it, and like any question it waits while cmux is focused (unless **Away** is on). `teams-inbound.log` shows `FOLLOWUP sent q=… after=… pane=…` or `FOLLOWUP skipped reason=<moved on|local input|pane closed|cap>`.
 
 ---
 
@@ -130,7 +135,7 @@ The template already has a step **Initialize variable** (for *Attachments*) foll
     - **Settings → Notifications → Flow URL**: paste, then **Save**. It is stored encrypted and never shown again.
     - Or add a line to `%LOCALAPPDATA%\cmux\cmux.env`: `CMUX_TEAMS_WEBHOOK_URL=<the URL>`
 26. In File Explorer, right-click your `OneDrive - <company>\cmux` folder → **Always keep on this device**, so answers download immediately.
-27. In cmux **Settings → Notifications**: tick **Send notifications to Teams** and **Two-way replies**, click **Save**, then click **Test round trip**. Tap any button on the card that arrives in Teams (from *Workflows* / Flow bot). cmux shows **✅ Round trip works (answered from Teams in N s)**.
+27. In cmux **Settings → Notifications**: tick **Send notifications to Teams** and **Two-way replies**, click **Save**, then click **Test round trip**. Tap **Send** on the card that arrives in Teams (from *Workflows* / Flow bot; the text box can stay empty). cmux shows **✅ Round trip works (answered from Teams in N s)**.
 
 > ⚠️ Anyone with the HTTP POST URL can post into your Teams chat. Don't commit it, paste it into issues or share screenshots of it.
 
@@ -167,7 +172,7 @@ The exported package contains the flow definition only: no URL, no passwords and
 6. In the editor click the trigger **When a Teams webhook request is received** and copy **HTTP POST URL**. If it's empty, click **Save** first. Every imported copy gets its own URL.
 7. Paste the URL into cmux **Settings → Notifications → Flow URL** and click **Save**, or put it in `%LOCALAPPDATA%\cmux\cmux.env` as `CMUX_TEAMS_WEBHOOK_URL=<the URL>`.
 8. In File Explorer, right-click `OneDrive - <company>\cmux` (it appears after the first answer, or create `cmux\answers` yourself) → **Always keep on this device**.
-9. Back in cmux: tick **Send notifications to Teams**, **Save**, click **Test round trip**, and tap any button on the card in Teams.
+9. Back in cmux: tick **Send notifications to Teams**, **Save**, click **Test round trip**, and tap **Send** on the card in Teams.
 
 ---
 
@@ -178,8 +183,9 @@ The exported package contains the flow definition only: no URL, no passwords and
 | No card in Teams | Power Automate → **My flows** → the flow → **Run history**. A failed run shows the failing step. The Settings status line shows the last HTTP result (e.g. `Last error: 404`: wrong or deleted URL). |
 | A pane's own notification (OSC 9/99/777 from an agent) never reaches Teams | `teams-inbound.log` has a `DISPATCH outcome=<Sent/Deferred/SkippedAppActive/SkippedNotAgent/Suppressed/NoWebhookUrl/Failed/Error> kind=<question/notify> pane=<id> src=<Osc9/Cli>` line for every notification that reaches Teams forwarding, plus `ISSUED`, `NOT ISSUED (reason)`, `NO QUESTION` and `ERROR <where>: <exception>` lines. No `DISPATCH` line means the notification never reached forwarding. |
 | No card while you're working in cmux | Turn on **Away** (title bar pill, `Ctrl+Shift+Y`) to send right away. Otherwise expected with **Only when cmux isn't focused** (default). Questions wait (status bar: *Teams ⇄ (1 waiting)*) and are sent when you switch away from or minimize cmux, or after **Idle before sending** seconds without input; typing into that pane first cancels them. `teams-inbound.log` shows `QUEUED`, `SENT (deferred, …)` or `CANCELLED (local input)`. Plain notifications raised while cmux is focused are skipped. |
-| Card arrives but tapping a button does nothing in cmux | **Run history**: did *Create file* run? Is there a `<questionId>.json` in OneDrive `cmux/answers` online, and on this PC? Then look at `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` (one line per answer: delivered/rejected + reason). |
+| Card arrives but tapping Send does nothing in cmux | **Run history**: did *Create file* run? Is there a `<questionId>.json` in OneDrive `cmux/answers` online, and on this PC? Then look at `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` (one line per answer: delivered/rejected + reason). |
 | "Waiting for your answer in Teams…" times out | The test waits 5 minutes. Check the flow's **Run history** (the run stays *Running* until you answer) and that OneDrive sync is running. |
 | Cards go to the wrong person | Settings → Notifications shows *Teams messages go to: …*. Enter your Teams sign-in in **Recipient** if the Windows sign-in is different. |
 | Answer rejected: `responder is not my account` | You answered from a different account than the one set in **Recipient** (or the one learned from your first answer). |
+| The agent is still waiting after your answer | A *still waiting* card should follow within a few seconds. If it doesn't, `teams-inbound.log` has a `FOLLOWUP skipped reason=…` line (`moved on` means the pane printed a new line). |
 | Answer rejected: `expired` / `already answered` / `pane no longer exists` | Questions can be answered once, within the question lifetime (default 24 h), while the pane is still open. The rejected file is in `answers\rejected` with a `.reason.txt`. |

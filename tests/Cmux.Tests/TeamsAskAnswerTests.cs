@@ -265,6 +265,15 @@ public class TeamsAnswerProcessorTests : IDisposable
     }
 
     [Fact]
+    public async Task OldCardTextAction_Digit_TypesTheDigitThenEnter()
+    {
+        var q = _h.Ask(_h.PaneA);
+        (await _h.Answer(q.Id, "text:1")).Delivered.Should().BeTrue();
+        _h.Host.Writes("pane-a").Should().Equal("1", "\r");
+        _h.Delays.Should().Equal(TimeSpan.FromMilliseconds(150));
+    }
+
+    [Fact]
     public async Task OptionAction_IsSanitizedLikeTypedText()
     {
         var q = _h.Ask(_h.PaneA);

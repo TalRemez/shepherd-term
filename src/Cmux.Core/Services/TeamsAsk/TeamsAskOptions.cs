@@ -21,6 +21,11 @@ public sealed record TeamsAskOptions
     public int MaxAnswerLength { get; init; } = DefaultMaxAnswerLength;
     /// <summary>Pause between typing the text and pressing Enter (TUIs treat one fast chunk as a paste).</summary>
     public TimeSpan EnterDelay { get; init; } = TimeSpan.FromMilliseconds(150);
+    /// <summary>
+    /// How long a pane may stay without printing a new line after an answer was typed before cmux
+    /// sends a "still waiting" follow-up card. Zero = no follow-ups.
+    /// </summary>
+    public TimeSpan FollowUpWindow { get; init; } = TimeSpan.FromSeconds(8);
 
     public static TeamsAskOptions FromSettings(CmuxSettings s, Func<string, string?>? environment = null) => new()
     {
@@ -29,6 +34,7 @@ public sealed record TeamsAskOptions
         AnswersFolder = ResolveAnswersFolder(s.TeamsAnswersFolder, environment ?? Environment.GetEnvironmentVariable),
         QuestionLifetime = TimeSpan.FromHours(Math.Clamp(s.TeamsQuestionLifetimeHours, 1, 24 * 14)),
         MyAccount = string.IsNullOrWhiteSpace(s.TeamsRecipient) ? null : s.TeamsRecipient.Trim(),
+        FollowUpWindow = TimeSpan.FromSeconds(Math.Clamp(s.TeamsFollowUpSeconds, 0, 600)),
     };
 
     /// <summary>

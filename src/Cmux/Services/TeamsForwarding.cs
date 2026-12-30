@@ -12,15 +12,9 @@ namespace Cmux.Services;
 /// </summary>
 internal static class TeamsForwarding
 {
-    /// <summary>Issues a question for a pane notification (null for pane-less ones).</summary>
+    /// <summary>Issues a question for a pane notification (null for pane-less ones) and remembers it for follow-ups.</summary>
     public static Func<TerminalNotification, TeamsNotificationContext, string?> QuestionProvider(TeamsAskService ask) =>
-        (notification, context) =>
-            string.IsNullOrEmpty(notification.PaneId)
-                ? null
-                : ask.IssueQuestion(
-                    new TeamsPaneRef(notification.WorkspaceId, notification.SurfaceId, notification.PaneId),
-                    context.WorkspaceName,
-                    context.PaneTitle)?.Id;
+        ask.IssueQuestionFor;
 
     /// <summary>
     /// Writes an ERROR line (exception type + redacted message) to the inbound log. Used instead of
