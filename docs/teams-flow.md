@@ -50,7 +50,7 @@ When you tap **Send**, the flow saves the card submission, for example:
 
 | `data.action` | Card button | cmux types into the pane |
 |---|---|---|
-| `text` | **Send** (the only button) | `data.answer`, then Enter as a separate write. Empty or missing `answer` (empty text box): **Enter alone** |
+| `text` | **Send** (the only button) | `data.answer`, then Enter as a separate write. Empty or missing `answer` (empty text box): **Enter alone**. For a `--menu` question, a single digit 1…n is typed **without** Enter |
 | `text:<label>` | older cards' `--options` buttons, e.g. `text:Yes` | the label, then Enter |
 | `!1`…`!9`, `!y`, `!n`, `!enter`, `!esc` (also `!up`, `!down`, `!tab`, `!ctrl-c`) | older cards' key and `--menu` buttons | that key only, no Enter |
 
@@ -188,4 +188,5 @@ The exported package contains the flow definition only: no URL, no passwords and
 | Cards go to the wrong person | Settings → Notifications shows *Teams messages go to: …*. Enter your Teams sign-in in **Recipient** if the Windows sign-in is different. |
 | Answer rejected: `responder is not my account` | You answered from a different account than the one set in **Recipient** (or the one learned from your first answer). |
 | The agent is still waiting after your answer | A *still waiting* card should follow within a few seconds. If it doesn't, `teams-inbound.log` has a `FOLLOWUP skipped reason=…` line (`moved on` means the pane printed a new line). |
+| Answer rejected: `agent finished` (you got *"… had already finished; your answer … was not typed"*) | The pane was back at a shell prompt when the answer arrived (the agent exited, e.g. a stray Enter answered its last question), so cmux didn't type the answer into the shell. Agents with single-key menus should use `cmux ask --menu`. |
 | Answer rejected: `expired` / `already answered` / `pane no longer exists` | Questions can be answered once, within the question lifetime (default 24 h), while the pane is still open. The rejected file is in `answers\rejected` with a `.reason.txt`. |

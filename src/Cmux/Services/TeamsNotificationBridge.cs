@@ -66,6 +66,8 @@ public static class TeamsNotificationBridge
         // "Still waiting" cards take the same path as any pane question: context on the UI thread,
         // then the focus / Away / defer rules in the Teams service.
         Ask.FollowUps.Send = SendFollowUp;
+        // "<pane> had already finished; your answer was not typed": straight to Teams, no rate limit.
+        Ask.Processor.NotifyUser = SendNotice;
 
         Service.Log = Ask.Log;
         Service.PaneExists = pane => PaneHost.FindPane(pane) != null;
@@ -149,6 +151,28 @@ public static class TeamsNotificationBridge
             return Task.CompletedTask;
         }
         TeamsForwarding.Forward(notification, dispatcher, Service, ResolveContext, Ask.Log);
+        return Task.CompletedTask;
+    }
+
+    private static Task SendNotice(TerminalNotification notification)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher == null)
+        {
+            Ask.Log.Write($"ERROR notice pane={notification.PaneId ?? "-"}: no UI dispatcher, not forwarded");
+            return Task.CompletedTask;
+        }
+        dispatcher.BeginInvoke(() =>
+        {
+            TeamsNotificationContext context;
+            try { context = ResolveContext(notification); }
+            catch (Exception ex)
+            {
+                TeamsForwarding.LogError(Ask.Log, $"resolve context pane={notification.PaneId ?? "-"}", ex);
+                context = new TeamsNotificationContext();
+            }
+            _ = Task.Run(() => Service.SendNoticeAsync(notification, context));
+        });
         return Task.CompletedTask;
     }
 

@@ -142,9 +142,12 @@ public static partial class TeamsCardBuilder
     public static string BuildTestQuestionJson(string questionId, DateTime timestamp, string? recipient = null) =>
         BuildTestQuestion(questionId, timestamp, recipient).ToJsonString(CompactJson);
 
+    /// <summary>Number of <c>--menu</c> items shown on the card (0 when it isn't a menu question).</summary>
+    public static int MenuCount(TerminalNotification notification) => CleanLabels(notification.Menu).Count;
+
     /// <summary>
     /// The choices as a line of text (no buttons): <c>--menu</c> → "Reply with the number: 1) a  2) b"
-    /// (the digit selects in Claude Code / Codex menus; the trailing Enter is harmless);
+    /// (a single digit answer is typed without Enter, see <see cref="TeamsQuestion.MenuCount"/>);
     /// <c>--options</c> → "Reply with one of: a · b"; neither → null. Menu wins over options.
     /// </summary>
     public static string? ChoicesHint(TerminalNotification notification)

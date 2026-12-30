@@ -107,6 +107,9 @@ public class DaemonSessionInfo
     public bool IsRunning { get; set; }
     /// <summary>True when the session already existed on the daemon (reconnect/attach).</summary>
     public bool IsExisting { get; set; }
+    /// <summary>The shell's process id (null from older daemons).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ProcessId { get; set; }
 }
 
 public class DaemonEvent

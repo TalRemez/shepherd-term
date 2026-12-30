@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Cmux.Core.Models;
 
 namespace Cmux.Core.Services;
 
@@ -21,6 +22,12 @@ public interface ITeamsPaneHost
     /// thread, outside the buffer lock: keep it cheap.
     /// </summary>
     IDisposable? WatchOutput(TeamsPaneRef pane, Action<byte[]> onOutput) => null;
+
+    /// <summary>
+    /// The pane's state now (prompts drawn, whether the shell runs a child process), or null if the
+    /// pane is gone or its state is unknown. Used to tell that the agent has exited.
+    /// </summary>
+    TeamsPaneSnapshot? Snapshot(TeamsPaneRef pane) => null;
 }
 
 public sealed record TeamsAnswerDecision(bool Delivered, string Reason, TeamsQuestion? Question = null, string? Action = null)
@@ -37,7 +44,8 @@ public sealed record TeamsAnsweredEvent(TeamsQuestion Question, string Action, s
 /// outstanding question this cmux issued, has not been answered yet (at most once), has not
 /// expired, comes from "my account" (soft check), and the pane still exists. Text is only ever
 /// typed (control characters stripped, Enter separate); keys only come from the whitelist.
-/// Never throws.
+/// An answer that arrives after the pane went back to a shell prompt (the agent exited) is
+/// claimed but not typed: the shell would run it as a command. Never throws.
 /// </summary>
 public sealed class TeamsAnswerProcessor
 {
@@ -79,6 +87,12 @@ public sealed class TeamsAnswerProcessor
 
     /// <summary>Watches a pane after delivery and sends a "still waiting" card if it doesn't move on.</summary>
     public TeamsFollowUpService? FollowUps { get; set; }
+
+    /// <summary>
+    /// Sends a plain notify card to the user (the "had already finished" notice). Must not be
+    /// rate limited and should return quickly. Null = no notice.
+    /// </summary>
+    public Func<TerminalNotification, Task>? NotifyUser { get; set; }
 
     /// <summary>Handles one answer file.</summary>
     public async Task<TeamsAnswerDecision> HandleAsync(TeamsAnswerFile file, CancellationToken cancellationToken = default)
@@ -167,16 +181,28 @@ public sealed class TeamsAnswerProcessor
         var described = action.Describe();
         if (!question.IsTest)
         {
+            // A menu answer is the digit alone: the Enter would answer whatever the agent asks next.
+            var digitOnly = IsMenuDigit(question, action, text);
+            if (digitOnly)
+                text = text.Trim();
+            // What the cards quote back: the typed text, else the key name.
+            var summary = action.Kind == TeamsAnswerActionKind.Key ? action.KeyName
+                : text.Length > 0 ? text : "Enter";
+
+            // Checked after the claim (the answer is used up either way), right before typing.
+            if (TeamsPaneSnapshot.IsStale(question.IssuedState, Snapshot(question.Pane)))
+            {
+                await NotifyFinishedAsync(question, info!, summary).ConfigureAwait(false);
+                return (Reject("agent finished", question, described), responderCheck);
+            }
+
             // Watch before typing, so no output produced in response to the answer is missed.
             var watch = FollowUps?.BeginWatch(question);
-            if (!await TypeAsync(question, action, text, options, ct).ConfigureAwait(false))
+            if (!await TypeAsync(question, action, text, digitOnly, options, ct).ConfigureAwait(false))
             {
                 watch?.Dispose();
                 return (Reject("write failed (pane gone)", question, described), responderCheck);
             }
-            // What the follow-up card quotes back: the typed text, else the key name.
-            var summary = action.Kind == TeamsAnswerActionKind.Key ? action.KeyName
-                : text.Length > 0 ? text : "Enter";
             FollowUps?.Delivered(watch, summary);
         }
 
@@ -186,11 +212,73 @@ public sealed class TeamsAnswerProcessor
         return (new TeamsAnswerDecision(true, question.IsTest ? "round-trip test answered" : "delivered", question, described), responderCheck);
     }
 
-    /// <summary>Types the answer: a whitelisted key, or text then a separate Enter (empty text = Enter alone).</summary>
-    private async Task<bool> TypeAsync(TeamsQuestion question, TeamsAnswerAction action, string text, TeamsAskOptions options, CancellationToken ct)
+    /// <summary>
+    /// A <c>--menu</c> question answered with exactly one digit 1..n (after trimming). Menus of more
+    /// than 9 items keep Enter (a "1" could be the start of "10").
+    /// </summary>
+    public static bool IsMenuDigit(TeamsQuestion question, TeamsAnswerAction action, string text)
+    {
+        if (question.MenuCount is not (> 0 and <= 9) || action.Kind != TeamsAnswerActionKind.Text)
+            return false;
+        var t = text.Trim();
+        return t.Length == 1 && t[0] >= '1' && t[0] <= '0' + question.MenuCount.Value;
+    }
+
+    /// <summary>The pane's state now; null when unknown. Never throws.</summary>
+    private TeamsPaneSnapshot? Snapshot(TeamsPaneRef pane)
+    {
+        try { return _host.Snapshot(pane); }
+        catch (Exception ex)
+        {
+            _log.Write($"ERROR pane snapshot pane={pane.PaneId}: {TeamsNotificationService.DescribeError(ex)}");
+            return null;
+        }
+    }
+
+    /// <summary>Sends the "had already finished" notice (card only: the answer is never logged).</summary>
+    private async Task NotifyFinishedAsync(TeamsQuestion question, TeamsPaneInfo info, string summary)
+    {
+        var notify = NotifyUser;
+        if (notify == null)
+            return;
+        try
+        {
+            await notify(BuildFinishedNotice(question, info, summary)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Write($"ERROR finished notice pane={question.PaneId}: {TeamsNotificationService.DescribeError(ex)}");
+        }
+    }
+
+    /// <summary>"&lt;pane&gt; had already finished; your answer '…' was not typed."</summary>
+    public static TerminalNotification BuildFinishedNotice(TeamsQuestion question, TeamsPaneInfo pane, string summary)
+    {
+        var paneTitle = !string.IsNullOrWhiteSpace(pane.PaneTitle) ? pane.PaneTitle!.Trim()
+            : !string.IsNullOrWhiteSpace(question.PaneTitle) ? question.PaneTitle!.Trim()
+            : "The agent";
+        var answer = TeamsCardBuilder.Truncate(TeamsAnswerKeys.SanitizeTypedText(summary), TeamsFollowUpService.SummaryLength);
+        return new TerminalNotification
+        {
+            WorkspaceId = question.WorkspaceId,
+            SurfaceId = question.SurfaceId,
+            PaneId = question.PaneId,
+            Title = $"{paneTitle} had already finished",
+            Body = $"{paneTitle} had already finished; your answer '{answer}' was not typed.",
+            Source = NotificationSource.Cli,
+        };
+    }
+
+    /// <summary>
+    /// Types the answer: a whitelisted key, a menu digit alone, or text then a separate Enter
+    /// (empty text = Enter alone).
+    /// </summary>
+    private async Task<bool> TypeAsync(TeamsQuestion question, TeamsAnswerAction action, string text, bool digitOnly, TeamsAskOptions options, CancellationToken ct)
     {
         if (action.Kind == TeamsAnswerActionKind.Key)
             return _host.Write(question.Pane, TeamsAnswerKeys.KeyBytes(action.KeyName));
+        if (digitOnly)
+            return _host.Write(question.Pane, Encoding.UTF8.GetBytes(text));
         if (text.Length > 0)
         {
             if (!_host.Write(question.Pane, Encoding.UTF8.GetBytes(text)))

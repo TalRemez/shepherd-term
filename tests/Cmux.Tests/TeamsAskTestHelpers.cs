@@ -71,6 +71,24 @@ internal sealed class FakeTeamsPaneHost : ITeamsPaneHost
     {
         public void Dispose() => action();
     }
+
+    // Pane state for stale-answer detection; panes without one report null (no signal).
+    private readonly ConcurrentDictionary<string, TeamsPaneSnapshot> _states = new();
+
+    /// <summary>Gives the pane a known state (shell integration / shell process id available).</summary>
+    public void SetState(string paneId, long promptCount = 0, bool? shellHasChild = null) =>
+        _states[paneId] = new TeamsPaneSnapshot(promptCount, shellHasChild);
+
+    /// <summary>Simulates the shell drawing a prompt (OSC 133;A or 9;9).</summary>
+    public void Prompt(string paneId) =>
+        _states.AddOrUpdate(paneId, _ => new TeamsPaneSnapshot(1, null), (_, s) => s with { PromptCount = s.PromptCount + 1 });
+
+    /// <summary>Simulates the shell's child process (the agent) starting or exiting.</summary>
+    public void SetShellHasChild(string paneId, bool? hasChild) =>
+        _states.AddOrUpdate(paneId, _ => new TeamsPaneSnapshot(0, hasChild), (_, s) => s with { ShellHasChild = hasChild });
+
+    public TeamsPaneSnapshot? Snapshot(TeamsPaneRef pane) =>
+        _panes.ContainsKey(pane.PaneId) && _states.TryGetValue(pane.PaneId, out var s) ? s : null;
 }
 
 /// <summary>

@@ -29,7 +29,9 @@ public record TerminalNotification
 
     /// <summary>
     /// Numbered menu (<c>--menu "a,b,c"</c>): listed on the Teams card as "Reply with the number:
-    /// 1) a  2) b …" (the digit selects in agent menus; the trailing Enter is harmless).
+    /// 1) a  2) b …". A single-digit answer (1..n) is typed without Enter: single-key menus
+    /// (<c>[Console]::ReadKey</c>, Claude Code / Codex) select on the digit, and an extra Enter would
+    /// answer the next prompt. Any other answer is typed with Enter.
     /// Takes precedence over <see cref="Options"/>.
     /// </summary>
     public IReadOnlyList<string>? Menu { get; init; }

@@ -35,6 +35,7 @@ public sealed class DaemonSessionManager : IDaemonSessionHost, IDisposable
                 Title = existing.Title,
                 IsRunning = existing.IsRunning,
                 IsExisting = true,
+                ProcessId = existing.ProcessId,
             };
         }
 
@@ -78,6 +79,7 @@ public sealed class DaemonSessionManager : IDaemonSessionHost, IDisposable
             Rows = rows,
             WorkingDirectory = session.WorkingDirectory ?? "",
             IsRunning = session.IsRunning,
+            ProcessId = session.ProcessId,
         };
     }
 
@@ -109,6 +111,7 @@ public sealed class DaemonSessionManager : IDaemonSessionHost, IDisposable
             WorkingDirectory = kvp.Value.WorkingDirectory ?? "",
             Title = kvp.Value.Title,
             IsRunning = kvp.Value.IsRunning,
+            ProcessId = kvp.Value.ProcessId,
         }).ToList();
     }
 

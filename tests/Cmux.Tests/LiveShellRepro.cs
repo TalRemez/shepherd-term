@@ -30,6 +30,11 @@ public class LiveShellRepro(ITestOutputHelper output)
         session.RawOutputReceived += chunk => { lock (raw) raw.AddRange(chunk); };
         session.Start(Environment.GetEnvironmentVariable("CMUX_REPRO_CMD") ?? "powershell.exe");
         Thread.Sleep(int.Parse(Environment.GetEnvironmentVariable("CMUX_REPRO_WAIT") ?? "9000"));
+        // Two commands first, so the capture shows what the shell emits on every prompt (OSC 133;A, 9;9…).
+        session.Write("cd\r");
+        Thread.Sleep(3000);
+        session.Write("echo hi\r");
+        Thread.Sleep(3000);
         session.Write("cd");
         Thread.Sleep(1500);
         Trace.Listeners.Remove(listener);
