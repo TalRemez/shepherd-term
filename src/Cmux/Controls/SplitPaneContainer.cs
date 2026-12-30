@@ -163,6 +163,7 @@ public class SplitPaneContainer : ContentControl
         terminal.ZoomRequested += () => _surface?.ToggleZoom();
         terminal.ClosePaneRequested += () => _surface?.ClosePane(paneId);
         terminal.SearchRequested += () => SearchRequested?.Invoke();
+        terminal.UserInputWritten += () => Cmux.Services.TeamsNotificationBridge.OnLocalInput(paneId);
         terminal.IsPaneFocused = paneId == _surface?.FocusedPaneId;
         terminal.IsSurfaceZoomed = _surface?.IsZoomed == true;
 

@@ -84,6 +84,8 @@ public class TerminalControl : FrameworkElement
     public event Action? ZoomRequested;
     public event Action? ClosePaneRequested;
     public event Action? SearchRequested;
+    /// <summary>The user typed or pasted into this pane (keyboard input written to the session).</summary>
+    public event Action? UserInputWritten;
 
     /// <summary>Clears all event handlers (called before re-attaching to visual tree).</summary>
     public void ClearEventHandlers()
@@ -96,6 +98,7 @@ public class TerminalControl : FrameworkElement
         ZoomRequested = null;
         ClosePaneRequested = null;
         SearchRequested = null;
+        UserInputWritten = null;
     }
 
     /// <summary>Whether this pane has notification state (blue ring).</summary>
@@ -1077,7 +1080,7 @@ public class TerminalControl : FrameworkElement
         {
             _inputLineBuffer.Clear();
             EnsureLiveView();
-            _session.Write("\x17");
+            WriteUserInput("\x17");
             return true;
         }
 
@@ -1089,7 +1092,7 @@ public class TerminalControl : FrameworkElement
                 // Forward Ctrl+C to shell as interrupt when no selection is active.
                 _inputLineBuffer.Clear();
                 EnsureLiveView();
-                _session.Write("\x03");
+                WriteUserInput("\x03");
             }
 
             return true;
@@ -1112,7 +1115,7 @@ public class TerminalControl : FrameworkElement
         {
             _inputLineBuffer.Clear();
             EnsureLiveView();
-            _session.Write(ctrlSequence);
+            WriteUserInput(ctrlSequence);
             return true;
         }
 
@@ -1120,7 +1123,7 @@ public class TerminalControl : FrameworkElement
         if (alt && !ctrl && TryGetAltSequence(key, shift, out var altSequence))
         {
             EnsureLiveView();
-            _session.Write(altSequence);
+            WriteUserInput(altSequence);
             return true;
         }
 
@@ -1144,7 +1147,7 @@ public class TerminalControl : FrameworkElement
         }
 
         EnsureLiveView();
-        _session.Write(sequence);
+        WriteUserInput(sequence);
         _selection.ClearSelection();
         return true;
     }
@@ -1184,8 +1187,16 @@ public class TerminalControl : FrameworkElement
         var toSend = printable.ToString();
         EnsureLiveView();
         TrackInputText(toSend);
-        _session.Write(toSend);
+        WriteUserInput(toSend);
         _selection.ClearSelection();
+    }
+
+    /// <summary>Writes keyboard/paste input to the session and reports it (Teams cancels questions the user answered here).</summary>
+    private void WriteUserInput(string data)
+    {
+        if (_session == null) return;
+        _session.Write(data);
+        UserInputWritten?.Invoke();
     }
 
     private void PasteFromClipboard()
@@ -1204,9 +1215,9 @@ public class TerminalControl : FrameworkElement
         TrackInputText(text);
 
         if (_session.Buffer.BracketedPasteMode)
-            _session.Write("\x1b[200~" + text + "\x1b[201~");
+            WriteUserInput("\x1b[200~" + text + "\x1b[201~");
         else
-            _session.Write(text);
+            WriteUserInput(text);
     }
 
     private static bool HasClipboardPasteContent()

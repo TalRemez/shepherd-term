@@ -53,8 +53,13 @@ public class CmuxSettings
     // never in settings.json.
 
     public bool TeamsNotificationsEnabled { get; set; } = false;
-    /// <summary>Only forward when no cmux window is focused/active.</summary>
+    /// <summary>
+    /// Only forward when no cmux window is focused/active. Plain notifications raised while cmux is
+    /// focused are dropped; questions wait until cmux loses focus or the user goes idle.
+    /// </summary>
     public bool TeamsOnlyWhenInactive { get; set; } = true;
+    /// <summary>A question that waits because cmux was focused is sent after this many seconds without input.</summary>
+    public int TeamsQuestionIdleSeconds { get; set; } = 60;
     /// <summary>Only forward notifications that come from a coding agent.</summary>
     public bool TeamsOnlyAgentNotifications { get; set; } = false;
     /// <summary>Max one Teams message per pane per this many seconds (0 = no limit).</summary>

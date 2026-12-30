@@ -17,9 +17,15 @@ namespace Cmux.Services;
 public static class TeamsNotificationBridge
 {
     private static readonly TimeSpan AnsweredToastDuration = TimeSpan.FromSeconds(8);
+    /// <summary>How often deferred questions are checked (idle threshold, expiry, focus).</summary>
+    private static readonly TimeSpan PendingCheckInterval = TimeSpan.FromSeconds(5);
     private static MainViewModel? _viewModel;
     private static bool _attached;
     private static DispatcherTimer? _toastTimer;
+    private static DispatcherTimer? _pendingTimer;
+    private static Window? _mainWindow;
+    private static bool? _lastFocused;
+    private static readonly TeamsPaneHost PaneHost = new(() => _viewModel);
 
     /// <summary>Resolves the webhook URL fresh on every send (cmux.env → user env → process env → saved).</summary>
     public static TeamsWebhookUrlResolver UrlResolver { get; } = TeamsWebhookUrlResolver.CreateDefault();
@@ -27,7 +33,7 @@ public static class TeamsNotificationBridge
     /// <summary>Question cards and their answers (active whenever Teams forwarding is on).</summary>
     public static TeamsAskService Ask { get; } = new(
         () => TeamsAskOptions.FromSettings(SettingsService.Current),
-        new TeamsPaneHost(() => _viewModel),
+        PaneHost,
         TeamsQuestionStore.DefaultPath,
         TeamsAskLog.DefaultPath);
 
@@ -59,12 +65,79 @@ public static class TeamsNotificationBridge
                     context.WorkspaceName,
                     context.PaneTitle)?.Id;
 
+        Service.Log = Ask.Log;
+        Service.PaneExists = pane => PaneHost.FindPane(pane) != null;
+        Service.PendingChanged += _ => UpdateIndicator();
+
         Ask.Processor.StatusChanged += _ => UpdateIndicator();
         Ask.Processor.Answered += OnAnswered;
         SettingsService.SettingsChanged += ApplyAskSettings;
         if (Application.Current != null)
             Application.Current.Exit += (_, _) => Ask.Stop();
         ApplyAskSettings();
+
+        if (Application.Current != null)
+        {
+            _pendingTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = PendingCheckInterval };
+            _pendingTimer.Tick += (_, _) => CheckPending();
+            _pendingTimer.Start();
+        }
+    }
+
+    /// <summary>
+    /// Tracks the main window's focus: deactivating or minimizing it sends questions that waited
+    /// because cmux was focused.
+    /// </summary>
+    public static void AttachWindow(Window window)
+    {
+        _mainWindow = window;
+        window.Activated += (_, _) => ReportFocus();
+        window.StateChanged += (_, _) => ReportFocus();
+        // Deactivated also fires when focus moves to another cmux window (Settings, dialogs):
+        // look again once WPF has activated the new window.
+        window.Deactivated += (_, _) =>
+            window.Dispatcher.BeginInvoke(DispatcherPriority.Background, ReportFocus);
+    }
+
+    /// <summary>The user typed into a pane: cancels its deferred (unsent) questions. Per keystroke; cheap.</summary>
+    public static void OnLocalInput(string paneId) => Service.OnLocalInput(paneId);
+
+    /// <summary>The pane closed: its deferred questions are dropped.</summary>
+    public static void OnPaneClosed(string paneId)
+    {
+        try { Service.OnPaneClosed(paneId); }
+        catch { }
+    }
+
+    /// <summary>Is a cmux window active and the main window not minimized? Must run on the UI thread.</summary>
+    private static bool IsAppFocused()
+    {
+        if (_mainWindow?.WindowState == System.Windows.WindowState.Minimized)
+            return false;
+        return Application.Current?.Windows.OfType<Window>().Any(w => w.IsActive) == true;
+    }
+
+    private static void ReportFocus()
+    {
+        try
+        {
+            var focused = IsAppFocused();
+            if (_lastFocused == focused)
+                return;
+            _lastFocused = focused;
+            _ = Task.Run(() => Service.OnAppFocusChanged(focused));
+        }
+        catch
+        {
+        }
+    }
+
+    private static void CheckPending()
+    {
+        // Re-check focus every tick too: window events can be missed (e.g. leaving cmux from the Settings window).
+        ReportFocus();
+        if (Service.PendingCount > 0)
+            _ = Task.Run(Service.ProcessPendingAsync);
     }
 
     /// <summary>Starts/stops the answers watcher to match the current settings (off the UI thread).</summary>
@@ -83,12 +156,17 @@ public static class TeamsNotificationBridge
         try
         {
             var running = Ask.IsRunning;
+            var pending = Service.PendingCount;
             var tooltip = running ? $"Answers from Teams are on. {Ask.Processor.LastStatus}" : "";
+            if (running && pending > 0)
+                tooltip += $" {pending} question{(pending == 1 ? "" : "s")} waiting: sent to Teams when you switch away from cmux or go idle, cancelled if you answer in the pane.";
             Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
             {
                 if (_viewModel == null) return;
                 _viewModel.TeamsInboundActive = running;
                 _viewModel.TeamsInboundTooltip = tooltip;
+                if (_toastTimer?.IsEnabled != true)
+                    _viewModel.TeamsInboundLabel = MainViewModel.TeamsLabel(pending);
             });
         }
         catch
@@ -113,7 +191,7 @@ public static class TeamsNotificationBridge
                 {
                     _toastTimer?.Stop();
                     if (_viewModel != null)
-                        _viewModel.TeamsInboundLabel = MainViewModel.TeamsIdleLabel;
+                        _viewModel.TeamsInboundLabel = MainViewModel.TeamsLabel(Service.PendingCount);
                 };
                 _toastTimer.Start();
             });
