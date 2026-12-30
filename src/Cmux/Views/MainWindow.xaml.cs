@@ -178,6 +178,7 @@ public partial class MainWindow : Window
         SizeChanged += (_, _) => UpdateWindowClip();
         StateChanged += (_, _) => UpdateWindowChrome();
         UpdateWindowClip();
+        Cmux.Services.TeamsNotificationBridge.AttachWindow(this);
 
         // Monitor daemon connection changes
         App.DaemonClient.Connected += () => Dispatcher.BeginInvoke(UpdateDaemonStatus);

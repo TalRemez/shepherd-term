@@ -20,6 +20,10 @@ public sealed record TeamsNotificationOptions
     public bool TwoWay { get; init; } = true;
     /// <summary>The user's Teams UPN, sent as <c>recipient</c> so the flow knows whom to message.</summary>
     public string? Recipient { get; init; }
+    /// <summary>A question deferred because cmux was focused is sent once the user is idle this long.</summary>
+    public int QuestionIdleSeconds { get; init; } = 60;
+    /// <summary>Deferred (unsent) questions are dropped after this long, like any question.</summary>
+    public TimeSpan QuestionLifetime { get; init; } = TimeSpan.FromHours(24);
 
     /// <summary>
     /// Builds options from settings. The webhook URL is only fetched (decrypted) when enabled.
@@ -34,6 +38,8 @@ public sealed record TeamsNotificationOptions
         IncludeWorkingDirectory = settings.TeamsIncludeWorkingDirectory,
         TwoWay = settings.TeamsTwoWayReplies,
         Recipient = settings.TeamsNotificationsEnabled ? recipientProvider?.Invoke() : null,
+        QuestionIdleSeconds = Math.Clamp(settings.TeamsQuestionIdleSeconds, 5, 86_400),
+        QuestionLifetime = TimeSpan.FromHours(Math.Clamp(settings.TeamsQuestionLifetimeHours, 1, 24 * 14)),
     };
 }
 
@@ -53,6 +59,8 @@ public enum TeamsDispatchOutcome
 {
     Disabled,
     SkippedAppActive,
+    /// <summary>A question raised while cmux was focused: queued until focus is lost or the user is idle.</summary>
+    Deferred,
     SkippedNotAgent,
     NoWebhookUrl,
     InvalidWebhookUrl,
@@ -92,9 +100,24 @@ public sealed partial class TeamsNotificationService
     private readonly HttpClient _client;
     private readonly Func<DateTimeOffset> _utcNow;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+    private readonly Func<TimeSpan> _idleTime;
     private readonly object _lock = new();
     private readonly Dictionary<string, PaneRateState> _rateState = [];
     private string _lastStatus = "No messages sent yet";
+
+    // Questions raised while cmux was focused, per pane in raise order. OnLocalInput runs on every
+    // keystroke, so the empty case is a single volatile read.
+    private readonly Dictionary<string, List<PendingQuestion>> _pending = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _flushGate = new(1, 1);
+    private volatile int _pendingCount;
+    private long _pendingSeq;
+    private bool? _appFocused;
+
+    private sealed record PendingQuestion(
+        long Seq, string QuestionId, TerminalNotification Notification, TeamsNotificationContext Context, DateTimeOffset QueuedAt)
+    {
+        public string PaneId => Notification.PaneId ?? "";
+    }
 
     private sealed class PaneRateState
     {
@@ -106,17 +129,35 @@ public sealed partial class TeamsNotificationService
     /// <param name="handler">Test hook: custom HTTP handler. Production uses a single static HttpClient.</param>
     /// <param name="utcNow">Test hook: clock.</param>
     /// <param name="delay">Test hook: backoff delay.</param>
+    /// <param name="idleTime">Test hook: time since the user's last keyboard/mouse input (default: system-wide).</param>
     public TeamsNotificationService(
         Func<TeamsNotificationOptions> optionsProvider,
         HttpMessageHandler? handler = null,
         Func<DateTimeOffset>? utcNow = null,
-        Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        Func<TimeSpan>? idleTime = null)
     {
         _optionsProvider = optionsProvider;
         _client = handler == null ? SharedClient : new HttpClient(handler, disposeHandler: false) { Timeout = RequestTimeout };
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         _delay = delay ?? ((d, ct) => Task.Delay(d, ct));
+        _idleTime = idleTime ?? UserIdle.GetIdleTime;
     }
+
+    /// <summary>Decision log for deferred questions (QUEUED / SENT / CANCELLED); ids appear as 6-char prefixes only.</summary>
+    public TeamsAskLog? Log { get; set; }
+
+    /// <summary>
+    /// Does the pane still exist? Checked before a deferred question is sent (null = assume yes).
+    /// Only called from the flush path (may hop to the UI thread).
+    /// </summary>
+    public Func<TeamsPaneRef, bool>? PaneExists { get; set; }
+
+    /// <summary>Questions waiting because cmux was focused.</summary>
+    public int PendingCount => _pendingCount;
+
+    /// <summary>Raised (on any thread) when <see cref="PendingCount"/> changes.</summary>
+    public event Action<int>? PendingChanged;
 
     /// <summary>Human-readable last result ("Last send: OK at 14:02" / "Last error: 403 ..."). Never contains the URL.</summary>
     public string LastStatus
@@ -207,7 +248,10 @@ public sealed partial class TeamsNotificationService
             if (!options.Enabled)
                 return new(TeamsDispatchOutcome.Disabled);
 
-            if (options.OnlyWhenInactive && context.IsAppActive)
+            // While cmux is focused, plain notifications are dropped but questions are only deferred:
+            // an agent waiting for input must reach the user once they switch away or walk off.
+            var defer = options.OnlyWhenInactive && context.IsAppActive;
+            if (defer && !WantsQuestion(notification, options))
                 return new(TeamsDispatchOutcome.SkippedAppActive);
 
             // An explicit `cmux ask` is always meant for the user, whoever runs it.
@@ -228,6 +272,12 @@ public sealed partial class TeamsNotificationService
                 try { questionId = QuestionProvider?.Invoke(notification, context); }
                 catch { /* a broken provider must not block the notification */ }
             }
+
+            if (defer && questionId == null)
+                return new(TeamsDispatchOutcome.SkippedAppActive);
+
+            if (questionId != null && defer && TryQueue(questionId, notification, context))
+                return new(TeamsDispatchOutcome.Deferred, null, questionId);
 
             if (questionId != null)
             {
@@ -326,6 +376,190 @@ public sealed partial class TeamsNotificationService
             SetStatus(msg);
             return new TeamsSendResult(false, null, msg, 0);
         }
+    }
+
+    /// <summary>
+    /// The cmux window gained or lost focus (deactivated or minimized). Losing focus sends every
+    /// deferred question, oldest first. Never throws.
+    /// </summary>
+    public Task OnAppFocusChanged(bool focused)
+    {
+        lock (_lock) _appFocused = focused;
+        return focused ? Task.CompletedTask : FlushPendingAsync("app deactivated");
+    }
+
+    /// <summary>
+    /// The user typed into <paramref name="paneId"/> from the cmux UI, i.e. answered locally: the
+    /// pane's deferred (unsent) questions are cancelled. Questions already sent stay answerable.
+    /// Called per keystroke; one volatile read when nothing is pending.
+    /// </summary>
+    public void OnLocalInput(string? paneId) => RemovePane(paneId, "CANCELLED (local input)");
+
+    /// <summary>The pane closed: its deferred questions are dropped.</summary>
+    public void OnPaneClosed(string? paneId) => RemovePane(paneId, "DROPPED (pane closed)");
+
+    /// <summary>
+    /// Periodic check (the app calls it every few seconds): drops expired deferred questions and
+    /// sends the rest once the user has been idle for <see cref="TeamsNotificationOptions.QuestionIdleSeconds"/>,
+    /// cmux is known to be unfocused, or the focus filter was switched off. Never throws.
+    /// </summary>
+    public async Task ProcessPendingAsync()
+    {
+        if (_pendingCount == 0)
+            return;
+        try
+        {
+            var options = _optionsProvider();
+            DropExpired(options);
+            if (_pendingCount == 0)
+                return;
+
+            bool? focused;
+            lock (_lock) focused = _appFocused;
+            if (!options.Enabled || !options.OnlyWhenInactive)
+            {
+                await FlushPendingAsync("focus filter off").ConfigureAwait(false);
+                return;
+            }
+            if (focused == false)
+            {
+                await FlushPendingAsync("app deactivated").ConfigureAwait(false);
+                return;
+            }
+
+            TimeSpan idle;
+            try { idle = _idleTime(); }
+            catch { idle = TimeSpan.Zero; }
+            if (idle >= TimeSpan.FromSeconds(options.QuestionIdleSeconds))
+                await FlushPendingAsync("idle").ConfigureAwait(false);
+        }
+        catch
+        {
+            // Deferred questions must never take the app down.
+        }
+    }
+
+    /// <summary>Queues a question unless cmux is already known to be unfocused (then it is sent now).</summary>
+    private bool TryQueue(string questionId, TerminalNotification notification, TeamsNotificationContext context)
+    {
+        PendingQuestion pending;
+        lock (_lock)
+        {
+            // The window may have been deactivated between resolving the context and getting here.
+            if (_appFocused == false)
+                return false;
+            pending = new PendingQuestion(++_pendingSeq, questionId, notification, context, _utcNow());
+            if (!_pending.TryGetValue(pending.PaneId, out var list))
+                _pending[pending.PaneId] = list = [];
+            list.Add(pending);
+            _pendingCount++;
+        }
+        LogPending("QUEUED (cmux focused)", pending);
+        RaisePendingChanged();
+        return true;
+    }
+
+    private void RemovePane(string? paneId, string decision)
+    {
+        if (_pendingCount == 0 || string.IsNullOrEmpty(paneId))
+            return;
+        List<PendingQuestion>? removed;
+        lock (_lock)
+        {
+            if (!_pending.Remove(paneId, out removed))
+                return;
+            _pendingCount -= removed.Count;
+        }
+        foreach (var p in removed)
+            LogPending(decision, p);
+        RaisePendingChanged();
+    }
+
+    private void DropExpired(TeamsNotificationOptions options)
+    {
+        var now = _utcNow();
+        var expired = new List<PendingQuestion>();
+        lock (_lock)
+        {
+            foreach (var pane in _pending.Keys.ToList())
+            {
+                var list = _pending[pane];
+                expired.AddRange(list.Where(p => now - p.QueuedAt >= options.QuestionLifetime));
+                list.RemoveAll(p => now - p.QueuedAt >= options.QuestionLifetime);
+                if (list.Count == 0)
+                    _pending.Remove(pane);
+            }
+            _pendingCount -= expired.Count;
+        }
+        foreach (var p in expired)
+            LogPending("EXPIRED (never sent)", p);
+        if (expired.Count > 0)
+            RaisePendingChanged();
+    }
+
+    /// <summary>Sends every deferred question, oldest first. Serialized so order holds across callers.</summary>
+    private async Task FlushPendingAsync(string reason)
+    {
+        if (_pendingCount == 0)
+            return;
+        await _flushGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var options = _optionsProvider();
+            DropExpired(options);
+
+            List<PendingQuestion> batch;
+            lock (_lock)
+            {
+                batch = _pending.Values.SelectMany(l => l).OrderBy(p => p.Seq).ToList();
+                _pending.Clear();
+                _pendingCount = 0;
+            }
+            if (batch.Count == 0)
+                return;
+            RaisePendingChanged();
+
+            foreach (var p in batch)
+            {
+                if (!options.Enabled || !ValidateWebhookUrl(options.WebhookUrl, out _))
+                {
+                    LogPending("DROPPED (Teams off or no webhook)", p);
+                    continue;
+                }
+
+                var pane = new TeamsPaneRef(p.Notification.WorkspaceId, p.Notification.SurfaceId, p.PaneId);
+                bool exists;
+                try { exists = PaneExists?.Invoke(pane) ?? true; }
+                catch { exists = true; }
+                if (!exists)
+                {
+                    LogPending("DROPPED (pane closed)", p);
+                    continue;
+                }
+
+                var json = TeamsCardBuilder.BuildQuestionJson(p.Notification, p.Context, p.QuestionId, options.IncludeWorkingDirectory, options.Recipient);
+                var sent = await PostWithRetryAsync(options.WebhookUrl!.Trim(), json, CancellationToken.None).ConfigureAwait(false);
+                LogPending(sent.Success
+                    ? $"SENT (deferred, {reason})"
+                    : $"FAILED (deferred, {reason}) status={sent.StatusCode?.ToString(CultureInfo.InvariantCulture) ?? "-"}", p);
+            }
+        }
+        catch
+        {
+            // Never surface into callers.
+        }
+        finally
+        {
+            _flushGate.Release();
+        }
+    }
+
+    private void LogPending(string decision, PendingQuestion p) =>
+        Log?.Write($"{decision} q={p.QuestionId[..Math.Min(6, p.QuestionId.Length)]}… pane={p.PaneId}");
+
+    private void RaisePendingChanged()
+    {
+        try { PendingChanged?.Invoke(_pendingCount); } catch { }
     }
 
     /// <summary>Clears per-pane rate-limit state.</summary>

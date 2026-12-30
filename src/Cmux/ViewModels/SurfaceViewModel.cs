@@ -606,6 +606,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         if (paneId == null) return;
 
         CapturePaneTranscript(paneId, "pane-close");
+        Cmux.Services.TeamsNotificationBridge.OnPaneClosed(paneId);
 
         // Get adjacent pane before removal
         var nextLeaf = RootNode.GetNextLeaf(paneId) ?? RootNode.GetPreviousLeaf(paneId);

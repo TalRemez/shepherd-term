@@ -44,6 +44,10 @@ public partial class MainViewModel : ObservableObject
 
     public const string TeamsIdleLabel = "Teams ⇄";
 
+    /// <summary>"Teams ⇄", or "Teams ⇄ (2 waiting)" while questions wait for cmux to lose focus.</summary>
+    public static string TeamsLabel(int pendingQuestions) =>
+        pendingQuestions > 0 ? $"{TeamsIdleLabel} ({pendingQuestions} waiting)" : TeamsIdleLabel;
+
     /// <summary>Answers from Teams are being watched (status bar indicator).</summary>
     [ObservableProperty]
     private bool _teamsInboundActive;

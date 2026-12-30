@@ -1466,7 +1466,19 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="When" Style="{StaticResource SectionLabel}" />
                                     <CheckBox x:Name="TeamsOnlyWhenInactiveCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Only when the cmux window is not focused" />
+                                              Content="Only when cmux isn't focused (questions wait until you switch away or go idle)"
+                                              ToolTip="Plain notifications raised while cmux is focused are skipped. Questions wait instead: they are sent when the cmux window loses focus or is minimized, or after the idle time below. Typing into the pane first cancels them (you answered locally)." />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Idle before sending (sec)" Style="{StaticResource SectionLabel}" />
+                                    <TextBox x:Name="TeamsQuestionIdleBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
+                                             HorizontalAlignment="Left"
+                                             ToolTip="A question that waits because cmux is focused is sent to Teams after this many seconds without keyboard or mouse input (anywhere on this PC). 5-86400." />
                                 </Grid>
 
                                 <Grid Margin="0,0,0,10">

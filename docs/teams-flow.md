@@ -165,6 +165,7 @@ The exported package contains the flow definition only: no URL, no passwords and
 | Symptom | Check |
 |---|---|
 | No card in Teams | Power Automate → **My flows** → the flow → **Run history**. A failed run shows the failing step. The Settings status line shows the last HTTP result (e.g. `Last error: 404`: wrong or deleted URL). |
+| No card while you're working in cmux | Expected with **Only when cmux isn't focused** (default). Questions wait (status bar: *Teams ⇄ (1 waiting)*) and are sent when you switch away from or minimize cmux, or after **Idle before sending** seconds without input; typing into that pane first cancels them. `teams-inbound.log` shows `QUEUED`, `SENT (deferred, …)` or `CANCELLED (local input)`. Plain notifications raised while cmux is focused are skipped. |
 | Card arrives but tapping a button does nothing in cmux | **Run history**: did *Create file* run? Is there a `<questionId>.json` in OneDrive `cmux/answers` online, and on this PC? Then look at `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` (one line per answer: delivered/rejected + reason). |
 | "Waiting for your answer in Teams…" times out | The test waits 5 minutes. Check the flow's **Run history** (the run stays *Running* until you answer) and that OneDrive sync is running. |
 | Cards go to the wrong person | Settings → Notifications shows *Teams messages go to: …*. Enter your Teams sign-in in **Recipient** if the Windows sign-in is different. |
