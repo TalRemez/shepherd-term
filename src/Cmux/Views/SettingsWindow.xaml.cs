@@ -178,6 +178,7 @@ public partial class SettingsWindow : Window
 
         LoadTeamsSettings(s);
         LoadAgentStatusSettings(s);
+        LoadHighlightSettings(s);
 
         UseCustomTerminalColorsCheck.IsChecked = s.UseCustomTerminalColors;
 
@@ -380,6 +381,8 @@ public partial class SettingsWindow : Window
         if (!SaveTeamsSettings(s))
             return false;
 
+        SaveHighlightSettings(s);
+
         SettingsService.Save();
         SettingsService.NotifyChanged();
         return true;
@@ -393,10 +396,11 @@ public partial class SettingsWindow : Window
         KeyboardSection.Visibility = section == "Keyboard" ? Visibility.Visible : Visibility.Collapsed;
         AgentSection.Visibility = section == "Agent" ? Visibility.Visible : Visibility.Collapsed;
         NotificationsSection.Visibility = section == "Notifications" ? Visibility.Visible : Visibility.Collapsed;
+        HighlightingSection.Visibility = section == "Highlighting" ? Visibility.Visible : Visibility.Collapsed;
         AboutSection.Visibility = section == "About" ? Visibility.Visible : Visibility.Collapsed;
 
         // Update nav button active state via Tag
-        foreach (var btn in new[] { NavAppearance, NavTerminal, NavBehavior, NavKeyboard, NavAgent, NavNotifications, NavAbout })
+        foreach (var btn in new[] { NavAppearance, NavTerminal, NavBehavior, NavKeyboard, NavAgent, NavNotifications, NavHighlighting, NavAbout })
             btn.Tag = btn.Name == $"Nav{section}" ? "active" : null;
     }
 

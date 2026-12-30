@@ -49,6 +49,7 @@ If the daemon is unavailable, the app runs a local `TerminalSession.Start()` ins
 | OSC handling (title, cwd OSC 7 / 9;9, notifications 9/99/777, OSC 133/633 and the prompt-drawn signal) | `src/Cmux.Core/Terminal/OscHandler.cs` |
 | Selection, URL detection | `src/Cmux.Core/Terminal/TerminalSelection.cs`, `UrlDetector.cs` |
 | Renderer + input | `src/Cmux/Controls/TerminalControl.cs`, `TerminalFontResolver.cs` |
+| Highlight rules (render-time recoloring) | `src/Cmux.Core/Terminal/HighlightRules.cs` (rules, built-ins, `HighlightRuleSet`, `HighlightRowCache`), renderer glue `src/Cmux/Controls/TerminalControl.Highlight.cs`, settings `CustomHighlightRule.cs` + `src/Cmux/Views/SettingsWindow.Highlight.cs` |
 | Session wiring (daemon vs local, snapshots) | `src/Cmux/ViewModels/SurfaceViewModel.cs` |
 | App ↔ daemon client | `src/Cmux.Core/IPC/DaemonClient.cs`; server side `src/Cmux.Daemon/DaemonPipeServer.cs`, `DaemonSessionManager.cs` |
 | CLI ↔ app pipe | `src/Cmux.Core/IPC/NamedPipeServer.cs` (server + `NamedPipeClient`), `src/Cmux.Cli/Program.cs` |
@@ -147,6 +148,7 @@ Toolchain: .NET 10 SDK, C# 14 (`LangVersion 14`), nullable enabled, implicit usi
 
 **Rendering**
 - Non-ASCII glyphs (icons, emoji, CJK, anything with `Combining`) are drawn individually at their grid column (fallback fonts have different advance widths). ASCII is batched into runs.
+- **Highlighting is render-only and default-fg-only.** Highlight rules run in `TerminalControl.Render` on the row copy taken under the lock (`ApplyRowHighlights` changes `_rowFg` and the `_rowCells` copy), never on `TerminalBuffer`, so copy, search, snapshots and transcripts are unaffected. Only cells with `Foreground.IsDefault`, not inverse/hidden/selected, are recolored (`HighlightRuleSet.IsEligible`); colors a program chose always win. Results are cached per row text (`HighlightRowCache`), nothing runs per output chunk. Regexes are compiled once (shared `HighlightRuleSet.FromSettings`) with a 5 ms per-match timeout: a timed-out row isn't cached and a rule that keeps timing out is suspended. Match indexes map to columns through the one-char-per-cell row text (`HighlightRuleSet.BuildRowText`, same scheme as `UrlDetector.GetRowText`). Keep the built-in palette color-blind safe (blue/orange/cyan/yellow/magenta; no red-vs-green distinctions).
 - Terminal fonts go through `TerminalFontResolver.Resolve`: configured font → monospace fallback → installed Nerd Font (Mono preferred) → Segoe UI Symbol/Emoji. Fonts may be per-user installs (`%LOCALAPPDATA%\Microsoft\Windows\Fonts`), so don't check `C:\Windows\Fonts` only.
 
 ## 5. Safety rules
@@ -165,7 +167,7 @@ Toolchain: .NET 10 SDK, C# 14 (`LangVersion 14`), nullable enabled, implicit usi
 - Real-shell tests: `[Trait("Category", "Live")]` and return early unless `CMUX_LIVE_TESTS=1`.
 - Terminal tests can drive a `TerminalSession` without a process: `session.FeedOutput(Encoding.UTF8.GetBytes("..."))`, then inspect `session.Buffer`. Write ESC as `\u001b` in C# literals (`"\x1b7"` parses as `\x1b7` = U+01B7).
 - Feed realistic output split at every byte boundary when testing the parser (ConPTY chunks arbitrarily).
-- UI tests: use the STA helper (`tests/Cmux.UiTests/Sta.cs`) and `TerminalHarness` (offscreen `RenderTargetBitmap`).
+- UI tests: use the STA helper (`tests/Cmux.UiTests/Sta.cs`) and `TerminalHarness` (offscreen `RenderTargetBitmap`). The harness turns highlight rules off (independent of the user's settings); pass `highlight: HighlightRules.Build(true, null, null)` to test them.
 - Every bug fix comes with a test that fails before and passes after.
 
 ## 7. Code conventions

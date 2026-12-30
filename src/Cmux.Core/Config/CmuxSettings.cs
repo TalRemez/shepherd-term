@@ -152,6 +152,14 @@ public class CmuxSettings
     /// </summary>
     public string TeamsRecipient { get; set; } = "";
 
+    // ── Highlighting (render-time recoloring of default-colored output) ──
+
+    /// <summary>Master switch for highlight rules (on by default, also for older settings files).</summary>
+    public bool HighlightRulesEnabled { get; set; } = true;
+    /// <summary>Ids of built-in rules the user turned off (see <c>HighlightRules.BuiltIns</c>).</summary>
+    public List<string> DisabledBuiltInRules { get; set; } = [];
+    public List<CustomHighlightRule> CustomHighlightRules { get; set; } = [];
+
     // ── Collections ─────────────────────────────────────────────
 
     public List<ShellProfile> ShellProfiles { get; set; } = [];
