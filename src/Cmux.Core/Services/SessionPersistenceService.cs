@@ -9,8 +9,7 @@ namespace Cmux.Core.Services;
 /// </summary>
 public class SessionPersistenceService
 {
-    private static readonly string StateDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux");
+    private static readonly string StateDir = Cmux.Core.Config.CmuxPaths.Home;
 
     private static readonly string StatePath = Path.Combine(StateDir, "session.json");
 

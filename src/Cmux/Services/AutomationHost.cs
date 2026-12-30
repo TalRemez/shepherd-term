@@ -112,6 +112,30 @@ public sealed class AutomationHost : IAutomationHost
         return false;
     });
 
+    public AutomationPaneText? ReadPane(string paneId)
+    {
+        var session = OnUi(() => _viewModel.Workspaces
+            .SelectMany(ws => ws.Surfaces)
+            .Select(s => s.GetSession(paneId))
+            .FirstOrDefault(s => s != null));
+        if (session == null)
+            return null;
+
+        // Copies taken under the buffer lock, off the UI thread; nothing else runs while it's held.
+        var text = session.Buffer.CopyText();
+        List<AutomationBlock> blocks;
+        bool atPrompt;
+        lock (session.SyncRoot)
+        {
+            blocks = session.Blocks.Blocks
+                .Skip(Math.Max(0, session.Blocks.Blocks.Count - AutomationCommandHandler.MaxTextBlocks))
+                .Select(b => new AutomationBlock(b.Command, b.IsFinished, b.ExitCode))
+                .ToList();
+            atPrompt = session.Blocks.IsAtPrompt;
+        }
+        return new AutomationPaneText(text.Lines, blocks, atPrompt);
+    }
+
     private IReadOnlyList<PaletteItem> PaletteItems() => _viewModel.PaletteItemsProvider?.Invoke() ?? [];
 
     private static T? OnUi<T>(Func<T?> func)

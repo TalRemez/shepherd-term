@@ -99,7 +99,7 @@ public sealed class TeamsAskLog
     public const long MaxBytes = 1024 * 1024;
 
     public static string DefaultPath { get; } =
-        System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux", "logs", "teams-inbound.log");
+        Cmux.Core.Config.CmuxPaths.Combine("logs", "teams-inbound.log");
 
     private readonly string? _path;
     private readonly Func<DateTimeOffset> _utcNow;

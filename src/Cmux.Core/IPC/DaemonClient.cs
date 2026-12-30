@@ -366,15 +366,29 @@ public sealed class DaemonClient : IDisposable
             UseShellExecute = false,
             WindowStyle = ProcessWindowStyle.Hidden,
         };
-        if (PipeName != DaemonProtocol.DefaultPipeName)
-        {
-            psi.ArgumentList.Add("--pipe");
-            psi.ArgumentList.Add(PipeName);
-        }
+        foreach (var arg in DaemonLaunchArguments(PipeName, Cmux.Core.Config.CmuxInstance.Current))
+            psi.ArgumentList.Add(arg);
 
         var proc = Process.Start(psi);
         LogDaemon($"[TryStart] Process.Start: pid={proc?.Id}");
         return proc;
+    }
+
+    /// <summary>
+    /// Arguments for a daemon this client starts: its pipe (when not the default) and, for a separate
+    /// instance, <c>--instance</c>/<c>--home</c> so the daemon logs into that instance's folder. None
+    /// for the default instance (unchanged behaviour).
+    /// </summary>
+    public static IReadOnlyList<string> DaemonLaunchArguments(string pipeName, Cmux.Core.Config.CmuxInstance instance)
+    {
+        var args = new List<string>();
+        if (pipeName != DaemonProtocol.DefaultPipeName)
+            args.AddRange(["--pipe", pipeName]);
+        if (instance.Name != null)
+            args.AddRange([Cmux.Core.Config.CmuxInstance.InstanceOption, instance.Name]);
+        if (!instance.IsDefaultHome)
+            args.AddRange([Cmux.Core.Config.CmuxInstance.HomeOption, instance.Home]);
+        return args;
     }
 
     private static string? DefaultExpectedBuildId()
@@ -802,8 +816,7 @@ public sealed class DaemonClient : IDisposable
         }
         try
         {
-            var logDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux");
+            var logDir = Cmux.Core.Config.CmuxPaths.Home;
             Directory.CreateDirectory(logDir);
             var logPath = Path.Combine(logDir, "daemon-debug.log");
             // FileShare.ReadWrite so daemon and client can append concurrently.

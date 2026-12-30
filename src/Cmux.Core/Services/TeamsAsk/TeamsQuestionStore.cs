@@ -113,7 +113,7 @@ public sealed class TeamsQuestionStore
     private const string Base32Alphabet = "abcdefghijklmnopqrstuvwxyz234567";
 
     public static string DefaultPath { get; } =
-        System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux", "teams-ask-state.json");
+        Cmux.Core.Config.CmuxPaths.Combine("teams-ask-state.json");
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

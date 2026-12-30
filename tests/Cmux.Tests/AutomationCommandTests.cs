@@ -119,6 +119,10 @@ public class AutomationCommandTests
             Log.Add("write:" + text);
             return true;
         }
+
+        public AutomationPaneText? PaneText { get; set; }
+
+        public AutomationPaneText? ReadPane(string paneId) => Panes.Contains(paneId) ? PaneText : null;
     }
 
     private static (AutomationCommandHandler Handler, FakeHost Host) NewHandler()
@@ -300,6 +304,65 @@ public class AutomationCommandTests
         Run(handler, "PANE.SEND", new() { ["paneId"] = "zz", ["text"] = "hi" }).GetProperty("error").GetString().Should().Contain("zz");
     }
 
+    // ── PANE.TEXT (cmux pane text) ──────────────────────────────
+
+    [Fact]
+    public void PaneText_ReturnsTheLastLinesWithoutTrailingBlanks()
+    {
+        var (handler, host) = NewHandler();
+        host.PaneText = new AutomationPaneText(["one", "two   ", "⏺ Read(src/a.ts)", "", "   "], [], AtPrompt: false);
+        var reply = Run(handler, "PANE.TEXT", new() { ["paneId"] = "p1", ["last"] = "2" });
+        reply.GetProperty("ok").GetBoolean().Should().BeTrue();
+        reply.GetProperty("lines").EnumerateArray().Select(l => l.GetString()).Should().Equal("two", "⏺ Read(src/a.ts)");
+        reply.GetProperty("atPrompt").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
+    public void PaneText_DropsWideCharacterPlaceholders()
+    {
+        AutomationCommandHandler.TailLines([$"中{Cmux.Core.Terminal.UrlDetector.WideContinuation}文"], 5).Should().Equal("中文");
+    }
+
+    [Fact]
+    public void PaneText_ReportsBlocksWithExitCodesAndPromptState()
+    {
+        var (handler, host) = NewHandler();
+        host.PaneText = new AutomationPaneText(["PS ~/shop-api> "],
+            [new AutomationBlock("Get-ChildItem", true, 0), new AutomationBlock("Get-Item nope.txt", true, 1)], AtPrompt: true);
+        var reply = Run(handler, "PANE.TEXT", new() { ["paneId"] = "p1" });
+        var blocks = reply.GetProperty("blocks").EnumerateArray().ToList();
+        blocks.Select(b => b.GetProperty("exitCode").GetInt32()).Should().Equal(0, 1);
+        blocks[1].GetProperty("command").GetString().Should().Be("Get-Item nope.txt");
+        blocks[1].GetProperty("finished").GetBoolean().Should().BeTrue();
+        reply.GetProperty("atPrompt").GetBoolean().Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("zz", null, "zz")]
+    [InlineData("p1", "0", "--last")]
+    [InlineData("p1", "x", "--last")]
+    public void PaneText_BadPaneOrCount_IsAnError(string pane, string? last, string mentions)
+    {
+        var (handler, host) = NewHandler();
+        host.PaneText = new AutomationPaneText(["x"], [], false);
+        var args = new Dictionary<string, string> { ["paneId"] = pane };
+        if (last != null) args["last"] = last;
+        var reply = Run(handler, "PANE.TEXT", args);
+        reply.GetProperty("ok").GetBoolean().Should().BeFalse();
+        reply.GetProperty("error").GetString().Should().Contain(mentions);
+    }
+
+    [Fact]
+    public void Cli_PaneText_PaneAndLast()
+    {
+        var req = CliProgram.BuildPaneRequest(["text", "--pane", "p9", "--last", "12"], out _)!;
+        req.Command.Should().Be("PANE.TEXT");
+        req.Args.Should().Equal(new Dictionary<string, string> { ["paneId"] = "p9", ["last"] = "12" });
+        CliProgram.BuildPaneRequest(["text"], out var error).Should().BeNull();
+        error.Should().StartWith("Usage");
+        AutomationCommandHandler.Handles("PANE.TEXT").Should().BeTrue();
+    }
+
     [Fact]
     public void Send_LongText_IsCapped()
     {
@@ -317,17 +380,23 @@ public class AutomationCommandTests
     }
 
     [Theory]
-    [InlineData("cmux-demo.json", "cmux demo", 3)]
-    [InlineData("cmux-demo-2.json", "cmux demo 2", 2)]
-    public void DemoLayouts_AreValidPresetsWithRunOnOpenStartupCommands(string file, string name, int panes)
+    [InlineData("cmux-demo.json", "cmux demo", 3, 3)]
+    [InlineData("cmux-demo-2.json", "cmux demo 2", 2, 1)]
+    public void DemoLayouts_AreValidPresetsWithNeutralShellsAndAgents(string file, string name, int panes, int agents)
     {
-        // {repo} sits inside JSON strings, so the recorder substitutes after parsing; here a JSON-escaped path.
-        var json = File.ReadAllText(Path.Combine(RepoRoot(), "demo", "layouts", file)).Replace("{repo}", @"C:\\src\\cmux");
+        // {demo} sits inside JSON strings, so the recorder substitutes after parsing; here a JSON-escaped path.
+        var raw = File.ReadAllText(Path.Combine(RepoRoot(), "demo", "layouts", file));
+        raw.Should().NotContain("{repo}");
+        var json = raw.Replace("{demo}", @"C:\\Users\\Public\\cmux-demo");
         var preset = LayoutPresetStore.Parse(json, out var error);
         error.Should().BeNull();
         preset!.Name.Should().Be(name);
         preset.PaneCount.Should().Be(panes);
-        preset.AllPanes.Should().OnlyContain(p => p.RunOnOpen && p.StartupCommand!.Contains(@"C:\src\cmux\demo\"));
+        // Every pane: profile-less PowerShell with the demo prompt, in a neutral project folder.
+        preset.AllPanes.Should().OnlyContain(p =>
+            p.Shell!.Contains("-NoProfile") && p.Shell.Contains(@"C:\Users\Public\cmux-demo\shell\demo-prompt.ps1")
+            && p.WorkingDirectory!.StartsWith(@"C:\Users\Public\cmux-demo\projects\"));
+        preset.AllPanes.Count(p => p.RunOnOpen && p.StartupCommand == "claude").Should().Be(agents);
     }
 
     // ── CLI argument builders ───────────────────────────────────

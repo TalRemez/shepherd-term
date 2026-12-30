@@ -41,7 +41,7 @@ public sealed class NamedPipeServer : IDisposable
         _pipeName = PipeNameForTag(tag);
     }
 
-    public static string PipeNameForTag(string? tag) => string.IsNullOrEmpty(tag) ? "cmux" : $"cmux-{tag}";
+    public static string PipeNameForTag(string? tag) => Config.CmuxInstance.AppPipeNameFor(tag);
 
     public void Start()
     {

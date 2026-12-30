@@ -20,8 +20,7 @@ public class CommandLogService : IDisposable
     /// </summary>
     public const long DefaultMaxLogFileBytes = 16L * 1024 * 1024;
 
-    private static readonly string DefaultLogsDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux", "logs");
+    private static readonly string DefaultLogsDir = CmuxPaths.Combine("logs");
 
     private readonly string LogsDir;
     private readonly long _maxLogFileBytes;

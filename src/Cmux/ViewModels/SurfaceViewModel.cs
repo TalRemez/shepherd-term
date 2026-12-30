@@ -507,8 +507,10 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
             try
             {
                 DaemonLog($"[DaemonSession:{paneId}] Calling CreateSessionAsync ({initCols}x{initRows})...");
+                // The shell too (preset pane shell or Settings → default shell); without it the
+                // daemon always started its auto-detected shell. Ignored when reattaching.
                 var result = await daemon.CreateSessionAsync(
-                    paneId, initCols, initRows, effectiveCwd, environment: PaneEnvironment(paneId));
+                    paneId, initCols, initRows, effectiveCwd, command: shell, environment: PaneEnvironment(paneId));
 
                 if (result == null)
                 {
@@ -583,7 +585,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
 
     /// <summary>CMUX_PANE_ID / CMUX_SURFACE_ID / CMUX_WORKSPACE_ID for this pane's shell.</summary>
     private Dictionary<string, string> PaneEnvironment(string paneId) =>
-        CmuxPaneEnvironment.For(_workspaceId, Surface.Id, paneId);
+        CmuxPaneEnvironment.For(_workspaceId, Surface.Id, paneId, App.Instance.ShellEnvironment());
 
     private static string? GetConfiguredShell()
     {

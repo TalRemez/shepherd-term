@@ -39,7 +39,7 @@ public partial class MainViewModel : ObservableObject
     private int _totalUnreadCount;
 
     [ObservableProperty]
-    private bool _agentPanelVisible = true;
+    private bool _agentPanelVisible = SettingsService.Current.AgentChatVisibleOnStartup;
 
     [ObservableProperty]
     private double _agentPanelWidth = 380;
@@ -828,6 +828,10 @@ public partial class MainViewModel : ObservableObject
         return JsonSerializer.Serialize(new
         {
             version = Cmux.Core.Services.Updates.SemVersion.CurrentText,
+            // Which instance answered (null = the default one) and its process: lets scripts that
+            // drive a separate instance (demo recorder) check they reached the one they started.
+            instance = App.Instance.Name,
+            pid = Environment.ProcessId,
             workspaces = Workspaces.Count,
             selectedWorkspace = SelectedWorkspace?.Workspace.Id,
             unreadNotifications = TotalUnreadCount,

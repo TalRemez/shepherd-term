@@ -17,7 +17,9 @@ public partial class App : Application
     public static CommandLogService CommandLogService { get; } = new();
     public static AgentConversationStoreService AgentConversationStore { get; } = new();
     public static AgentRuntimeService AgentRuntime { get; } = new();
-    public static DaemonClient DaemonClient { get; } = new();
+    /// <summary>This process's instance (<c>--instance</c>/<c>--home</c> or CMUX_INSTANCE/CMUX_HOME; default: pipes "cmux"/"cmux-daemon", %LOCALAPPDATA%\cmux).</summary>
+    public static CmuxInstance Instance { get; } = CmuxInstance.Current;
+    public static DaemonClient DaemonClient { get; } = new(Instance.DaemonPipeName);
     public static Task<bool> DaemonConnectTask { get; private set; } = Task.FromResult(false);
 
     /// <summary>Set at the start of OnExit, before the daemon client is torn down.</summary>
@@ -43,7 +45,7 @@ public partial class App : Application
         };
 
         // Start the named pipe server for CLI communication
-        _pipeServer = new NamedPipeServer();
+        _pipeServer = new NamedPipeServer(Instance.Name);
         PipeServer = _pipeServer;
         _pipeServer.Start();
 

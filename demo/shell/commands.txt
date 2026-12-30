@@ -1,6 +1,7 @@
-# Commands the recorder types into the "shell" pane of the "cmux demo 2" workspace, one per line,
-# at a real PowerShell prompt (each becomes a command block with a ✓ / ✗ gutter mark).
-git log --oneline -3
-dotnet --version
-Get-Item nope.txt
-Get-ChildItem src | Select-Object Name, LastWriteTime
+# Commands the recorder types into the "shell" pane of the "cmux demo 2" workspace (in
+# ~/shop-api, a copy of demo/projects/shop-api), one per line, at a real PowerShell prompt. Each
+# becomes a command block with a check / cross + exit code in the gutter; the third one fails.
+Get-ChildItem -Name
+Select-String -Path src\*.ts -Pattern redis
+Get-Item missing.txt
+Get-Content package.json -TotalCount 6

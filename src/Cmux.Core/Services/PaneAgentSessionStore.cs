@@ -35,8 +35,7 @@ public sealed class PaneAgentSessionStore : IPaneAgentSessionSource, IDisposable
     }
 
     /// <summary>%LOCALAPPDATA%\cmux\pane-agents.json</summary>
-    public static string DefaultPath { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux", "pane-agents.json");
+    public static string DefaultPath { get; } = Cmux.Core.Config.CmuxPaths.Combine("pane-agents.json");
 
     /// <summary>Raised after a pane's record changed (any thread).</summary>
     public event Action<string, AgentSessionInfo?>? Changed;
