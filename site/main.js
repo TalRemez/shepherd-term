@@ -1,4 +1,4 @@
-// cmux landing page: copy buttons and the hero video. No tracking, no network calls.
+// Shepherd Term landing page: copy buttons and the hero video. No tracking, no network calls.
 (function () {
   "use strict";
 
