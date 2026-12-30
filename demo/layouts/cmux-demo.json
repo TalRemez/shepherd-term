@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "name": "cmux demo",
+  "description": "Demo: three scripted fake Claude Code agents (api / frontend / docs) side by side. {repo} is replaced by the recorder.",
+  "surfaces": [
+    {
+      "name": "Agents",
+      "root": {
+        "direction": "Vertical",
+        "ratio": 0.3333,
+        "first": {
+          "pane": {
+            "name": "api",
+            "workingDirectory": "{repo}",
+            "startupCommand": "powershell -NoProfile -ExecutionPolicy Bypass -File \"{repo}\\demo\\agents\\fake-agent.ps1\" -Role api",
+            "runOnOpen": true
+          }
+        },
+        "second": {
+          "direction": "Vertical",
+          "ratio": 0.5,
+          "first": {
+            "pane": {
+              "name": "frontend",
+              "workingDirectory": "{repo}",
+              "startupCommand": "powershell -NoProfile -ExecutionPolicy Bypass -File \"{repo}\\demo\\agents\\fake-agent.ps1\" -Role frontend",
+              "runOnOpen": true
+            }
+          },
+          "second": {
+            "pane": {
+              "name": "docs",
+              "workingDirectory": "{repo}",
+              "startupCommand": "powershell -NoProfile -ExecutionPolicy Bypass -File \"{repo}\\demo\\agents\\fake-agent.ps1\" -Role docs",
+              "runOnOpen": true
+            }
+          }
+        }
+      },
+      "focusedPaneIndex": 0
+    }
+  ],
+  "selectedSurfaceIndex": 0
+}

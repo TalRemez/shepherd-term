@@ -121,6 +121,12 @@ public class CliArgsIpcTests
     [InlineData("surface", "explode")]
     [InlineData("split")]
     [InlineData("split", "diagonal")]
+    [InlineData("palette")]
+    [InlineData("palette", "run")]
+    [InlineData("focus")]
+    [InlineData("send", "--pane", "p1")]
+    [InlineData("send", "--text", "hi")]
+    [InlineData("pane")]
     public void Main_InvalidUsage_ReturnsOne(params string[] args) => RunMain(args).Should().Be(1);
 
     [Fact]

@@ -77,3 +77,6 @@ $RECYCLE.BIN/
 *.env
 .env.*
 !.env.example
+
+# Demo recordings (frames, teaser videos)
+demo/out/

@@ -18,7 +18,7 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 - [Install](#install)
 - [First five minutes](#first-five-minutes)
 - [Keyboard shortcuts](#keyboard-shortcuts)
-- [The `cmux` CLI](#the-cmux-cli)
+- [The `cmux` CLI](#the-cmux-cli) (and [Automation](#automation))
 - [Notifications from AI agents](#notifications-from-ai-agents)
 - [Agent status colors](#agent-status-colors) (and [Agent attention](#agent-attention))
 - [Agent dashboard](#agent-dashboard)
@@ -167,7 +167,7 @@ cmux hook --agent claude < payload.json    # for agent hooks: event -> status, r
 cmux integrate claude --bell               # connect Claude Code (hooks + bell); --status, --remove, --no-bell
 cmux integrate codex                       # connect Codex (notify in ~/.codex/config.toml); --status, --remove
 cmux workspace list
-cmux workspace create --name "My Project"
+cmux workspace create --name "My Project" [--preset "3 Claude agents"]
 cmux workspace select --index 0
 cmux surface create
 cmux split right
@@ -177,6 +177,30 @@ cmux --help
 ```
 
 If you see *"cmux is not running?"*, start the app first. (`cmux integrate` doesn't need the app.)
+
+### Automation
+
+Scripts (demos, recordings, your own tooling) can drive cmux without touching the keyboard.
+Each command prints JSON and exits 1 on an error reply:
+
+```powershell
+cmux workspace create --name "Agents" --preset "3 Claude agents"
+#   {"ok": true, "id": "…", "name": "Agents", "paneIds": ["…", "…", "…"], "panes": [{"id": "…", "name": "claude 1", …}, …]}
+cmux pane list [--workspace "Agents" | --workspace-id <id>]   # panes of that workspace's tab + agent state (Working / Idle / NeedsInput)
+cmux palette list                          # every command-palette entry
+cmux palette run "Agent dashboard"         # exact title or unique case-insensitive prefix ("agent dash")
+#   {"ok": true, "ran": "Agent dashboard"}  or  {"ok": false, "error": "Ambiguous command: Toggle", "candidates": [...]}
+cmux search-all "redis"                    # open Search all panes with this query
+cmux focus --pane <id>                     # select that pane's workspace and tab, focus the pane
+cmux focus --workspace "Agents"            # or a 1-based index, or a workspace id
+cmux send --pane <id> --text "yes" --enter # type into a pane
+```
+
+`cmux send` types like a Teams answer: control characters are stripped (no escape sequences or
+key chords), newlines become spaces, and `--enter` is a separate Enter ~150 ms later (agents treat
+text + Enter in one chunk as a paste). `--enter` alone presses Enter. Palette entries run on the UI
+thread exactly as if picked in the palette (toggles toggle: run "Agent dashboard" again to close it).
+The [demo kit](demo/README.md) records the teaser video with nothing but these commands.
 
 ---
 
@@ -568,6 +592,7 @@ scripts/
   install.ps1          build + install for the current user (from source)
   install-release.ps1  download, verify and install a release (no .NET needed)
   build-release.ps1    build the release zip + .sha256 (used by the release workflow)
+demo/            demo kit: fake agents, demo presets, teaser recorder (see demo/README.md)
 .github/workflows/
   ci.yml         build + tests on every push / PR to main
   release.yml    builds and publishes a GitHub release for a v* tag
