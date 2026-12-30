@@ -180,6 +180,7 @@ public partial class SettingsWindow : Window
         _clearExaKey = false;
 
         LoadTeamsSettings(s);
+        LoadExperimentalSettings(s);
         LoadAgentStatusSettings(s);
         LoadIntegrationSettings();
         LoadHighlightSettings(s);
@@ -385,6 +386,7 @@ public partial class SettingsWindow : Window
         s.Agent = agent;
 
         SaveAgentStatusSettings(s);
+        SaveExperimentalSettings(s);
         if (!SaveTeamsSettings(s))
             return false;
 

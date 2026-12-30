@@ -182,7 +182,8 @@
                                 <Separator />
                                 <MenuItem Header="Toggle Agent _Chat" Click="MenuToggleAgentChat_Click" InputGestureText="Ctrl+Shift+A" />
                                 <MenuItem Header="Toggle _Sidebar" Command="{Binding ToggleSidebarCommand}" InputGestureText="Ctrl+B" />
-                                <MenuItem Header="Toggle _Away from cmux (Teams)" Command="{Binding TeamsAway.ToggleCommand}" InputGestureText="Ctrl+Shift+Y" />
+                                <MenuItem Header="Toggle _Away from cmux (Teams, experimental)" Command="{Binding TeamsAway.ToggleCommand}" InputGestureText="Ctrl+Shift+Y"
+                                          Visibility="{Binding TeamsAway.IsAvailable, Converter={StaticResource BoolToVisibility}}" />
                             </MenuItem>
                             <MenuItem Header="_Help" Style="{StaticResource AppMenuTopItemStyle}" ItemContainerStyle="{StaticResource AppMenuSubItemStyle}">
                                 <MenuItem Header="Keyboard Shortcuts" Click="MenuOpenKeyboardShortcuts_Click" />
@@ -192,7 +193,8 @@
                         </Menu>
                         <!-- Away from cmux: Teams gets questions right away even while cmux is focused -->
                         <controls:TeamsAwayToggle x:Name="TeamsAwayToggleControl" DataContext="{Binding TeamsAway}"
-                                                  VerticalAlignment="Center" Margin="10,0,0,0" />
+                                                  VerticalAlignment="Center" Margin="10,0,0,0"
+                                                  Visibility="{Binding IsAvailable, Converter={StaticResource BoolToVisibility}}" />
                     </StackPanel>
 
                     <!-- Drag area (center) -->

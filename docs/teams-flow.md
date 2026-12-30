@@ -1,4 +1,6 @@
-# The cmux Teams flow (ask & answer cards)
+# The cmux Teams flow (ask & answer cards) — experimental
+
+> 🧪 Experimental: off by default in cmux and subject to change.
 
 cmux sends every notification to **one Power Automate flow**. The flow posts it to you in Teams. When an agent asks something, the card has a text box and one **Send** button, and the flow saves your answer to OneDrive. OneDrive syncs it to your PC and cmux types it into the pane that asked.
 

@@ -1653,14 +1653,14 @@
                                              HorizontalAlignment="Left"
                                              ToolTip="Bells within this many seconds count as one (agents may ring repeatedly). Default 2." />
                                 </Grid>
-                                <Grid Margin="0,0,0,8">
+                                <Grid x:Name="AttentionTeamsRow" Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="160" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Teams" Style="{StaticResource SectionLabel}" />
                                     <CheckBox x:Name="AttentionTeamsCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Teams questions" />
+                                              Content="Teams questions (experimental)" />
                                 </Grid>
                                 <TextBlock Text="Actions" FontWeight="SemiBold" FontSize="12"
                                            Foreground="{StaticResource ForegroundBrush}" Margin="0,6,0,8" />
@@ -1796,12 +1796,12 @@
                             </StackPanel>
                         </Border>
 
-                        <Border Background="#FF1A1A1A" CornerRadius="6" Padding="14,12" Margin="0,0,0,10">
+                        <Border x:Name="TeamsCard" Background="#FF1A1A1A" CornerRadius="6" Padding="14,12" Margin="0,0,0,10">
                             <StackPanel>
-                                <TextBlock Text="Microsoft Teams" FontWeight="SemiBold" FontSize="14"
+                                <TextBlock Text="Microsoft Teams (experimental)" FontWeight="SemiBold" FontSize="14"
                                            Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,4" />
                                 <TextBlock Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"
-                                           Text="Get agent questions as cards in Teams and answer them with a tap, even from your phone. Setup: 1) import the cmux flow in Power Automate (docs/teams-flow.md), 2) paste its trigger URL below or put CMUX_TEAMS_WEBHOOK_URL=... in %LOCALAPPDATA%\cmux\cmux.env, 3) click Test round trip. Answers are only typed into the pane that asked, never run by cmux." />
+                                           Text="Experimental, off by default: setup involves Power Automate and may change. Get agent questions as cards in Teams and answer them with a tap, even from your phone. Setup: 1) import the cmux flow in Power Automate (docs/teams-flow.md), 2) paste its trigger URL below or put CMUX_TEAMS_WEBHOOK_URL=... in %LOCALAPPDATA%\cmux\cmux.env, 3) click Test round trip. Answers are only typed into the pane that asked, never run by cmux." />
 
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
@@ -2041,11 +2041,22 @@
                         <TextBlock Text="About" FontSize="18" FontWeight="SemiBold"
                                    Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,20" />
 
+                        <Border Background="#FF1A1A1A" CornerRadius="6" Padding="14,12" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="Experimental features" FontWeight="SemiBold" FontSize="14"
+                                           Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,4" />
+                                <TextBlock Text="Features that work but whose setup may still change. Currently: Microsoft Teams integration (Settings → Notifications)."
+                                           Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                <CheckBox x:Name="ShowExperimentalCheck" Style="{StaticResource SettingsCheck}"
+                                          Content="Show experimental features" Checked="ShowExperimental_Changed" Unchecked="ShowExperimental_Changed" />
+                            </StackPanel>
+                        </Border>
+
                         <Border Background="#FF1A1A1A" CornerRadius="6" Padding="20,16" Margin="0,0,0,12">
                             <StackPanel>
                                 <TextBlock Text="cmux for Windows" FontSize="20" FontWeight="Bold"
                                            Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,4" />
-                                <TextBlock Text="v1.0.6" FontSize="13"
+                                <TextBlock x:Name="AboutVersionText" Text="v" FontSize="13"
                                            Foreground="{StaticResource AccentBrush}" Margin="0,0,0,12" />
                                 <TextBlock Text="A modern terminal multiplexer designed for AI coding agents. Split panes, workspaces, command palette, and intelligent terminal management."
                                            Foreground="{StaticResource ForegroundDimBrush}" FontSize="13"

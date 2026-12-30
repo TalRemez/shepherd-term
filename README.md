@@ -20,7 +20,7 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 - [Notifications from AI agents](#notifications-from-ai-agents)
 - [Agent status colors](#agent-status-colors) (and [Agent attention](#agent-attention))
 - [Agent dashboard](#agent-dashboard)
-- [Microsoft Teams notifications](#microsoft-teams-notifications)
+- [Microsoft Teams notifications (experimental)](#microsoft-teams-notifications-experimental)
 - [Restart & resume](#restart--resume)
 - [Search all panes](#search-all-panes)
 - [Layout presets](#layout-presets)
@@ -284,7 +284,9 @@ Timelines are also appended to `%LOCALAPPDATA%\cmux\logs\agent-timeline\<date>.j
 
 ---
 
-## Microsoft Teams notifications
+## Microsoft Teams notifications (experimental)
+
+> 🧪 **Experimental, off by default.** The Teams integration works (verified end to end), but its setup involves a Power Automate flow and may change in future releases. Turn it on in **Settings → Notifications** when you want to try it.
 
 cmux can send notifications to you in Teams, and you can **answer agents from Teams**, for example from your phone. When an agent asks something, the Teams card has a text box and one **Send** button (see [Answering a card](#answering-a-card)). Your answer is typed into the pane that asked, and only that pane.
 

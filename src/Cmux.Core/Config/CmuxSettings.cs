@@ -127,6 +127,16 @@ public partial class CmuxSettings
     // never in settings.json.
 
     public bool TeamsNotificationsEnabled { get; set; } = false;
+
+    /// <summary>
+    /// Show experimental features (currently the Microsoft Teams integration) in the UI. Off by
+    /// default; anyone who already turned Teams on keeps seeing it (<see cref="ExperimentalVisible"/>).
+    /// </summary>
+    public bool ShowExperimentalFeatures { get; set; } = false;
+
+    /// <summary>Whether experimental UI is shown: the switch is on, or Teams is already in use.</summary>
+    [JsonIgnore]
+    public bool ExperimentalVisible => ShowExperimentalFeatures || TeamsNotificationsEnabled;
     /// <summary>
     /// Only forward when no cmux window is focused/active. Plain notifications raised while cmux is
     /// focused are dropped; questions wait until cmux loses focus or the user goes idle.
