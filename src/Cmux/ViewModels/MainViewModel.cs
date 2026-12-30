@@ -42,12 +42,18 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private double _agentPanelWidth = 380;
 
-    /// <summary>Teams inbound replies are being watched (status bar indicator).</summary>
+    public const string TeamsIdleLabel = "Teams ⇄";
+
+    /// <summary>Answers from Teams are being watched (status bar indicator).</summary>
     [ObservableProperty]
     private bool _teamsInboundActive;
 
     [ObservableProperty]
     private string _teamsInboundTooltip = "";
+
+    /// <summary>Status bar text: "Teams ⇄", briefly "Answered from Teams → pane" after a delivery.</summary>
+    [ObservableProperty]
+    private string _teamsInboundLabel = TeamsIdleLabel;
 
     private readonly NotificationService _notificationService;
 
@@ -444,15 +450,39 @@ public partial class MainViewModel : ObservableObject
         var title = args.GetValueOrDefault("title", "Terminal");
         var body = args.GetValueOrDefault("body", "");
         var subtitle = args.GetValueOrDefault("subtitle");
-        var workspaceId = SelectedWorkspace?.Workspace.Id ?? "";
-        var surfaceId = SelectedWorkspace?.SelectedSurface?.Surface.Id ?? "";
+        var ask = string.Equals(args.GetValueOrDefault("ask"), "true", StringComparison.OrdinalIgnoreCase);
+        var options = TeamsCardBuilder.ParseOptions(args.GetValueOrDefault("options"));
+
+        // CMUX_PANE_ID (set by cmux in every shell) ties the call to the pane it ran in.
+        string? workspaceId = null, surfaceId = null, paneId = null;
+        if (args.TryGetValue("paneId", out var envPane) && !string.IsNullOrWhiteSpace(envPane))
+        {
+            foreach (var ws in Workspaces)
+            {
+                var surface = ws.Surfaces.FirstOrDefault(s => s.GetSession(envPane) != null);
+                if (surface == null) continue;
+                (workspaceId, surfaceId, paneId) = (ws.Workspace.Id, surface.Surface.Id, envPane);
+                break;
+            }
+        }
+        if (paneId == null)
+        {
+            workspaceId = SelectedWorkspace?.Workspace.Id ?? "";
+            var surface = SelectedWorkspace?.SelectedSurface;
+            surfaceId = surface?.Surface.Id ?? "";
+            // A question needs a pane to answer into; outside cmux, use the focused one.
+            if (ask)
+                paneId = surface?.FocusedPaneId;
+        }
 
         _notificationService.AddNotification(
-            workspaceId, surfaceId, null,
+            workspaceId!, surfaceId!, paneId,
             title, subtitle, body,
-            NotificationSource.Cli);
+            NotificationSource.Cli,
+            options,
+            ask);
 
-        return JsonSerializer.Serialize(new { ok = true });
+        return JsonSerializer.Serialize(new { ok = true, paneId });
     }
 
     private string HandleWorkspaceList()

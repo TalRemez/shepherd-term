@@ -34,11 +34,17 @@ public class CliNotifyEndToEndIpcTests : IDisposable
         Cmux.Cli.Program.PipeTag = _tag;
     }
 
+    private Dictionary<string, string>? _lastArgs;
+
     private string Notify(Dictionary<string, string> args)
     {
-        _notifications.AddNotification("ws", "surface", null,
+        _lastArgs = args;
+        _notifications.AddNotification(args.GetValueOrDefault("workspaceId", "ws"), args.GetValueOrDefault("surfaceId", "surface"),
+            args.GetValueOrDefault("paneId"),
             args.GetValueOrDefault("title", "Terminal"), args.GetValueOrDefault("subtitle"),
-            args.GetValueOrDefault("body", ""), NotificationSource.Cli);
+            args.GetValueOrDefault("body", ""), NotificationSource.Cli,
+            TeamsCardBuilder.ParseOptions(args.GetValueOrDefault("options")),
+            args.GetValueOrDefault("ask") == "true");
         return JsonSerializer.Serialize(new { ok = true });
     }
 
@@ -92,6 +98,35 @@ public class CliNotifyEndToEndIpcTests : IDisposable
         n.Title.Should().Be("Build done");
         n.Subtitle.Should().Be("it's");
         n.Body.Should().Be(body);
+    }
+
+    [Fact]
+    public void Ask_FromInsideAPane_CarriesPaneIdsOptionsAndAskFlag()
+    {
+        var saved = new[] { "CMUX_PANE_ID", "CMUX_SURFACE_ID", "CMUX_WORKSPACE_ID" }
+            .ToDictionary(n => n, Environment.GetEnvironmentVariable);
+        Environment.SetEnvironmentVariable("CMUX_PANE_ID", "pane-7");
+        Environment.SetEnvironmentVariable("CMUX_SURFACE_ID", "surface-7");
+        Environment.SetEnvironmentVariable("CMUX_WORKSPACE_ID", "ws-7");
+        try
+        {
+            var (code, _, stderr) = RunMain("ask", "--title", "Claude", "--body", "Edit file?", "--options", "Yes,Yes don't ask again,No");
+            stderr.Should().BeEmpty();
+            code.Should().Be(0);
+        }
+        finally
+        {
+            foreach (var (name, value) in saved)
+                Environment.SetEnvironmentVariable(name, value);
+        }
+
+        _lastArgs!["ask"].Should().Be("true");
+        var n = _notifications.Notifications.Should().ContainSingle().Subject;
+        n.Ask.Should().BeTrue();
+        n.PaneId.Should().Be("pane-7");
+        n.SurfaceId.Should().Be("surface-7");
+        n.WorkspaceId.Should().Be("ws-7");
+        n.Options.Should().Equal("Yes", "Yes don't ask again", "No");
     }
 
     [Fact]

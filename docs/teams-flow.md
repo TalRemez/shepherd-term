@@ -1,0 +1,172 @@
+# The cmux Teams flow (ask & answer cards)
+
+cmux sends every notification to **one Power Automate flow**. The flow posts it to you in Teams. When an agent asks something, the card has answer buttons and a text box, and the flow saves your answer to OneDrive. OneDrive syncs it to your PC and cmux types it into the pane that asked.
+
+```text
+cmux ──POST──▶ flow trigger ──kind = question──▶ Post adaptive card and wait for a response ──▶ you tap a button
+                     │                                                    │
+                     │                                     Create file /cmux/answers/<questionId>.json
+                     │                                                    │  (OneDrive sync)
+                     └──kind = notify──▶ Post card in a chat              ▼
+                                                     %OneDriveCommercial%\cmux\answers ──▶ cmux ──▶ pane
+```
+
+It uses only standard connectors (Microsoft Teams, OneDrive for Business). No premium licence, no Azure app and no IT approval are needed.
+
+- **New user with an exported package?** Go to [Import the flow](#import-the-flow-new-users).
+- **Building it the first time?** Follow [Build the flow](#build-the-flow-once), then [export it](#export-the-flow-to-share-it) for everyone else.
+
+---
+
+## What cmux sends
+
+Every POST has the same shape. Old "Send webhook alerts" flows read `attachments` and ignore everything else. The cmux flow reads `kind`, `questionId`, `card` and `recipient`.
+
+```json
+{
+  "type": "message",
+  "attachments": [ { "contentType": "application/vnd.microsoft.card.adaptive", "contentUrl": null, "content": { "type": "AdaptiveCard", "version": "1.4", "...": "..." } } ],
+  "kind": "question",
+  "questionId": "k2m7q4xz5rbd3n6tyw2c4hj7pa",
+  "card": "{\"type\":\"AdaptiveCard\",\"version\":\"1.4\",...}",
+  "title": "Claude Code",
+  "text": "Allow edit of Program.cs?",
+  "recipient": "you@company.com"
+}
+```
+
+- `kind` is `question` (answerable card) or `notify` (plain card).
+- `card` is the same Adaptive Card as in `attachments`, as a **string**. That's the form the Teams actions take.
+- `recipient` is your Teams sign-in. Using it means the flow has no hardcoded address, so one exported flow works for everyone.
+- `questionId` is only present for questions. It is random, used once, and names the answer file.
+
+When you tap a button, the flow saves the card submission, for example:
+
+```json
+{"responseTime":"…","responder":{"userPrincipalName":"you@company.com","displayName":"…"},"submitActionId":"Send","data":{"answer":"yes, go ahead","action":"text","questionId":"k2m7q4xz5rbd3n6tyw2c4hj7pa"}}
+```
+
+`data.action` says what to do: `!1`…`!9`, `!y`, `!n`, `!enter`, `!esc` (and `!up`, `!down`, `!tab`, `!ctrl-c`) press that key; `text` types `data.answer`, then presses Enter. If you leave the text box empty, `answer` is missing.
+
+---
+
+## Build the flow (once)
+
+You start from the Teams template **Send webhook alerts to a chat**, then add one Condition with three actions and change the template's card-posting actions. In the new designer the Code view is read-only, so every value below is entered field by field.
+
+To type an expression, click the field, click **fx** (or type `/` and choose **Insert expression**), paste the expression, then click **Add**.
+
+### A. Create the flow from the template
+
+1. Open [make.powerautomate.com](https://make.powerautomate.com) and sign in with your work account.
+2. In the left pane click **Templates**. Search for **`Send webhook alerts to a chat`** and open it.
+3. Make sure the **Microsoft Teams** connection shows a green check (sign in if asked), then click **Continue**.
+4. If the template asks for a chat, pick any chat. You will change that in step C. Click **Create**.
+5. Go to **My flows**, open the new flow and click **Edit**. Optionally rename it (top left) to **`cmux`**.
+
+### B. Check the trigger
+
+6. Click the trigger **When a Teams webhook request is received**.
+7. **Who can trigger the flow**: **Anyone**. cmux posts without signing in; the secret signature in the URL is what protects it.
+
+### C. Make the template's card posts use the payload
+
+The template already has a step **Initialize variable** (for *Attachments*) followed by a branch, a "switch" on whether *Attachments* is null. Inside it are one or more **Post card in a chat or channel** actions, possibly inside an **Apply to each** loop. Change **every** one of them like this:
+
+8. Click the **Post card in a chat or channel** action.
+9. **Post as**: **Flow bot**.
+10. **Post in**: **Chat with Flow bot**.
+11. **Recipient**: click the **⚙** (or the dropdown) next to the *Recipient* label → **Enter custom value**, then **fx** → `triggerBody()?['recipient']` → **Add**.
+12. **Adaptive Card**: clear it, then **fx** → `triggerBody()?['card']` → **Add**.
+13. Repeat 8–12 for each other **Post card in a chat or channel** action in that branch.
+
+### D. Add the question branch
+
+14. Hover the arrow directly **below the Initialize variable (Attachments)** step, click **+** → **Add an action**.
+15. Search **`Condition`** and choose **Control → Condition**.
+16. In the condition row:
+    - Left box: **fx** → `triggerBody()?['kind']` → **Add**.
+    - Operator: **is equal to**.
+    - Right box: type `question`.
+
+**True** branch (three actions):
+
+17. Under **True**, click **+** → **Add an action** → search **`Post adaptive card and wait for a response`** (Microsoft Teams) and select it.
+18. Fill it in:
+    - **Post as**: **Flow bot**
+    - **Post in**: **Chat with Flow bot**
+    - **Message**: **fx** → `triggerBody()?['card']` → **Add**
+    - **Recipient**: **⚙** / dropdown next to *Recipient* → **Enter custom value** → **fx** → `triggerBody()?['recipient']` → **Add**
+    - **Update message**: type `✅ Sent to cmux`
+    - **Should update card** (under *Advanced parameters*, if shown): **Yes**
+19. Below it, click **+** → **Add an action** → search **`Create file`** → choose **OneDrive for Business → Create file**. Sign in to OneDrive for Business if asked.
+20. Fill it in:
+    - **Folder Path**: type `/cmux/answers`. If the picker insists on an existing folder, first create the folders `cmux` → `answers` in your OneDrive (web or File Explorer).
+    - **File Name**: **fx** → `concat(triggerBody()?['questionId'], '.json')` → **Add**
+    - **File Content**: **fx** → `string(body('Post_adaptive_card_and_wait_for_a_response'))` → **Add**
+      (If you renamed the wait action, use its name with spaces replaced by `_`.)
+21. Below it, click **+** → **Add an action** → search **`Terminate`** → **Control → Terminate**. **Status**: **Succeeded**. This stops the run so the template's notify post below doesn't also post the card.
+
+**False** branch:
+
+22. Leave it **empty**. Notifications fall through to the template's card post you changed in step C.
+
+### E. Save and connect cmux
+
+23. Click **Save** (top right). Wait for "Your flow is ready".
+24. Click the trigger **When a Teams webhook request is received** and copy **HTTP POST URL**.
+25. Give the URL to cmux, either way:
+    - **Settings → Notifications → Flow URL**: paste, then **Save**. It is stored encrypted and never shown again.
+    - Or add a line to `%LOCALAPPDATA%\cmux\cmux.env`: `CMUX_TEAMS_WEBHOOK_URL=<the URL>`
+26. In File Explorer, right-click your `OneDrive - <company>\cmux` folder → **Always keep on this device**, so answers download immediately.
+27. In cmux **Settings → Notifications**: tick **Send notifications to Teams** and **Two-way replies**, click **Save**, then click **Test round trip**. Tap any button on the card that arrives in Teams (from *Workflows* / Flow bot). cmux shows **✅ Round trip works (answered from Teams in N s)**.
+
+> ⚠️ Anyone with the HTTP POST URL can post into your Teams chat. Don't commit it, paste it into issues or share screenshots of it.
+
+---
+
+## Export the flow (to share it)
+
+The exported package contains the flow definition only: no URL, no passwords and no connection credentials. Because the recipient comes from cmux (`triggerBody()?['recipient']`), it contains no e-mail address either.
+
+**Package (.zip):**
+
+1. [make.powerautomate.com](https://make.powerautomate.com) → **My flows**.
+2. On the cmux flow click **⋯** (More commands) → **Export** → **Package (.zip)**.
+3. **Name**: `cmux Teams flow`.
+4. Under **Review package content**:
+   - The flow: click the setup action and choose **Create as new**, then **Save**.
+   - Each connection (Microsoft Teams, OneDrive for Business): leave it as **Select during import**.
+5. Click **Export** and save the `.zip`. Commit it as described in [`docs/teams-flow/`](teams-flow/README.md).
+
+**Or send a copy** to a colleague directly: **My flows** → **⋯** on the flow → **Send a copy** → enter their name/e-mail → **Send**. They find it under **My flows** and continue at step 4 of the import below.
+
+---
+
+## Import the flow (new users)
+
+1. Open [make.powerautomate.com](https://make.powerautomate.com) → **My flows** → **Import** → **Import Package (Legacy)**.
+2. **Upload** the cmux package `.zip` (from [`docs/teams-flow/`](teams-flow/README.md) or a colleague).
+3. Under **Review package content**:
+   - Flow: click **Create as new** in the *Import setup* column. If it says *Update*, click it, choose **Create as new**, **Save**.
+   - **Microsoft Teams** connection: click **Select during import**, pick your Teams connection (or **+ Create new**, sign in), **Save**.
+   - **OneDrive for Business** connection: the same.
+4. Click **Import** and wait for *Import successful*, then click **Open flow**.
+5. If the flow is off, click **Turn on** (or **My flows** → **⋯** → **Turn on**).
+6. In the editor click the trigger **When a Teams webhook request is received** and copy **HTTP POST URL**. If it's empty, click **Save** first. Every imported copy gets its own URL.
+7. Paste the URL into cmux **Settings → Notifications → Flow URL** and click **Save**, or put it in `%LOCALAPPDATA%\cmux\cmux.env` as `CMUX_TEAMS_WEBHOOK_URL=<the URL>`.
+8. In File Explorer, right-click `OneDrive - <company>\cmux` (it appears after the first answer, or create `cmux\answers` yourself) → **Always keep on this device**.
+9. Back in cmux: tick **Send notifications to Teams**, **Save**, click **Test round trip**, and tap any button on the card in Teams.
+
+---
+
+## If something doesn't work
+
+| Symptom | Check |
+|---|---|
+| No card in Teams | Power Automate → **My flows** → the flow → **Run history**. A failed run shows the failing step. The Settings status line shows the last HTTP result (e.g. `Last error: 404`: wrong or deleted URL). |
+| Card arrives but tapping a button does nothing in cmux | **Run history**: did *Create file* run? Is there a `<questionId>.json` in OneDrive `cmux/answers` online, and on this PC? Then look at `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` (one line per answer: delivered/rejected + reason). |
+| "Waiting for your answer in Teams…" times out | The test waits 5 minutes. Check the flow's **Run history** (the run stays *Running* until you answer) and that OneDrive sync is running. |
+| Cards go to the wrong person | Settings → Notifications shows *Teams messages go to: …*. Enter your Teams sign-in in **Recipient** if the Windows sign-in is different. |
+| Answer rejected: `responder is not my account` | You answered from a different account than the one set in **Recipient** (or the one learned from your first answer). |
+| Answer rejected: `expired` / `already answered` / `pane no longer exists` | Questions can be answered once, within the question lifetime (default 24 h), while the pane is still open. The rejected file is in `answers\rejected` with a `.reason.txt`. |

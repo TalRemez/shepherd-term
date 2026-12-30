@@ -1,0 +1,95 @@
+using System.Collections;
+using System.Text;
+
+namespace Cmux.Core.Terminal;
+
+/// <summary>
+/// Environment variables cmux sets in every shell it starts, so <c>cmux notify</c>/<c>cmux ask</c>
+/// (e.g. from a Claude Code hook) can say which pane they come from.
+/// </summary>
+public static class CmuxPaneEnvironment
+{
+    public const string PaneIdVariable = "CMUX_PANE_ID";
+    public const string SurfaceIdVariable = "CMUX_SURFACE_ID";
+    public const string WorkspaceIdVariable = "CMUX_WORKSPACE_ID";
+
+    /// <summary>The variables for one pane (empty ids are left out).</summary>
+    public static Dictionary<string, string> For(string? workspaceId, string? surfaceId, string? paneId)
+    {
+        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrEmpty(paneId)) env[PaneIdVariable] = paneId;
+        if (!string.IsNullOrEmpty(surfaceId)) env[SurfaceIdVariable] = surfaceId;
+        if (!string.IsNullOrEmpty(workspaceId)) env[WorkspaceIdVariable] = workspaceId;
+        return env;
+    }
+}
+
+/// <summary>
+/// Builds and parses Windows Unicode environment blocks (<c>NAME=value\0...\0\0</c>) for
+/// <c>CreateProcess(CREATE_UNICODE_ENVIRONMENT)</c>.
+/// </summary>
+public static class ProcessEnvironment
+{
+    /// <summary>
+    /// The current process environment with <paramref name="overrides"/> applied (names are
+    /// case-insensitive on Windows; an override replaces an inherited variable).
+    /// </summary>
+    public static SortedDictionary<string, string> Merge(IDictionary? current, IReadOnlyDictionary<string, string>? overrides)
+    {
+        var merged = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (current != null)
+        {
+            foreach (DictionaryEntry entry in current)
+            {
+                var name = entry.Key?.ToString();
+                if (string.IsNullOrEmpty(name) || name.Contains('=', StringComparison.Ordinal) && !name.StartsWith('='))
+                    continue;
+                merged[name] = entry.Value?.ToString() ?? "";
+            }
+        }
+
+        if (overrides != null)
+        {
+            foreach (var (name, value) in overrides)
+            {
+                if (string.IsNullOrEmpty(name) || name.Contains('=', StringComparison.Ordinal) || name.Contains('\0', StringComparison.Ordinal))
+                    continue;
+                merged[name] = (value ?? "").Replace("\0", "", StringComparison.Ordinal);
+            }
+        }
+        return merged;
+    }
+
+    /// <summary>
+    /// The block CreateProcess expects: sorted (case-insensitively, as Windows requires)
+    /// <c>NAME=value</c> strings, each NUL-terminated, plus a final NUL.
+    /// </summary>
+    public static string BuildBlock(IReadOnlyDictionary<string, string>? overrides, IDictionary? current = null)
+    {
+        var merged = Merge(current ?? Environment.GetEnvironmentVariables(), overrides);
+        var sb = new StringBuilder();
+        foreach (var (name, value) in merged)
+            sb.Append(name).Append('=').Append(value).Append('\0');
+        if (merged.Count == 0)
+            sb.Append('\0');
+        sb.Append('\0');
+        return sb.ToString();
+    }
+
+    /// <summary>Parses a block built by <see cref="BuildBlock"/> (or read from a process).</summary>
+    public static Dictionary<string, string> ParseBlock(string block)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in block.Split('\0'))
+        {
+            if (entry.Length == 0)
+                continue;
+            // Hidden per-drive variables ("=C:=C:\dir") start with '='; their name ends at the second '='.
+            var eq = entry.IndexOf('=', 1);
+            if (eq <= 0)
+                continue;
+            result[entry[..eq]] = entry[(eq + 1)..];
+        }
+        return result;
+    }
+}

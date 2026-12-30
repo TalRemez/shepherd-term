@@ -392,7 +392,7 @@ public sealed class DaemonPipeServer : IDisposable
 
         try
         {
-            var info = _host.CreateSession(paneId, request.Cols ?? 120, request.Rows ?? 30, request.WorkingDirectory, request.Command);
+            var info = _host.CreateSession(paneId, request.Cols ?? 120, request.Rows ?? 30, request.WorkingDirectory, request.Command, request.Environment);
             return Ok(JsonSerializer.Serialize(info));
         }
         catch

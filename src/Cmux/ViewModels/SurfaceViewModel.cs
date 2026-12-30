@@ -158,7 +158,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
 
             try
             {
-                session.Start(command: _paneShells.GetValueOrDefault(paneId) ?? GetConfiguredShell(), workingDirectory: cwd);
+                session.Start(command: _paneShells.GetValueOrDefault(paneId) ?? GetConfiguredShell(), workingDirectory: cwd, environment: PaneEnvironment(paneId));
                 DaemonLog($"[DaemonDisconnected] {paneId} → local session started");
             }
             catch (Exception ex)
@@ -434,7 +434,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
             {
                 DaemonLog($"[DaemonSession:{paneId}] Calling CreateSessionAsync ({initCols}x{initRows})...");
                 var result = await daemon.CreateSessionAsync(
-                    paneId, initCols, initRows, effectiveCwd);
+                    paneId, initCols, initRows, effectiveCwd, environment: PaneEnvironment(paneId));
 
                 if (result == null)
                 {
@@ -442,7 +442,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
                     RemoveDaemonPane(paneId);
                     session.DaemonWrite = null;
                     session.DaemonResize = null;
-                    session.Start(command: shell, workingDirectory: effectiveCwd);
+                    session.Start(command: shell, workingDirectory: effectiveCwd, environment: PaneEnvironment(paneId));
                     return;
                 }
 
@@ -489,12 +489,16 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
                 RemoveDaemonPane(paneId);
                 session.DaemonWrite = null;
                 session.DaemonResize = null;
-                session.Start(command: shell, workingDirectory: effectiveCwd);
+                session.Start(command: shell, workingDirectory: effectiveCwd, environment: PaneEnvironment(paneId));
             }
         });
 
         return session;
     }
+
+    /// <summary>CMUX_PANE_ID / CMUX_SURFACE_ID / CMUX_WORKSPACE_ID for this pane's shell.</summary>
+    private Dictionary<string, string> PaneEnvironment(string paneId) =>
+        CmuxPaneEnvironment.For(_workspaceId, Surface.Id, paneId);
 
     private static string? GetConfiguredShell()
     {
@@ -513,7 +517,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         if (restoredState?.BufferSnapshot != null)
             session.RestoreBufferSnapshot(restoredState.BufferSnapshot);
 
-        session.Start(command: shell, workingDirectory: workingDirectory ?? restoredState?.WorkingDirectory);
+        session.Start(command: shell, workingDirectory: workingDirectory ?? restoredState?.WorkingDirectory, environment: PaneEnvironment(paneId));
 
         return session;
     }

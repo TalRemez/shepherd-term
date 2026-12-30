@@ -19,7 +19,15 @@ public sealed class TerminalProcess : IDisposable
 
     public event Action? Exited;
 
-    public TerminalProcess(PseudoConsole console, string? command = null, string? workingDirectory = null)
+    /// <param name="environment">
+    /// Extra variables (e.g. <see cref="CmuxPaneEnvironment"/>) on top of the inherited environment;
+    /// null = inherit unchanged.
+    /// </param>
+    public TerminalProcess(
+        PseudoConsole console,
+        string? command = null,
+        string? workingDirectory = null,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         var shellCommand = command ?? DetectShell();
 
@@ -36,17 +44,30 @@ public sealed class TerminalProcess : IDisposable
         // handles and writes its output there instead of into the pseudo console.
         startupInfo.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
 
-        bool success = CreateProcess(
-            null,
-            shellCommand,
-            IntPtr.Zero,
-            IntPtr.Zero,
-            false,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
-            IntPtr.Zero,
-            workingDirectory,
-            ref startupInfo,
-            out _processInfo);
+        var environmentBlock = environment is { Count: > 0 }
+            ? Marshal.StringToHGlobalUni(ProcessEnvironment.BuildBlock(environment))
+            : IntPtr.Zero;
+        bool success;
+        try
+        {
+            success = CreateProcess(
+                null,
+                shellCommand,
+                IntPtr.Zero,
+                IntPtr.Zero,
+                false,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                environmentBlock,
+                workingDirectory,
+                ref startupInfo,
+                out _processInfo);
+        }
+        finally
+        {
+            // CreateProcess copies the block into the child.
+            if (environmentBlock != IntPtr.Zero)
+                Marshal.FreeHGlobal(environmentBlock);
+        }
 
         if (!success)
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to create process with ConPTY.");

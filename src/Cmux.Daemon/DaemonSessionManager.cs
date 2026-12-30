@@ -20,7 +20,7 @@ public sealed class DaemonSessionManager : IDaemonSessionHost, IDisposable
 
     public int LiveSessionCount => _sessions.Values.Count(s => s.IsRunning);
 
-    public DaemonSessionInfo CreateSession(string paneId, int cols, int rows, string? workingDirectory, string? command)
+    public DaemonSessionInfo CreateSession(string paneId, int cols, int rows, string? workingDirectory, string? command, IReadOnlyDictionary<string, string>? environment = null)
     {
         // If session already exists, return its info (attach/reconnect semantics)
         if (_sessions.TryGetValue(paneId, out var existing))
@@ -67,7 +67,7 @@ public sealed class DaemonSessionManager : IDaemonSessionHost, IDisposable
         };
 
         _sessions[paneId] = session;
-        session.Start(command: command, workingDirectory: workingDirectory);
+        session.Start(command: command, workingDirectory: workingDirectory, environment: environment);
 
         SessionCreated?.Invoke(paneId);
 

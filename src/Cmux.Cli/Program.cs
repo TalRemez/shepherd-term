@@ -8,7 +8,8 @@ namespace Cmux.Cli;
 /// Communicates with the running cmux app via named pipes.
 ///
 /// Usage:
-///   cmux notify --title "Title" --body "Body"
+///   cmux notify --title "Title" --body "Body" [--options "a,b,c"]
+///   cmux ask --title "Title" --body "Question" [--options "a,b,c"]
 ///   cmux workspace list
 ///   cmux workspace create --name "My Workspace"
 ///   cmux workspace select --index 0
@@ -42,7 +43,8 @@ public static class Program
         {
             return command switch
             {
-                "notify" => await HandleNotify(args[1..]),
+                "notify" => await HandleNotify(args[1..], ask: false),
+                "ask" => await HandleNotify(args[1..], ask: true),
                 "workspace" => await HandleWorkspace(args[1..]),
                 "surface" => await HandleSurface(args[1..]),
                 "split" => await HandleSplit(args[1..]),
@@ -65,10 +67,23 @@ public static class Program
         }
     }
 
-    private static async Task<int> HandleNotify(string[] args)
+    private static async Task<int> HandleNotify(string[] args, bool ask)
+    {
+        var cmdArgs = BuildNotifyArgs(args, ask, Environment.GetEnvironmentVariable);
+        var response = await NamedPipeClient.SendCommand("NOTIFY", cmdArgs, PipeTag, TimeoutMs);
+        Console.WriteLine(response);
+        return 0;
+    }
+
+    /// <summary>
+    /// Pipe arguments for <c>cmux notify</c> / <c>cmux ask</c>. The pane ids come from the
+    /// CMUX_PANE_ID / CMUX_SURFACE_ID / CMUX_WORKSPACE_ID variables cmux sets in every shell it
+    /// starts, so a hook running inside a pane is attributed to that pane.
+    /// </summary>
+    public static Dictionary<string, string> BuildNotifyArgs(string[] args, bool ask, Func<string, string?> environment)
     {
         var parsed = ParseArgs(args);
-        var title = parsed.GetValueOrDefault("title", parsed.GetValueOrDefault("_arg0", "Terminal"));
+        var title = parsed.GetValueOrDefault("title", parsed.GetValueOrDefault("_arg0", ask ? "Question" : "Terminal"));
         var body = parsed.GetValueOrDefault("body", parsed.GetValueOrDefault("_arg1", ""));
         var subtitle = parsed.GetValueOrDefault("subtitle");
 
@@ -78,10 +93,20 @@ public static class Program
             ["body"] = body,
         };
         if (subtitle != null) cmdArgs["subtitle"] = subtitle;
+        if (parsed.TryGetValue("options", out var options) && !string.IsNullOrWhiteSpace(options) && options != "true")
+            cmdArgs["options"] = options;
+        if (ask) cmdArgs["ask"] = "true";
 
-        var response = await NamedPipeClient.SendCommand("NOTIFY", cmdArgs, PipeTag, TimeoutMs);
-        Console.WriteLine(response);
-        return 0;
+        AddEnv(cmdArgs, "paneId", environment(Cmux.Core.Terminal.CmuxPaneEnvironment.PaneIdVariable));
+        AddEnv(cmdArgs, "surfaceId", environment(Cmux.Core.Terminal.CmuxPaneEnvironment.SurfaceIdVariable));
+        AddEnv(cmdArgs, "workspaceId", environment(Cmux.Core.Terminal.CmuxPaneEnvironment.WorkspaceIdVariable));
+        return cmdArgs;
+
+        static void AddEnv(Dictionary<string, string> target, string key, string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+                target[key] = value.Trim();
+        }
     }
 
     private static async Task<int> HandleWorkspace(string[] args)
@@ -235,6 +260,12 @@ public static class Program
                 --title <text>      Notification title (default: "Terminal")
                 --body <text>       Notification body
                 --subtitle <text>   Notification subtitle
+                --options <a,b,c>   Answer buttons on the Teams card (sent as !1, !2, ...)
+
+              ask                   Ask a question that can be answered from Teams
+                --title <text>      Question title (e.g. the agent name)
+                --body <text>       The question
+                --options <a,b,c>   Answer buttons (default: 1, 2, 3, Yes, No, Enter, Esc)
 
               workspace             Manage workspaces
                 list                List all workspaces

@@ -1,0 +1,120 @@
+namespace Cmux.Core.Services;
+
+/// <summary>
+/// Two-way Teams ("ask &amp; answer cards"): issues question ids for outbound question cards and
+/// delivers the answers a Power Automate flow saves as <c>&lt;questionId&gt;.json</c> into a
+/// OneDrive-synced folder. Composes <see cref="TeamsQuestionStore"/>, <see cref="TeamsAnswerWatcher"/>
+/// and <see cref="TeamsAnswerProcessor"/>. All paths are injectable; nothing here touches the real
+/// profile unless the app passes those paths.
+/// </summary>
+public sealed class TeamsAskService : IDisposable
+{
+    private readonly Func<TeamsAskOptions> _options;
+    private readonly Func<DateTimeOffset> _utcNow;
+    private readonly object _lock = new();
+    private TeamsAnswerWatcher? _watcher;
+
+    public TeamsAskService(
+        Func<TeamsAskOptions> options,
+        ITeamsPaneHost host,
+        string? statePath,
+        string? logPath,
+        Func<DateTimeOffset>? utcNow = null,
+        Func<TimeSpan, CancellationToken, Task>? delay = null)
+    {
+        _options = options;
+        _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+        Store = new TeamsQuestionStore(statePath, _utcNow);
+        Log = new TeamsAskLog(logPath, _utcNow);
+        Processor = new TeamsAnswerProcessor(Store, host, options, Log, _utcNow, delay);
+    }
+
+    public TeamsQuestionStore Store { get; }
+    public TeamsAskLog Log { get; }
+    public TeamsAnswerProcessor Processor { get; }
+
+    /// <summary>Folder being watched, or null when stopped.</summary>
+    public string? WatchedFolder
+    {
+        get { lock (_lock) return _watcher?.Folder; }
+    }
+
+    public bool IsRunning => WatchedFolder != null;
+
+    /// <summary>Test hooks for the watcher created by <see cref="Apply"/>.</summary>
+    public TimeSpan StableFor { get; init; } = TimeSpan.FromSeconds(1);
+    public TimeSpan RescanInterval { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Starts, restarts or stops watching according to the current options.</summary>
+    public void Apply()
+    {
+        var options = _options();
+        var folder = options.Enabled ? options.AnswersFolder : null;
+        lock (_lock)
+        {
+            if (folder != null && _watcher != null && string.Equals(_watcher.Folder, folder, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            if (_watcher != null)
+            {
+                _watcher.Dispose();
+                _watcher = null;
+                Log.Write("STOPPED");
+            }
+
+            if (folder == null)
+                return;
+
+            _watcher = CreateWatcher(folder);
+            _watcher.Start();
+            Log.Write("STARTED watching answers folder");
+        }
+    }
+
+    public void Stop()
+    {
+        lock (_lock)
+        {
+            _watcher?.Dispose();
+            _watcher = null;
+        }
+    }
+
+    /// <summary>Creates (without starting) a watcher bound to this service; tests drive it with ScanOnceAsync.</summary>
+    public TeamsAnswerWatcher CreateWatcher(string folder) =>
+        new(folder, HandleFileAsync, _utcNow, Log)
+        {
+            StableFor = StableFor,
+            RescanInterval = RescanInterval,
+        };
+
+    /// <summary>
+    /// A new question for <paramref name="pane"/>, or null when answers can't come back (Teams off,
+    /// no answers folder) or the notification isn't tied to a pane.
+    /// </summary>
+    public TeamsQuestion? IssueQuestion(TeamsPaneRef? pane, string? workspaceName, string? paneTitle)
+    {
+        var options = _options();
+        if (!options.Enabled || options.AnswersFolder == null || pane == null || string.IsNullOrEmpty(pane.PaneId))
+            return null;
+        var question = Store.Issue(pane, workspaceName, paneTitle, options.QuestionLifetime);
+        Log.Write($"ISSUED q={question.Id[..6]}… pane={pane.PaneId}");
+        return question;
+    }
+
+    /// <summary>A pane-less question for Settings → "Test round trip" (answering it types nothing).</summary>
+    public TeamsQuestion IssueTestQuestion()
+    {
+        var question = Store.Issue(null, "Settings", "Test round trip", _options().QuestionLifetime, isTest: true);
+        Log.Write($"ISSUED test q={question.Id[..6]}…");
+        return question;
+    }
+
+    public async Task<TeamsAnswerFileResult> HandleFileAsync(TeamsAnswerFile file)
+    {
+        var decision = await Processor.HandleAsync(file).ConfigureAwait(false);
+        return new TeamsAnswerFileResult(decision.IsRejected, decision.Reason);
+    }
+
+    public void Dispose() => Stop();
+}

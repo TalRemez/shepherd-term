@@ -28,12 +28,11 @@ public partial class SettingsWindow : Window
         WindowAppearance.Apply(this);
         TeamsNotificationBridge.Service.StatusChanged += OnTeamsStatusChanged;
         Closed += (_, _) => TeamsNotificationBridge.Service.StatusChanged -= OnTeamsStatusChanged;
-        TeamsNotificationBridge.Inbound.Processor.StatusChanged += OnTeamsInboundStatusChanged;
-        TeamsNotificationBridge.Inbound.Store.Changed += OnTeamsInboundStateChanged;
+        TeamsNotificationBridge.Ask.Processor.StatusChanged += OnTeamsAnswerStatusChanged;
         Closed += (_, _) =>
         {
-            TeamsNotificationBridge.Inbound.Processor.StatusChanged -= OnTeamsInboundStatusChanged;
-            TeamsNotificationBridge.Inbound.Store.Changed -= OnTeamsInboundStateChanged;
+            TeamsNotificationBridge.Ask.Processor.StatusChanged -= OnTeamsAnswerStatusChanged;
+            StopRoundTrip();
         };
         PopulateThemes();
         LoadSettings();
@@ -1052,7 +1051,10 @@ public partial class SettingsWindow : Window
         };
     }
 
-    // ── Teams notifications ──────────────────────────────────────
+    // ── Teams ────────────────────────────────────────────────────
+
+    private TeamsRoundTripTest? _roundTrip;
+    private System.Windows.Threading.DispatcherTimer? _roundTripTimer;
 
     private void LoadTeamsSettings(CmuxSettings s)
     {
@@ -1061,156 +1063,52 @@ public partial class SettingsWindow : Window
         TeamsOnlyAgentCheck.IsChecked = s.TeamsOnlyAgentNotifications;
         TeamsMinIntervalBox.Text = Math.Clamp(s.TeamsMinIntervalSeconds, 0, 3600).ToString();
         TeamsIncludeCwdCheck.IsChecked = s.TeamsIncludeWorkingDirectory;
+        TeamsTwoWayCheck.IsChecked = s.TeamsTwoWayReplies;
+        TeamsAnswersFolderBox.Text = s.TeamsAnswersFolder ?? "";
+        TeamsQuestionLifetimeBox.Text = Math.Clamp(s.TeamsQuestionLifetimeHours, 1, 336).ToString();
+        TeamsRecipientBox.Text = s.TeamsRecipient ?? "";
 
         var hasUrl = !string.IsNullOrWhiteSpace(SecretStoreService.GetSecret(TeamsNotificationService.WebhookSecretName));
-        TeamsShowUrlCheck.IsChecked = false;
-        TeamsWebhookUrlTextBox.Text = "";
-        TeamsWebhookUrlTextBox.Visibility = Visibility.Collapsed;
-        TeamsWebhookUrlBox.Visibility = Visibility.Visible;
         TeamsWebhookUrlBox.Password = hasUrl ? SecretMask : "";
         _clearTeamsWebhook = false;
 
         TeamsStatusText.Text = TeamsNotificationBridge.Service.LastStatus;
+        TeamsAnswerStatusText.Text = TeamsNotificationBridge.Ask.Processor.LastStatus;
         RefreshTeamsUrlSource();
-        LoadTeamsInboundSettings(s);
+        RefreshTeamsAnswersFolderHint();
+        RefreshTeamsRecipient();
     }
 
-    // ── Teams replies (inbound) ──────────────────────────────────
-
-    private void LoadTeamsInboundSettings(CmuxSettings s)
+    /// <summary>"Teams messages go to: you@company.com (your Windows sign-in)".</summary>
+    private void RefreshTeamsRecipient()
     {
-        TeamsInboundEnabledCheck.IsChecked = s.TeamsInboundEnabled;
-        TeamsInboundFolderBox.Text = s.TeamsInboundFolder ?? "";
-        TeamsInboundScreenCheck.IsChecked = s.TeamsInboundAllowScreen;
-        TeamsInboundNormalizeCheck.IsChecked = s.TeamsInboundNormalizePunctuation;
-        TeamsInboundRecentCheck.IsChecked = s.TeamsInboundRequireRecentNotification;
-        TeamsInboundLifetimeBox.Text = Math.Clamp(s.TeamsInboundCodeLifetimeHours, 1, 336).ToString();
-        TeamsInboundMaxAgeBox.Text = Math.Clamp(s.TeamsInboundMaxMessageAgeMinutes, 1, 1440).ToString();
-        TeamsInboundStatusText.Text = TeamsNotificationBridge.Inbound.Processor.LastStatus;
-        RefreshTeamsInboundFolderHint();
-        RefreshTeamsPairing();
+        TeamsRecipientText.Text = TeamsNotificationBridge.Recipient.Resolve().Description;
     }
 
-    private void SaveTeamsInboundSettings(CmuxSettings s)
+    private void RefreshTeamsAnswersFolderHint()
     {
-        s.TeamsInboundEnabled = TeamsInboundEnabledCheck.IsChecked == true;
-        s.TeamsInboundFolder = TeamsInboundFolderBox.Text?.Trim() ?? "";
-        s.TeamsInboundAllowScreen = TeamsInboundScreenCheck.IsChecked == true;
-        s.TeamsInboundNormalizePunctuation = TeamsInboundNormalizeCheck.IsChecked == true;
-        s.TeamsInboundRequireRecentNotification = TeamsInboundRecentCheck.IsChecked == true;
-        if (int.TryParse(TeamsInboundLifetimeBox.Text, out var hours))
-            s.TeamsInboundCodeLifetimeHours = Math.Clamp(hours, 1, 336);
-        if (int.TryParse(TeamsInboundMaxAgeBox.Text, out var minutes))
-            s.TeamsInboundMaxMessageAgeMinutes = Math.Clamp(minutes, 1, 1440);
-        RefreshTeamsInboundFolderHint();
+        var folder = TeamsAskOptions.ResolveAnswersFolder(TeamsAnswersFolderBox.Text, Environment.GetEnvironmentVariable);
+        TeamsAnswersFolderHint.Text = folder == null
+            ? "No OneDrive found (%OneDriveCommercial% / %OneDrive% not set): choose the folder OneDrive syncs /cmux/answers to."
+            : $"Watching: {folder}" + (Directory.Exists(folder) ? "" : " (created when Teams is on)");
     }
 
-    private void RefreshTeamsInboundFolderHint()
+    private void TeamsAnswersBrowse_Click(object sender, RoutedEventArgs e)
     {
-        var folder = TeamsInboundOptions.ResolveInboxFolder(TeamsInboundFolderBox.Text, Environment.GetEnvironmentVariable);
-        TeamsInboundFolderHint.Text = folder == null
-            ? "No OneDrive found (%OneDriveCommercial% / %OneDrive% not set): choose a folder."
-            : $"Watching: {folder}" + (Directory.Exists(folder) ? "" : " (not created yet; the flow or cmux will create it)");
-    }
-
-    private void RefreshTeamsPairing()
-    {
-        var processor = TeamsNotificationBridge.Inbound.Processor;
-        var pairing = processor.Pairing;
-        var pending = processor.PendingPairing;
-        TeamsPairCopyButton.Visibility = pending != null ? Visibility.Visible : Visibility.Collapsed;
-        if (pending != null)
-        {
-            TeamsPairingText.Text = $"Send  pair {pending.Code}  in the Teams chat within {Math.Max(1, (int)Math.Ceiling((pending.ExpiresAt - DateTimeOffset.UtcNow).TotalMinutes))} min"
-                + (pairing != null ? $" (currently paired as {pairing.DisplayName ?? "unknown"})" : "");
-        }
-        else if (pairing != null)
-        {
-            TeamsPairingText.Text = $"Paired as {pairing.DisplayName ?? "unknown user"}" + (pairing.ChatId == null ? " (any chat: flow sends no chatId)" : "");
-        }
-        else
-        {
-            TeamsPairingText.Text = "Not paired";
-        }
-        TeamsUnpairButton.IsEnabled = pairing != null || pending != null;
-    }
-
-    private void TeamsPair_Click(object sender, RoutedEventArgs e)
-    {
-        if (!SettingsService.Current.TeamsInboundEnabled || !TeamsNotificationBridge.Inbound.IsRunning)
-        {
-            MessageBox.Show("Turn on \"Route Teams replies into panes\", click Save, then show the pairing code.",
-                "Teams replies", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-        if (!SettingsService.Current.TeamsNotificationsEnabled)
-        {
-            MessageBox.Show("Teams notifications (above) must be on too: reply codes and confirmations are sent through the webhook.",
-                "Teams replies", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
-        TeamsNotificationBridge.Inbound.Processor.CreatePairingCode();
-        RefreshTeamsPairing();
-        CopyPairingMessage();
-    }
-
-    private void TeamsPairCopy_Click(object sender, RoutedEventArgs e) => CopyPairingMessage();
-
-    /// <summary>
-    /// Copies the exact chat message ("pair CODE") so the user only has to paste it into Teams.
-    /// </summary>
-    private void CopyPairingMessage()
-    {
-        var pending = TeamsNotificationBridge.Inbound.Processor.PendingPairing;
-        if (pending == null)
-            return;
-
-        try
-        {
-            Clipboard.SetText($"pair {pending.Code}");
-        }
-        catch (System.Runtime.InteropServices.COMException)
-        {
-            // Another app is holding the clipboard open; the user can click Copy again.
-            return;
-        }
-
-        TeamsPairCopyButton.Content = "Copied ✓";
-        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        timer.Tick += (_, _) =>
-        {
-            timer.Stop();
-            TeamsPairCopyButton.Content = "Copy";
-        };
-        timer.Start();
-    }
-
-    private void TeamsUnpair_Click(object sender, RoutedEventArgs e)
-    {
-        TeamsNotificationBridge.Inbound.Processor.Unpair();
-        RefreshTeamsPairing();
-    }
-
-    private void TeamsInboundBrowse_Click(object sender, RoutedEventArgs e)
-    {
-        var dialog = new OpenFolderDialog { Title = "Teams inbox folder (OneDrive-synced)" };
-        var current = TeamsInboundOptions.ResolveInboxFolder(TeamsInboundFolderBox.Text, Environment.GetEnvironmentVariable);
+        var dialog = new OpenFolderDialog { Title = "Teams answers folder (OneDrive-synced)" };
+        var current = TeamsAskOptions.ResolveAnswersFolder(TeamsAnswersFolderBox.Text, Environment.GetEnvironmentVariable);
         if (current != null && Directory.Exists(current))
             dialog.InitialDirectory = current;
         if (dialog.ShowDialog(this) == true)
         {
-            TeamsInboundFolderBox.Text = dialog.FolderName;
-            RefreshTeamsInboundFolderHint();
+            TeamsAnswersFolderBox.Text = dialog.FolderName;
+            RefreshTeamsAnswersFolderHint();
         }
     }
 
-    private void OnTeamsInboundStatusChanged(string status)
+    private void OnTeamsAnswerStatusChanged(string status)
     {
-        Dispatcher.BeginInvoke(() => TeamsInboundStatusText.Text = status);
-    }
-
-    private void OnTeamsInboundStateChanged()
-    {
-        Dispatcher.BeginInvoke(RefreshTeamsPairing);
+        Dispatcher.BeginInvoke(() => TeamsAnswerStatusText.Text = status);
     }
 
     /// <summary>Shows where the webhook URL comes from (never the URL itself).</summary>
@@ -1225,13 +1123,13 @@ public partial class SettingsWindow : Window
 
     private bool SaveTeamsSettings(CmuxSettings s)
     {
-        var input = GetTeamsWebhookInput();
+        var input = TeamsWebhookUrlBox.Password?.Trim() ?? "";
         var hasNewUrl = !string.IsNullOrWhiteSpace(input) && !string.Equals(input, SecretMask, StringComparison.Ordinal);
 
         if (hasNewUrl && !TeamsNotificationService.ValidateWebhookUrl(input, out var urlError))
         {
             ShowSection("Notifications");
-            MessageBox.Show($"Teams notifications: {urlError}.", "Settings", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show($"Teams: {urlError}.", "Settings", MessageBoxButton.OK, MessageBoxImage.Warning);
             return false;
         }
 
@@ -1241,12 +1139,17 @@ public partial class SettingsWindow : Window
         if (int.TryParse(TeamsMinIntervalBox.Text, out var minInterval))
             s.TeamsMinIntervalSeconds = Math.Clamp(minInterval, 0, 3600);
         s.TeamsIncludeWorkingDirectory = TeamsIncludeCwdCheck.IsChecked == true;
-        SaveTeamsInboundSettings(s);
+        s.TeamsTwoWayReplies = TeamsTwoWayCheck.IsChecked == true;
+        s.TeamsAnswersFolder = TeamsAnswersFolderBox.Text?.Trim() ?? "";
+        if (int.TryParse(TeamsQuestionLifetimeBox.Text, out var hours))
+            s.TeamsQuestionLifetimeHours = Math.Clamp(hours, 1, 336);
+        s.TeamsRecipient = TeamsRecipientBox.Text?.Trim() ?? "";
+        RefreshTeamsAnswersFolderHint();
 
         if (hasNewUrl)
         {
             SecretStoreService.SetSecret(TeamsNotificationService.WebhookSecretName, input);
-            SetTeamsWebhookDisplay(SecretMask);
+            TeamsWebhookUrlBox.Password = SecretMask;
         }
         else if (_clearTeamsWebhook)
         {
@@ -1256,60 +1159,30 @@ public partial class SettingsWindow : Window
 
         TeamsNotificationBridge.Service.ResetRateLimits();
         RefreshTeamsUrlSource();
+        // Settings are applied after this returns; resolve against what will be saved.
+        var typed = s.TeamsRecipient;
+        TeamsRecipientText.Text = new TeamsRecipientResolver(
+            () => typed, TeamsRecipientResolver.GetWindowsUpn, () => TeamsNotificationBridge.Ask.Store.LearnedAccount).Resolve().Description;
         return true;
     }
-
-    private string GetTeamsWebhookInput() =>
-        (TeamsShowUrlCheck.IsChecked == true ? TeamsWebhookUrlTextBox.Text : TeamsWebhookUrlBox.Password)?.Trim() ?? "";
 
     /// <summary>The URL the user currently means: typed value, or the stored secret if unchanged.</summary>
     private string? ResolveTeamsWebhookUrl()
     {
-        var input = GetTeamsWebhookInput();
+        var input = TeamsWebhookUrlBox.Password?.Trim() ?? "";
         if (string.Equals(input, SecretMask, StringComparison.Ordinal)
             || (string.IsNullOrWhiteSpace(input) && !_clearTeamsWebhook))
             return SecretStoreService.GetSecret(TeamsNotificationService.WebhookSecretName);
         return input;
     }
 
-    private void SetTeamsWebhookDisplay(string value)
-    {
-        TeamsShowUrlCheck.IsChecked = false;
-        TeamsWebhookUrlBox.Password = value;
-        TeamsWebhookUrlTextBox.Text = "";
-    }
-
-    private void TeamsShowUrl_Changed(object sender, RoutedEventArgs e)
-    {
-        if (TeamsShowUrlCheck.IsChecked == true)
-        {
-            var value = TeamsWebhookUrlBox.Password;
-            if (string.Equals(value, SecretMask, StringComparison.Ordinal))
-                value = SecretStoreService.GetSecret(TeamsNotificationService.WebhookSecretName) ?? "";
-            TeamsWebhookUrlTextBox.Text = value;
-            TeamsWebhookUrlBox.Visibility = Visibility.Collapsed;
-            TeamsWebhookUrlTextBox.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            var value = TeamsWebhookUrlTextBox.Text ?? "";
-            var stored = SecretStoreService.GetSecret(TeamsNotificationService.WebhookSecretName);
-            TeamsWebhookUrlBox.Password = !string.IsNullOrEmpty(stored) && string.Equals(value.Trim(), stored, StringComparison.Ordinal)
-                ? SecretMask
-                : value;
-            TeamsWebhookUrlTextBox.Text = "";
-            TeamsWebhookUrlTextBox.Visibility = Visibility.Collapsed;
-            TeamsWebhookUrlBox.Visibility = Visibility.Visible;
-        }
-    }
-
     private void ClearTeamsWebhook_Click(object sender, RoutedEventArgs e)
     {
-        SetTeamsWebhookDisplay("");
+        TeamsWebhookUrlBox.Password = "";
         _clearTeamsWebhook = true;
     }
 
-    private async void TeamsTest_Click(object sender, RoutedEventArgs e)
+    private async void TeamsRoundTrip_Click(object sender, RoutedEventArgs e)
     {
         // Test what will actually be used: an external source (cmux.env / environment) wins,
         // otherwise the URL typed here (even if not saved yet) or the saved one.
@@ -1318,21 +1191,54 @@ public partial class SettingsWindow : Window
             ? resolution.Url
             : ResolveTeamsWebhookUrl();
         RefreshTeamsUrlSource();
-        TeamsTestButton.IsEnabled = false;
-        TeamsStatusText.Text = "Sending test notification...";
+
+        var ask = TeamsNotificationBridge.Ask;
+        if (!ask.IsRunning)
+        {
+            TeamsRoundTripText.Text = "Turn on \"Send notifications to Teams\" and click Save first: cmux only watches for answers while Teams is on.";
+            return;
+        }
+
+        StopRoundTrip();
+        var typedRecipient = TeamsRecipientBox.Text?.Trim();
+        var recipient = string.IsNullOrEmpty(typedRecipient) ? TeamsNotificationBridge.Recipient.Resolve().Upn : typedRecipient;
+        var test = new TeamsRoundTripTest(ask, json => TeamsNotificationBridge.Service.SendJsonAsync(url, json), recipient: () => recipient);
+        _roundTrip = test;
+        test.StatusChanged += text => Dispatcher.BeginInvoke(() =>
+        {
+            if (ReferenceEquals(_roundTrip, test))
+                TeamsRoundTripText.Text = text;
+        });
+        _roundTripTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _roundTripTimer.Tick += (_, _) =>
+        {
+            test.Tick();
+            if (test.State is not (TeamsRoundTripState.Sending or TeamsRoundTripState.Waiting))
+                _roundTripTimer?.Stop();
+        };
+
+        TeamsRoundTripButton.IsEnabled = false;
         try
         {
-            var result = await TeamsNotificationBridge.Service.SendTestAsync(url);
-            TeamsStatusText.Text = result.Message;
+            await test.StartAsync(ask.WatchedFolder);
+            _roundTripTimer.Start();
         }
         catch
         {
-            TeamsStatusText.Text = "Last error: test send failed";
+            TeamsRoundTripText.Text = "Last error: test send failed";
         }
         finally
         {
-            TeamsTestButton.IsEnabled = true;
+            TeamsRoundTripButton.IsEnabled = true;
         }
+    }
+
+    private void StopRoundTrip()
+    {
+        _roundTripTimer?.Stop();
+        _roundTripTimer = null;
+        _roundTrip?.Dispose();
+        _roundTrip = null;
     }
 
     private void OnTeamsStatusChanged(string status)

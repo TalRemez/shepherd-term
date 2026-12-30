@@ -56,6 +56,7 @@ internal sealed class FakeSessionHost : IDaemonSessionHost
     /// <summary>Ordered log of operations: "create:p", "write:p", "resize:p:80x24", "close:p".</summary>
     public ConcurrentQueue<string> Ops { get; } = new();
     public ConcurrentQueue<(string Pane, string? Cwd)> Creates { get; } = new();
+    public ConcurrentQueue<(string Pane, IReadOnlyDictionary<string, string>? Env)> CreateEnvironments { get; } = new();
 
     /// <summary>When set, SESSION_SNAPSHOT blocks until it is signalled.</summary>
     public ManualResetEventSlim? SnapshotGate { get; set; }
@@ -66,10 +67,11 @@ internal sealed class FakeSessionHost : IDaemonSessionHost
     public int ActiveSessionCount => _sessions.Count;
     public int LiveSessionCount => LiveOverride >= 0 ? LiveOverride : _sessions.Values.Count(s => s.IsRunning);
 
-    public DaemonSessionInfo CreateSession(string paneId, int cols, int rows, string? workingDirectory, string? command)
+    public DaemonSessionInfo CreateSession(string paneId, int cols, int rows, string? workingDirectory, string? command, IReadOnlyDictionary<string, string>? environment = null)
     {
         Ops.Enqueue("create:" + paneId);
         Creates.Enqueue((paneId, workingDirectory));
+        CreateEnvironments.Enqueue((paneId, environment));
         if (_sessions.TryGetValue(paneId, out var existing))
         {
             return new DaemonSessionInfo

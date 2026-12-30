@@ -10,30 +10,38 @@ namespace Cmux.Services;
 /// <summary>
 /// Wires <see cref="NotificationService"/> to <see cref="TeamsNotificationService"/>:
 /// resolves workspace/pane names, working directory, focus and agent state on the UI
-/// thread, then hands off to the (background) Teams sender. Also hosts the inbound side
-/// (<see cref="TeamsInboundService"/>): reply codes on outbound cards, and replies from the
-/// OneDrive inbox routed back into panes.
+/// thread, then hands off to the (background) Teams sender. Also hosts the answer side
+/// (<see cref="TeamsAskService"/>): question ids for question cards, and answers from the
+/// OneDrive answers folder typed back into panes.
 /// </summary>
 public static class TeamsNotificationBridge
 {
+    private static readonly TimeSpan AnsweredToastDuration = TimeSpan.FromSeconds(8);
     private static MainViewModel? _viewModel;
     private static bool _attached;
+    private static DispatcherTimer? _toastTimer;
 
     /// <summary>Resolves the webhook URL fresh on every send (cmux.env → user env → process env → saved).</summary>
     public static TeamsWebhookUrlResolver UrlResolver { get; } = TeamsWebhookUrlResolver.CreateDefault();
 
+    /// <summary>Question cards and their answers (active whenever Teams forwarding is on).</summary>
+    public static TeamsAskService Ask { get; } = new(
+        () => TeamsAskOptions.FromSettings(SettingsService.Current),
+        new TeamsPaneHost(() => _viewModel),
+        TeamsQuestionStore.DefaultPath,
+        TeamsAskLog.DefaultPath);
+
+    /// <summary>The "recipient" sent with every payload: setting → Windows sign-in → learned from an answer.</summary>
+    public static TeamsRecipientResolver Recipient { get; } = new(
+        () => SettingsService.Current.TeamsRecipient,
+        TeamsRecipientResolver.GetWindowsUpn,
+        () => Ask.Store.LearnedAccount);
+
     public static TeamsNotificationService Service { get; } = new(() =>
         TeamsNotificationOptions.FromSettings(
             SettingsService.Current,
-            () => UrlResolver.Resolve().Url));
-
-    /// <summary>Inbound replies (off unless enabled in Settings and paired).</summary>
-    public static TeamsInboundService Inbound { get; } = new(
-        () => TeamsInboundOptions.FromSettings(SettingsService.Current),
-        new TeamsInboundPaneHost(() => _viewModel),
-        async (card, ct) => await Service.SendCardAsync(card, ct).ConfigureAwait(false),
-        TeamsInboundStateStore.DefaultPath,
-        TeamsInboundLog.DefaultPath);
+            () => UrlResolver.Resolve().Url,
+            () => Recipient.Resolve().Upn));
 
     public static void Attach(MainViewModel viewModel)
     {
@@ -43,29 +51,29 @@ public static class TeamsNotificationBridge
         _attached = true;
         App.NotificationService.NotificationAdded += OnNotificationAdded;
 
-        Service.ReplyCodeProvider = (notification, context) =>
+        Service.QuestionProvider = (notification, context) =>
             string.IsNullOrEmpty(notification.PaneId)
                 ? null
-                : Inbound.IssueReplyCode(
+                : Ask.IssueQuestion(
                     new TeamsPaneRef(notification.WorkspaceId, notification.SurfaceId, notification.PaneId),
                     context.WorkspaceName,
-                    context.PaneTitle,
-                    string.IsNullOrWhiteSpace(notification.Body) ? notification.Title : $"{notification.Title}: {notification.Body}");
+                    context.PaneTitle)?.Id;
 
-        Inbound.Processor.StatusChanged += _ => UpdateIndicator();
-        SettingsService.SettingsChanged += ApplyInboundSettings;
+        Ask.Processor.StatusChanged += _ => UpdateIndicator();
+        Ask.Processor.Answered += OnAnswered;
+        SettingsService.SettingsChanged += ApplyAskSettings;
         if (Application.Current != null)
-            Application.Current.Exit += (_, _) => Inbound.Stop();
-        ApplyInboundSettings();
+            Application.Current.Exit += (_, _) => Ask.Stop();
+        ApplyAskSettings();
     }
 
-    /// <summary>Starts/stops the inbox watcher to match the current settings (off the UI thread).</summary>
-    public static void ApplyInboundSettings()
+    /// <summary>Starts/stops the answers watcher to match the current settings (off the UI thread).</summary>
+    public static void ApplyAskSettings()
     {
         _ = Task.Run(() =>
         {
-            try { Inbound.Apply(); }
-            catch { /* inbound must never take the app down */ }
+            try { Ask.Apply(); }
+            catch { /* answers must never take the app down */ }
             UpdateIndicator();
         });
     }
@@ -74,19 +82,40 @@ public static class TeamsNotificationBridge
     {
         try
         {
-            var running = Inbound.IsRunning;
-            var pairing = Inbound.Processor.Pairing;
-            var tooltip = !running
-                ? ""
-                : pairing == null
-                    ? $"Teams replies on, not paired yet (Settings → Notifications). {Inbound.Processor.LastStatus}"
-                    : $"Teams replies on, paired with {pairing.DisplayName ?? "your account"}. {Inbound.Processor.LastStatus}";
-
+            var running = Ask.IsRunning;
+            var tooltip = running ? $"Answers from Teams are on. {Ask.Processor.LastStatus}" : "";
             Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
             {
                 if (_viewModel == null) return;
                 _viewModel.TeamsInboundActive = running;
                 _viewModel.TeamsInboundTooltip = tooltip;
+            });
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>Small in-app toast in the status bar: "Answered from Teams → pane".</summary>
+    private static void OnAnswered(TeamsAnsweredEvent e)
+    {
+        if (e.Question.IsTest)
+            return;
+        try
+        {
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                if (_viewModel == null) return;
+                _viewModel.TeamsInboundLabel = $"Answered from Teams → {e.PaneLabel}";
+                _toastTimer?.Stop();
+                _toastTimer = new DispatcherTimer { Interval = AnsweredToastDuration };
+                _toastTimer.Tick += (_, _) =>
+                {
+                    _toastTimer?.Stop();
+                    if (_viewModel != null)
+                        _viewModel.TeamsInboundLabel = MainViewModel.TeamsIdleLabel;
+                };
+                _toastTimer.Start();
             });
         }
         catch

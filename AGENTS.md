@@ -28,9 +28,10 @@ shell ⇄ ConPTY ⇄ cmux-daemon ⇄ (pipe "cmux-daemon", JSON lines, base64 VT 
       → TerminalSession.FeedOutput → VtParser → TerminalBuffer (cells) → TerminalControl.OnRender
 keys  → TerminalControl.HandleKey/HandleTextInput → TerminalSession.Write → DaemonWrite → daemon → ConPTY
 cmux.exe → pipe "cmux" → NamedPipeServer (in app) → handlers (notify, workspace, split, …)
-notifications (OSC 9/99/777, cmux notify) → panel / toast / TeamsNotificationService (card + reply code #K7Q)
-Teams reply → Power Automate → OneDrive inbox\*.json → TeamsInboxWatcher → TeamsInboundParser
-      → TeamsInboundProcessor (security, code → pane) → TeamsInboundPaneHost → TerminalSession.Write
+notifications (OSC 9/99/777, cmux notify/ask) → panel / toast / TeamsNotificationService
+      → POST {type, attachments, kind, questionId, card, recipient} → one Power Automate flow
+Teams card tap → flow "wait for a response" → OneDrive answers\<questionId>.json → TeamsAnswerWatcher
+      → TeamsAnswerParser → TeamsAnswerProcessor (questionId → outstanding question → pane) → TeamsPaneHost → TerminalSession.Write
 ```
 
 If the daemon is unavailable, the app runs a local `TerminalSession.Start()` instead (no persistence).
@@ -52,8 +53,9 @@ If the daemon is unavailable, the app runs a local `TerminalSession.Start()` ins
 | App ↔ daemon client | `src/Cmux.Core/IPC/DaemonClient.cs`; server side `src/Cmux.Daemon/DaemonPipeServer.cs`, `DaemonSessionManager.cs` |
 | CLI ↔ app pipe | `src/Cmux.Core/IPC/NamedPipeServer.cs` (server + `NamedPipeClient`), `src/Cmux.Cli/Program.cs` |
 | Settings, themes, Ghostty config | `src/Cmux.Core/Config/` |
-| Teams forwarding | `src/Cmux.Core/Services/TeamsNotificationService.cs` (+ Settings window section) |
-| Teams replies (inbound) | `src/Cmux.Core/Services/TeamsInbound/` (parser, reply-code registry, processor, inbox watcher, cards, state store); app glue `src/Cmux/Services/TeamsNotificationBridge.cs`, `TeamsInboundPaneHost.cs` |
+| Teams forwarding | `src/Cmux.Core/Services/TeamsNotificationService.cs`, `TeamsCardBuilder.cs` (payload + question cards) (+ Settings window section) |
+| Teams ask & answer | `src/Cmux.Core/Services/TeamsAsk/` (question store, answer parser/processor/watcher, key map, recipient, round-trip test); app glue `src/Cmux/Services/TeamsNotificationBridge.cs`, `TeamsPaneHost.cs`; flow setup `docs/teams-flow.md` |
+| Pane env vars for shells (`CMUX_PANE_ID`, …) | `src/Cmux.Core/Terminal/ProcessEnvironment.cs` (env block for `CreateProcess`), set in `SurfaceViewModel` for local and daemon sessions |
 
 ## 3. Commands
 
@@ -109,13 +111,14 @@ Toolchain: .NET 10 SDK, C# 14 (`LangVersion 14`), nullable enabled, implicit usi
 - The read thread mutates `TerminalBuffer` while the UI thread renders. Any UI-thread read of the buffer must hold `session.SyncRoot` (same object as `TerminalBuffer.SyncRoot`). The renderer copies the viewport under the lock (`CopyViewport`) and draws outside it.
 - Session events (title, cwd, bell, notifications, Redraw, OutputReceived) are raised **outside** the lock. Never call `Dispatcher.Invoke` while holding it.
 
-**Teams replies (inbound)**
-- Inbound is off by default and does nothing until paired. Security checks in `TeamsInboundProcessor` run in this order and must stay before any routing: enabled → dedupe by message id (recorded *before* acting: at-most-once) → non-`message` types ignored → non-user (bot/flow) senders ignored → card-looking text ignored (loop protection) → max length → max age (and future skew) → pairing message → paired user id → paired chat id. Only after the sender is trusted may cmux post help/status cards; rejected strangers get no reply.
-- cmux's own cards come back through the flow as bot posts. They must never trigger anything. Every inbound card carries the `cmux •` source line so `LooksLikeOwnCard` catches them even if a flow maps them as user text.
-- Replies are only **typed** into a pane via `TerminalSession.Write`: `SanitizeTypedText` strips every control character (no smuggled ESC/Ctrl sequences), newlines become spaces, and Enter is a separate write after `EnterDelay` (Claude Code/Codex treat text+CR in one chunk as a paste). Keys come only from the `!key` whitelist. Never execute anything host-side.
-- A message is routed only via an **active** reply code that maps to a pane that still exists. An explicitly typed code wins over a code in quoted text; several active codes = reject. One code per pane: reused while unanswered, retired once answered/expired when the pane notifies again. Retired codes are remembered 7 days so they are never reissued.
-- The inbox is OneDrive-synced: never read a file on first sight. Handle it only after size+mtime are stable for `StableFor`, it opens with `FileShare.Read` (no writer), and the name isn't a temp/placeholder (`~$*`, `.*`, `*.tmp`, `*.partial`). FileSystemWatcher is only a hint; the periodic rescan is the source of truth. Handled files move to `processed/` or `rejected/` (+ `.reason.txt`), capped at 200.
-- The inbound log records decision + reason + code + pane id only, never message text or the webhook URL. `!screen` output goes through `RedactSecrets` and is off unless `TeamsInboundAllowScreen`.
+**Teams ask & answer (inbound)**
+- One payload serves both flows: always send the Workflows envelope (`type`, `attachments`) **and** `kind` (`notify`/`question`), `card` (the Adaptive Card as a JSON **string**), `title`, `text`, `recipient` (user UPN), plus `questionId` for questions. The user's flow reads `card` and `recipient` for every Teams action; old template flows read `attachments`.
+- The **question id is the capability** (128-bit random, `TeamsQuestionStore.NewId`). `TeamsAnswerProcessor` acts on an answer file only if, in this order: it parses → the id is well formed → the file name equals `data.questionId` → the id is a question this cmux issued (persisted in `teams-ask-state.json`) → not answered yet → not expired → responder soft check (`responder.userPrincipalName` must equal the configured Recipient or the account learned from the first valid answer; skipped when either is unknown) → valid action → the pane still exists. The question is **claimed before typing** (`TryClaim`, atomic, persisted): an answer is delivered at most once, also across restarts. Never weaken or reorder these checks.
+- Answers are only **typed** into a pane via `TerminalSession.Write`: `SanitizeTypedText` strips every control character (no smuggled ESC/Ctrl sequences), newlines become spaces, and Enter is a separate write after `EnterDelay` (Claude Code/Codex treat text+CR in one chunk as a paste). Button actions come only from the `TeamsAnswerKeys.KeySequences` whitelist (`!1`…`!9`, `!y`, `!n`, `!enter`, `!esc`, `!up`, `!down`, `!tab`, `!ctrl-c`). Never execute anything host-side.
+- Questions are never rate limited (each is its own card and flow run); only `notify` cards are. Several outstanding questions per pane are fine; an older card still works if it is outstanding and the pane exists.
+- The answers folder is OneDrive-synced: never read a file on first sight. Handle it only after size+mtime are stable for `StableFor`, it opens with `FileShare.Read` (no writer), and the name isn't a temp/placeholder (`~$*`, `.*`, `*.tmp`, `*.partial`). FileSystemWatcher is only a hint; the periodic rescan is the source of truth. Handled files move to `processed/` or `rejected/` (+ `.reason.txt`), capped at 200.
+- The inbound log records decision + reason + a 6-char question-id prefix + pane id only: never answer text, full question ids or file names (they are the id), or the webhook URL.
+- cmux sets `CMUX_PANE_ID`, `CMUX_SURFACE_ID`, `CMUX_WORKSPACE_ID` in every shell (local: `TerminalProcess` env block; daemon: `DaemonRequest.Environment`). `cmux notify`/`ask` send them so the app attributes the call to that pane.
 
 **Rendering**
 - Non-ASCII glyphs (icons, emoji, CJK, anything with `Combining`) are drawn individually at their grid column (fallback fonts have different advance widths). ASCII is batched into runs.
@@ -126,7 +129,7 @@ Toolchain: .NET 10 SDK, C# 14 (`LangVersion 14`), nullable enabled, implicit usi
 - **Never touch the user's real data** in tests or experiments: `%LOCALAPPDATA%\cmux\` (settings, sessions, logs, `cmux.env`). Use temp directories via the services' injectable storage paths.
 - **Never connect to, stop, or replace the user's running `cmux-daemon.exe` / `cmuxw.exe`** without explicit permission: stopping them closes the user's shells. Tests must use unique random pipe names and in-process servers.
 - **Secrets:** the Teams webhook URL lives in `%LOCALAPPDATA%\cmux\cmux.env` (`CMUX_TEAMS_WEBHOOK_URL=`) and/or the user environment variable of the same name. Anyone with it can post to the user's Teams. Never print, log, commit, or paste it (including in test output, commit messages, PR text). Tests must never send real HTTP requests. Use a fake `HttpMessageHandler`. `.gitignore` blocks `*.env`.
-- **Teams inbound:** tests must use temp folders for the inbox, state (`teams-inbound-state.json`) and log (`teams-inbound.log`) via the injectable paths on `TeamsInboundService`, never the real OneDrive folder or `%LOCALAPPDATA%\cmux`. Never drop files into the user's real `OneDrive\cmux\inbox`: a running cmux would type them into a live pane. Never weaken pairing/sender/chat checks to make a test pass.
+- **Teams answers:** tests must use temp folders for the answers folder, state (`teams-ask-state.json`) and log (`teams-inbound.log`) via the injectable paths on `TeamsAskService` (see `AskHarness`), never the real OneDrive folder or `%LOCALAPPDATA%\cmux`. Never drop files into the user's real `OneDrive\cmux\answers`: a running cmux would type an answer to an outstanding question into a live pane. Never weaken the questionId / outstanding / answered-once / pane-exists / responder checks to make a test pass.
 - Don't push, open PRs, or install over the user's copy unless asked.
 
 ## 6. Testing conventions

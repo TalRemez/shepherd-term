@@ -20,6 +20,15 @@ public record TerminalNotification
     public required string Body { get; init; }
     public DateTime Timestamp { get; init; } = DateTime.UtcNow;
     public NotificationSource Source { get; init; }
+
+    /// <summary>Explicit answer choices (<c>--options "a,b,c"</c>); null = default quick answers.</summary>
+    public IReadOnlyList<string>? Options { get; init; }
+
+    /// <summary>
+    /// <c>cmux ask</c>: forward to Teams as an answerable question even when two-way replies are
+    /// off for ordinary notifications.
+    /// </summary>
+    public bool Ask { get; init; }
 }
 
 public record AppNotification
