@@ -454,7 +454,7 @@ CHAPTERS = [
     ("live", "Agent output, highlighted", None, 8.0),
     ("live", "Know who needs you", None, 7.0),
     ("live", "Agent dashboard", None, 9.0),
-    ("card", "Answer agents from Teams — even from your phone", "teams", 6.0),
+    # The Teams card (card_teams) is left out while Teams is experimental; add it back when it ships.
     ("live", "Command blocks", None, 13.0),
     ("live", "Search every pane", None, 7.0),
     ("card", "Restart-proof: sessions resume", "restore", 5.0),

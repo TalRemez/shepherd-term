@@ -93,11 +93,12 @@ Chapters start on state, not on fixed delays.
 | 3 | Agent output, highlighted | once a pane printed its first `⏺ Tool(` line (`sterm pane text`): `sterm focus --pane <id>` + `sterm palette run "Zoom Pane"`, ≈ 6.5 s of output |
 | 4 | Know who needs you | first `needs-input` (api, ≈ 20 s): red pulsing pane + sidebar flash. From here questions wait |
 | 5 | Agent dashboard | `sterm palette run "Agent dashboard"`, captured once ≥ 2 panes need input; then the recorder answers them |
-| 6 | Answer agents from Teams — even from your phone | generated card: phone + Teams-style question card (labelled "illustration") |
-| 7 | Command blocks | `sterm workspace create --preset "Shepherd Term demo 2"`; after the prompt is up, each line of `shell/commands.txt` is sent with `sterm send` and the next one waits until its block finished (exit code reported by `sterm pane text`): ✓ / ✗ gutter |
-| 8 | Search every pane | `sterm search-all "redis"` |
-| 9 | Restart-proof: sessions resume | title card (text only: the restore banner can't be captured without restarting Shepherd Term) |
-| 10 | github.com/TalRemez/shepherd-term | outro card |
+| 6 | Command blocks | `sterm workspace create --preset "Shepherd Term demo 2"`; after the prompt is up, each line of `shell/commands.txt` is sent with `sterm send` and the next one waits until its block finished (exit code reported by `sterm pane text`): ✓ / ✗ gutter |
+| 7 | Search every pane | `sterm search-all "redis"` |
+| 8 | Restart-proof: sessions resume | title card (text only: the restore banner can't be captured without restarting Shepherd Term) |
+| 9 | github.com/TalRemez/shepherd-term | outro card |
+
+The Teams card chapter (`card_teams`) is left out while Teams is experimental.
 
 Questions are answered by the recorder (`sterm send --pane <id> --text 1 --enter`) once they
 have waited `--answer-after` seconds, in every demo workspace, also while another workspace is
