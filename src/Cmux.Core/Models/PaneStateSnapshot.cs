@@ -9,4 +9,7 @@ public class PaneStateSnapshot
     public string? Shell { get; set; }
     public List<string> CommandHistory { get; set; } = [];
     public TerminalBufferSnapshot? BufferSnapshot { get; set; }
+
+    /// <summary>The agent this pane was running when the snapshot was taken (null = none known).</summary>
+    public AgentSessionInfo? AgentSession { get; set; }
 }

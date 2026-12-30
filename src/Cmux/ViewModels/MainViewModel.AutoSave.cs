@@ -1,0 +1,160 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Threading;
+using Cmux.Core.Config;
+using Cmux.Core.Models;
+using Cmux.Core.Services;
+using SavedWindowState = Cmux.Core.Models.WindowState;
+
+namespace Cmux.ViewModels;
+
+/// <summary>
+/// Continuous session saving: session.json is written ~1 s after every layout change (workspace /
+/// surface / pane create, close, split, rename, focus) and every <see cref="CmuxSettings.AutoSaveIntervalSeconds"/>
+/// (default 30 s), so a forced stop or reboot never loses the layout. Saving on close is unchanged.
+/// </summary>
+public partial class MainViewModel
+{
+    private static readonly TimeSpan AutoSaveDebounce = TimeSpan.FromSeconds(1);
+
+    private static readonly HashSet<string> MainLayoutProperties =
+    [
+        nameof(SelectedWorkspace), nameof(SidebarVisible), nameof(SidebarWidth), nameof(CompactSidebar),
+    ];
+
+    private static readonly HashSet<string> WorkspaceLayoutProperties =
+    [
+        nameof(WorkspaceViewModel.Name), nameof(WorkspaceViewModel.IconGlyph), nameof(WorkspaceViewModel.AccentColor),
+        nameof(WorkspaceViewModel.SelectedSurface), nameof(WorkspaceViewModel.WorkingDirectory),
+    ];
+
+    private static readonly HashSet<string> SurfaceLayoutProperties =
+    [
+        nameof(SurfaceViewModel.Name), nameof(SurfaceViewModel.RootNode), nameof(SurfaceViewModel.FocusedPaneId),
+    ];
+
+    private SessionAutoSaver? _autoSaver;
+    private SavedWindowState? _lastKnownWindow;
+
+    private void StartAutoSave(SavedWindowState? savedWindow)
+    {
+        _lastKnownWindow = savedWindow;
+        var interval = TimeSpan.FromSeconds(Math.Clamp(SettingsService.Current.AutoSaveIntervalSeconds, 5, 3600));
+        _autoSaver = new SessionAutoSaver(
+            CaptureStateForAutoSave,
+            state => SessionPersistenceService.Save(state),
+            AutoSaveDebounce,
+            interval,
+            ex => App.DaemonLog($"[AutoSave] failed: {ex.GetType().Name}: {ex.Message}"));
+
+        PropertyChanged += OnMainLayoutPropertyChanged;
+        Workspaces.CollectionChanged += OnWorkspacesChanged;
+        foreach (var ws in Workspaces)
+            WatchWorkspace(ws);
+    }
+
+    /// <summary>Stops autosaving before the final save on close (which must not be overwritten).</summary>
+    private void StopAutoSave()
+    {
+        var saver = _autoSaver;
+        _autoSaver = null;
+        saver?.Dispose();
+    }
+
+    private void RequestAutoSave() => _autoSaver?.RequestSave();
+
+    private void OnMainLayoutPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != null && MainLayoutProperties.Contains(e.PropertyName))
+            RequestAutoSave();
+    }
+
+    private void OnWorkspacesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        foreach (var ws in e.OldItems?.OfType<WorkspaceViewModel>() ?? [])
+            UnwatchWorkspace(ws);
+        foreach (var ws in e.NewItems?.OfType<WorkspaceViewModel>() ?? [])
+            WatchWorkspace(ws);
+        RequestAutoSave();
+    }
+
+    private void WatchWorkspace(WorkspaceViewModel ws)
+    {
+        ws.PropertyChanged += OnWorkspaceLayoutPropertyChanged;
+        ws.Surfaces.CollectionChanged += OnSurfacesChanged;
+        foreach (var surface in ws.Surfaces)
+            surface.PropertyChanged += OnSurfaceLayoutPropertyChanged;
+    }
+
+    private void UnwatchWorkspace(WorkspaceViewModel ws)
+    {
+        ws.PropertyChanged -= OnWorkspaceLayoutPropertyChanged;
+        ws.Surfaces.CollectionChanged -= OnSurfacesChanged;
+        foreach (var surface in ws.Surfaces)
+            surface.PropertyChanged -= OnSurfaceLayoutPropertyChanged;
+    }
+
+    private void OnWorkspaceLayoutPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != null && WorkspaceLayoutProperties.Contains(e.PropertyName))
+            RequestAutoSave();
+    }
+
+    private void OnSurfacesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        foreach (var s in e.OldItems?.OfType<SurfaceViewModel>() ?? [])
+            s.PropertyChanged -= OnSurfaceLayoutPropertyChanged;
+        foreach (var s in e.NewItems?.OfType<SurfaceViewModel>() ?? [])
+            s.PropertyChanged += OnSurfaceLayoutPropertyChanged;
+        RequestAutoSave();
+    }
+
+    private void OnSurfaceLayoutPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != null && SurfaceLayoutProperties.Contains(e.PropertyName))
+            RequestAutoSave();
+    }
+
+    /// <summary>Runs on a timer thread; the state is built on the UI thread (it reads view models and buffers).</summary>
+    private SessionState? CaptureStateForAutoSave()
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher == null || dispatcher.HasShutdownStarted || App.IsShuttingDown)
+            return null;
+
+        return dispatcher.Invoke(() =>
+        {
+            if (_autoSaver == null || App.IsShuttingDown)
+                return null;
+
+            foreach (var workspace in Workspaces)
+                foreach (var surface in workspace.Surfaces)
+                    surface.CapturePaneSnapshotsForPersistence();
+
+            var (x, y, width, height, maximized) = CurrentWindowBounds();
+            return SessionPersistenceService.BuildState(
+                Workspaces.Select(w => w.Workspace).ToList(),
+                SelectedWorkspace != null ? Workspaces.IndexOf(SelectedWorkspace) : null,
+                x, y, width, height, maximized, SidebarWidth, SidebarVisible, CompactSidebar);
+        }, DispatcherPriority.Background);
+    }
+
+    private (double X, double Y, double Width, double Height, bool Maximized) CurrentWindowBounds()
+    {
+        if (Application.Current?.MainWindow is Window { IsLoaded: true } window && window.DataContext == this)
+        {
+            _lastKnownWindow = new SavedWindowState
+            {
+                X = window.Left,
+                Y = window.Top,
+                Width = window.Width,
+                Height = window.Height,
+                IsMaximized = window.WindowState == System.Windows.WindowState.Maximized,
+            };
+        }
+
+        var w = _lastKnownWindow;
+        return w == null ? (0, 0, 0, 0, false) : (w.X, w.Y, w.Width, w.Height, w.IsMaximized);
+    }
+}

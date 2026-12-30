@@ -675,6 +675,91 @@
                                      HorizontalAlignment="Left" />
                         </Grid>
 
+                        <!-- Restore & resume -->
+                        <Border Background="#FF1A1A1A" CornerRadius="6" Padding="14,12" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Restore &amp; resume" FontWeight="SemiBold" FontSize="14"
+                                           Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,4" />
+                                <TextBlock Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"
+                                           Text="The layout is saved continuously. After a reboot or a killed daemon, each pane gets a new shell in its folder; if an agent was running there, cmux types its resume command at the prompt and waits for you to press Enter. It never presses Enter itself." />
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Pre-type" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="ResumePreTypeCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Pre-type resume commands after restart" />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Banner" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="ResumeShowBannerCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Show restore banner" />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Skip permissions" Style="{StaticResource SectionLabel}" />
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Foreground="{StaticResource ForegroundBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,6"
+                                                   Text="Resume agents with permission prompts skipped (--dangerously-skip-permissions)" />
+                                        <ComboBox x:Name="ResumeSkipPermissionsCombo"
+                                                  Style="{StaticResource SettingsCombo}"
+                                                  Background="#FF1A1A1A" Foreground="{StaticResource ForegroundBrush}"
+                                                  Width="220" HorizontalAlignment="Left" />
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock Margin="160,0,0,12" FontSize="12" TextWrapping="Wrap" Foreground="#FFE5A00D"
+                                           Text="Warning: with permission prompts skipped, the agent edits files and runs commands without asking. &quot;Same as started&quot; adds the flag (Codex: --dangerously-bypass-approvals-and-sandbox) only if the agent was originally started with it. The flag is always visible in the typed command before you press Enter." />
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Claude (session)" Style="{StaticResource SectionLabel}" />
+                                    <TextBox x:Name="ResumeClaudeCommandBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}"
+                                             ToolTip="Resume a Claude Code session whose id is known. {sessionId} is replaced by the id; the skip-permissions flag goes where {flags} is, else at the end." />
+                                </Grid>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Claude (no id)" Style="{StaticResource SectionLabel}" />
+                                    <TextBox x:Name="ResumeClaudeContinueBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}"
+                                             ToolTip="Used when Claude Code was running but its session id is unknown." />
+                                </Grid>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Codex (session)" Style="{StaticResource SectionLabel}" />
+                                    <TextBox x:Name="ResumeCodexCommandBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}"
+                                             ToolTip="Resume a Codex session whose id is known. {sessionId} is replaced by the id." />
+                                </Grid>
+                                <Grid Margin="0,0,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Codex (no id)" Style="{StaticResource SectionLabel}" />
+                                    <TextBox x:Name="ResumeCodexLastBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}"
+                                             ToolTip="Used when Codex was running but its session id is unknown." />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
                         <!-- Log Retention -->
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>

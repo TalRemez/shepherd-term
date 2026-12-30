@@ -103,6 +103,8 @@ public partial class MainViewModel : ObservableObject
         {
             CreateNewWorkspace();
         }
+
+        StartAutoSave(session?.Window);
     }
 
     [RelayCommand]
@@ -308,6 +310,8 @@ public partial class MainViewModel : ObservableObject
 
     public void SaveSession(double windowX, double windowY, double windowWidth, double windowHeight, bool isMaximized)
     {
+        StopAutoSave();
+
         // Capture terminal transcripts and in-memory terminal context before serializing.
         foreach (var workspace in Workspaces)
         {
@@ -367,6 +371,7 @@ public partial class MainViewModel : ObservableObject
                                     ScrollbackLines = kvp.Value.BufferSnapshot.ScrollbackLines.ToList(),
                                     ScreenLines = kvp.Value.BufferSnapshot.ScreenLines.ToList(),
                                 },
+                            AgentSession = kvp.Value.AgentSession?.Clone(),
                         }),
                 };
 
@@ -388,6 +393,10 @@ public partial class MainViewModel : ObservableObject
             {
                 workspace.SelectedSurface = workspace.Surfaces[0];
             }
+
+            // Before the sessions start: each pane then reattaches or enters resume mode.
+            foreach (var restoredSurface in workspace.Surfaces)
+                Cmux.Services.PaneResume.ExpectRestore(restoredSurface);
 
             var vm = new WorkspaceViewModel(workspace, _notificationService);
             Workspaces.Add(vm);

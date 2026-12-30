@@ -158,7 +158,11 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
 
             try
             {
+                // The agents died with the daemon: offer to resume them in the new local shells.
+                Cmux.Services.PaneResume.ExpectRestoreAfterDaemonLoss(paneId, cwd);
+                var promptBaseline = session.PromptCount;
                 session.Start(command: _paneShells.GetValueOrDefault(paneId) ?? GetConfiguredShell(), workingDirectory: cwd, environment: PaneEnvironment(paneId));
+                Cmux.Services.PaneResume.OnFreshShell(paneId, session, cwd, promptBaseline);
                 DaemonLog($"[DaemonDisconnected] {paneId} → local session started");
             }
             catch (Exception ex)
@@ -289,6 +293,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
             state.WorkingDirectory = session.WorkingDirectory;
             state.Shell = _paneShells.GetValueOrDefault(paneId);
             state.BufferSnapshot = session.CreateBufferSnapshot(maxScrollbackLines: 3000);
+            state.AgentSession = Cmux.Services.PaneResume.AgentSessionFor(paneId);
 
             if (_paneCommandHistory.TryGetValue(paneId, out var history))
                 state.CommandHistory = history.TakeLast(500).ToList();
@@ -425,7 +430,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         _sessions[paneId] = session;
         AddDaemonPane(paneId);
 
-        var effectiveCwd = workingDirectory ?? restoredState?.WorkingDirectory;
+        var effectiveCwd = Cmux.Services.PaneResume.PreferredWorkingDirectory(paneId, workingDirectory ?? restoredState?.WorkingDirectory);
 
         // Create/attach session on daemon asynchronously
         _ = Task.Run(async () =>
@@ -443,6 +448,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
                     session.DaemonWrite = null;
                     session.DaemonResize = null;
                     session.Start(command: shell, workingDirectory: effectiveCwd, environment: PaneEnvironment(paneId));
+                    Cmux.Services.PaneResume.OnFreshShell(paneId, session, effectiveCwd);
                     return;
                 }
 
@@ -454,6 +460,12 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
                 // Set working directory from daemon response
                 if (!string.IsNullOrEmpty(result.WorkingDirectory))
                     session.WorkingDirectory = result.WorkingDirectory;
+
+                // Restored pane: live shell → reattach as is; new shell (reboot, killed daemon) → resume mode.
+                if (result.IsExisting)
+                    Cmux.Services.PaneResume.OnReattached(paneId, result.IsRunning);
+                else
+                    Cmux.Services.PaneResume.OnFreshShell(paneId, session, effectiveCwd);
 
                 // If reconnecting to an existing daemon session, get the live buffer snapshot
                 if (result.IsExisting && result.IsRunning)
@@ -493,6 +505,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
                 session.DaemonWrite = null;
                 session.DaemonResize = null;
                 session.Start(command: shell, workingDirectory: effectiveCwd, environment: PaneEnvironment(paneId));
+                Cmux.Services.PaneResume.OnFreshShell(paneId, session, effectiveCwd);
             }
         });
 
@@ -520,13 +533,17 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         if (restoredState?.BufferSnapshot != null)
             session.RestoreBufferSnapshot(restoredState.BufferSnapshot);
 
-        session.Start(command: shell, workingDirectory: workingDirectory ?? restoredState?.WorkingDirectory, environment: PaneEnvironment(paneId));
+        var cwd = Cmux.Services.PaneResume.PreferredWorkingDirectory(paneId, workingDirectory ?? restoredState?.WorkingDirectory);
+        session.Start(command: shell, workingDirectory: cwd, environment: PaneEnvironment(paneId));
+        Cmux.Services.PaneResume.OnFreshShell(paneId, session, cwd);
 
         return session;
     }
 
     private void WireSessionEvents(TerminalSession session, string paneId)
     {
+        Cmux.Services.PaneResume.Register(paneId, session);
+
         session.WorkingDirectoryChanged += dir =>
         {
             if (paneId == FocusedPaneId)
@@ -622,6 +639,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
 
         Surface.PaneCustomNames.Remove(paneId);
         Surface.PaneSnapshots.Remove(paneId);
+        Cmux.Services.PaneResume.Unregister(paneId);
         _paneCommandHistory.Remove(paneId);
         _paneShells.Remove(paneId);
 
@@ -700,6 +718,8 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         foreach (var paneId in SnapshotDaemonPanes())
             daemon.DetachSession(paneId);
 
+        foreach (var paneId in _sessions.Keys)
+            Cmux.Services.PaneResume.Unregister(paneId);
         foreach (var session in _sessions.Values)
             session.Dispose();
         _sessions.Clear();

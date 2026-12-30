@@ -839,6 +839,47 @@ public sealed class TerminalSession : IDisposable
         }
     }
 
+    /// <summary>
+    /// Shows <paramref name="text"/> dimmed on the blank row below the cursor, in this buffer only:
+    /// nothing is sent to the shell. The cursor and every other cell stay put, so the buffer stays
+    /// aligned with ConPTY's screen (which doesn't know about the line and simply overwrites it once
+    /// output reaches that row). Writing it through the parser instead could land inside a sequence
+    /// the read thread split across chunks, and moving the cursor would shift ConPTY's absolute
+    /// cursor positions by a row. Returns false when there is no blank row below the cursor (or the
+    /// alternate screen is active); the text is cut at the pane width.
+    /// </summary>
+    public bool WriteLocalNotice(string text)
+    {
+        if (_disposed || string.IsNullOrEmpty(text)) return false;
+
+        lock (_lock)
+        {
+            if (Buffer.IsAlternateScreen) return false;
+            int row = Buffer.CursorRow + 1;
+            if (row >= Buffer.Rows) return false;
+            for (int c = 0; c < Buffer.Cols; c++)
+            {
+                var cell = Buffer.CellAt(row, c);
+                if (cell.Character is not (' ' or '\0') || cell.Combining != null)
+                    return false;
+            }
+
+            var attr = TerminalAttribute.Default;
+            attr.Flags = CellFlags.Dim;
+            int col = 0;
+            foreach (var ch in text)
+            {
+                if (col >= Buffer.Cols) break;
+                // One cell per character: anything wide, combining or outside the BMP becomes '?'.
+                var safe = char.IsSurrogate(ch) || char.IsControl(ch) || CharWidth.Of(ch) != 1 ? '?' : ch;
+                Buffer.SetChar(row, col++, safe, attr);
+            }
+        }
+
+        Redraw?.Invoke();
+        return true;
+    }
+
     public void Dispose()
     {
         if (_disposed) return;

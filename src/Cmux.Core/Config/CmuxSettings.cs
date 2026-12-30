@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Cmux.Core.Config;
 
 /// <summary>
@@ -46,6 +48,24 @@ public class CmuxSettings
     public int CommandLogRetentionDays { get; set; } = 90;
     // 0 = keep captures forever (no cleanup)
     public int TranscriptRetentionDays { get; set; } = 90;
+
+    // ── Restore & resume (after the pane's shell is gone: reboot, killed daemon) ──
+
+    /// <summary>Pre-type the agent's resume command at the new prompt (never presses Enter).</summary>
+    public bool ResumePreTypeCommands { get; set; } = true;
+    /// <summary>Add the agent's skip-permissions flag to the resume command: same as started, always or never.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter<ResumeSkipPermissionsMode>))]
+    public ResumeSkipPermissionsMode ResumeSkipPermissions { get; set; } = ResumeSkipPermissionsMode.SameAsStarted;
+    /// <summary>Show the one-line "cmux restarted" notice in restored panes.</summary>
+    public bool ResumeShowBanner { get; set; } = true;
+    /// <summary>Claude Code with a known session id. <c>{sessionId}</c>; optional <c>{flags}</c>.</summary>
+    public string ResumeClaudeCommand { get; set; } = "claude --resume {sessionId}";
+    /// <summary>Claude Code when the session id is unknown.</summary>
+    public string ResumeClaudeContinueCommand { get; set; } = "claude --continue";
+    /// <summary>Codex with a known session id.</summary>
+    public string ResumeCodexCommand { get; set; } = "codex resume {sessionId}";
+    /// <summary>Codex when the session id is unknown.</summary>
+    public string ResumeCodexLastCommand { get; set; } = "codex resume --last";
 
     // ── Microsoft Teams notifications ───────────────────────────
     // The webhook URL itself is a bearer-capability secret and is stored in
@@ -103,6 +123,15 @@ public class CmuxSettings
     public Dictionary<string, string> KeyBindings { get; set; } = [];
     public List<string> RecentDirectories { get; set; } = [];
     public AgentSettings Agent { get; set; } = new();
+}
+
+/// <summary>Whether a resumed agent gets its skip-permissions flag (<c>--dangerously-skip-permissions</c> / <c>--dangerously-bypass-approvals-and-sandbox</c>).</summary>
+public enum ResumeSkipPermissionsMode
+{
+    /// <summary>Only if the agent was originally started with it.</summary>
+    SameAsStarted,
+    Always,
+    Never,
 }
 
 /// <summary>
