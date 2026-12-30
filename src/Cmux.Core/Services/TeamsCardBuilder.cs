@@ -27,18 +27,15 @@ public static partial class TeamsCardBuilder
     /// <summary>Id of the card's text input; the flow merges it into the submitted data.</summary>
     public const string AnswerInputId = "answer";
 
-    /// <summary>Title of the card's Send button (types the text input, then Enter; empty = Enter alone).</summary>
-    public const string SendTitle = "Send (types + Enter)";
-
     /// <summary>
-    /// Default key buttons for agent panes: label → action token. Each presses one key and nothing
-    /// else, so the labels say so (⌨ / ⏎): a "1" that silently waits for Enter confuses people.
+    /// Title of the card's only button: types the text input, then Enter (empty = Enter alone).
+    /// Question cards have no other buttons: on a phone, key buttons that press one key without
+    /// Enter (or type without Enter) left agents waiting, and the flow accepts a single response.
     /// </summary>
-    public static IReadOnlyList<(string Label, string Action)> DefaultQuickAnswers { get; } =
-    [
-        ("⌨ 1", "!1"), ("⌨ 2", "!2"), ("⌨ 3", "!3"),
-        ("⌨ y", "!y"), ("⌨ n", "!n"), ("⏎ Enter", "!enter"), ("Esc", "!esc"),
-    ];
+    public const string SendTitle = "Send";
+
+    /// <summary>Placeholder of the card's text input.</summary>
+    public const string AnswerPlaceholder = "Type your answer…";
 
     private static readonly JsonSerializerOptions CompactJson = new() { WriteIndented = false };
 
@@ -88,8 +85,9 @@ public static partial class TeamsCardBuilder
     }
 
     /// <summary>
-    /// Builds the payload for a question card (<c>kind = question</c>): quick-answer buttons and a
-    /// text input, each submitting <c>{questionId, action}</c>.
+    /// Builds the payload for a question card (<c>kind = question</c>): the question, the choices
+    /// as a hint (<c>--options</c> / <c>--menu</c>), a text input and one Send button submitting
+    /// <c>{questionId, action = "text"}</c> (the flow merges the input in as <c>answer</c>).
     /// </summary>
     public static JsonObject BuildQuestion(
         TerminalNotification notification,
@@ -110,6 +108,10 @@ public static partial class TeamsCardBuilder
         if (!string.IsNullOrWhiteSpace(text))
             body.Add(TextBlock(ToMarkdownParagraphs(text)));
 
+        var hint = ChoicesHint(notification);
+        if (hint != null)
+            body.Add(TextBlock(hint, isSubtle: true));
+
         body.Add(TextBlock(BuildSourceLine(context, notification.Timestamp), isSubtle: true, size: "Small", spacing: "Medium"));
         if (includeWorkingDirectory)
         {
@@ -118,23 +120,22 @@ public static partial class TeamsCardBuilder
                 body.Add(TextBlock(cwd, isSubtle: true, size: "Small", monospace: true));
         }
 
-        var (heading, answers) = AnswerButtons(notification);
-        AddAnswerControls(body, questionId, heading, answers);
+        AddAnswerControls(body, questionId);
         return Envelope(CreateCard(body, title), KindQuestion, questionId, title, PlainText(notification.Body), recipient);
     }
 
-    /// <summary>Settings → "Test round trip": a question card any button of which completes the test.</summary>
+    /// <summary>Settings → "Test round trip": a question card whose Send completes the test.</summary>
     public static JsonObject BuildTestQuestion(string questionId, DateTime timestamp, string? recipient = null)
     {
-        const string title = "cmux test: tap any button";
+        const string title = "cmux test: tap Send";
         var body = new JsonArray
         {
             TextBlock(title, weight: "Bolder", size: "Medium"),
-            TextBlock("When cmux shows \"Round trip works\", answers from Teams reach your panes."),
+            TextBlock("Tap Send (the text box can stay empty). When cmux shows \"Round trip works\", answers from Teams reach your panes."),
             TextBlock(BuildSourceLine(new TeamsNotificationContext { WorkspaceName = "Settings", PaneTitle = "Test round trip" }, timestamp),
                 isSubtle: true, size: "Small", spacing: "Medium"),
         };
-        AddAnswerControls(body, questionId, "Tap any button:", [("OK", "!enter"), ("Yes (y)", "!y"), ("No (n)", "!n")]);
+        AddAnswerControls(body, questionId);
         return Envelope(CreateCard(body, title), KindQuestion, questionId, "cmux test", title, recipient);
     }
 
@@ -142,27 +143,20 @@ public static partial class TeamsCardBuilder
         BuildTestQuestion(questionId, timestamp, recipient).ToJsonString(CompactJson);
 
     /// <summary>
-    /// The card's buttons and the label above them: <c>--menu</c> → "1) a", "2) b" pressing the digit
-    /// key (no Enter); <c>--options</c> → each label typed, then Enter; neither → default key buttons.
+    /// The choices as a line of text (no buttons): <c>--menu</c> → "Reply with the number: 1) a  2) b"
+    /// (the digit selects in Claude Code / Codex menus; the trailing Enter is harmless);
+    /// <c>--options</c> → "Reply with one of: a · b"; neither → null. Menu wins over options.
     /// </summary>
-    public static (string Heading, IReadOnlyList<(string Label, string Action)> Answers) AnswerButtons(TerminalNotification notification)
+    public static string? ChoicesHint(TerminalNotification notification)
     {
-        var menu = MenuAnswers(notification.Menu);
+        var menu = CleanLabels(notification.Menu);
         if (menu.Count > 0)
-            return ("Menu (presses the number key):", menu);
-        var options = OptionAnswers(notification.Options);
+            return "Reply with the number: " + string.Join("  ", menu.Select((label, i) => $"{i + 1}) {EscapeMarkdown(label)}"));
+        var options = CleanLabels(notification.Options);
         if (options.Count > 0)
-            return ("Answers (types + Enter):", options);
-        return ("Keys (press one key, no Enter):", DefaultQuickAnswers);
+            return "Reply with one of: " + string.Join(" · ", options.Select(EscapeMarkdown));
+        return null;
     }
-
-    /// <summary><c>--options</c>: each button types its label, then Enter (<c>text:&lt;label&gt;</c>).</summary>
-    public static IReadOnlyList<(string Label, string Action)> OptionAnswers(IReadOnlyList<string>? options) =>
-        CleanLabels(options).Select(label => (label, TeamsAnswerKeys.OptionTextPrefix + label)).ToList();
-
-    /// <summary><c>--menu</c>: "1) Yes", "2) …" pressing <c>!1</c>…<c>!9</c> (no Enter).</summary>
-    public static IReadOnlyList<(string Label, string Action)> MenuAnswers(IReadOnlyList<string>? menu) =>
-        CleanLabels(menu).Select((label, i) => ($"{i + 1}) {label}", $"!{i + 1}")).ToList();
 
     private static List<string> CleanLabels(IReadOnlyList<string>? labels) =>
         (labels ?? [])
@@ -177,14 +171,14 @@ public static partial class TeamsCardBuilder
             ? []
             : value.Split(',').Select(o => o.Trim()).Where(o => o.Length > 0).Take(MaxOptions).ToList();
 
-    private static void AddAnswerControls(JsonArray body, string questionId, string heading, IReadOnlyList<(string Label, string Action)> answers)
+    /// <summary>The text input and the single Send button (types the text + Enter; empty = Enter alone).</summary>
+    private static void AddAnswerControls(JsonArray body, string questionId)
     {
-        // The primary action first: type an answer and Send (types it + Enter; empty = Enter alone).
         body.Add(new JsonObject
         {
             ["type"] = "Input.Text",
             ["id"] = AnswerInputId,
-            ["placeholder"] = "Type an answer…",
+            ["placeholder"] = AnswerPlaceholder,
             ["isMultiline"] = false,
             ["maxLength"] = MaxBodyLength,
             ["spacing"] = "Medium",
@@ -194,27 +188,6 @@ public static partial class TeamsCardBuilder
             ["type"] = "ActionSet",
             ["actions"] = new JsonArray { SubmitAction(SendTitle, questionId, TeamsAnswerKeys.TextAction) },
         });
-
-        body.Add(TextBlock(heading, isSubtle: true, size: "Small", spacing: "Medium"));
-
-        // A few short ActionSets instead of one long row: Teams shows a limited number of buttons
-        // per row (extra ones go into an overflow menu), so keep rows small. Long labels get a row each.
-        List<List<(string Label, string Action)>> rows;
-        if (ReferenceEquals(answers, DefaultQuickAnswers))
-            rows = [answers.Take(3).ToList(), answers.Skip(3).ToList()];
-        else
-        {
-            var perRow = answers.Any(a => a.Label.Length > 12) ? 1 : 3;
-            rows = answers.Chunk(perRow).Select(c => c.ToList()).ToList();
-        }
-
-        foreach (var row in rows)
-        {
-            var actions = new JsonArray();
-            foreach (var (label, action) in row)
-                actions.Add(SubmitAction(label, questionId, action));
-            body.Add(new JsonObject { ["type"] = "ActionSet", ["actions"] = actions });
-        }
     }
 
     private static JsonObject SubmitAction(string title, string questionId, string action) => new()

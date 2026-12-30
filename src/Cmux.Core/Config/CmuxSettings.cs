@@ -60,6 +60,12 @@ public class CmuxSettings
     public bool TeamsOnlyWhenInactive { get; set; } = true;
     /// <summary>A question that waits because cmux was focused is sent after this many seconds without input.</summary>
     public int TeamsQuestionIdleSeconds { get; set; } = 60;
+    /// <summary>
+    /// After an answer from Teams is typed into a pane, wait this many seconds for the pane to print a
+    /// new line; if it doesn't, the agent is probably still waiting and cmux sends a "still waiting"
+    /// card. 0 turns the follow-up off.
+    /// </summary>
+    public int TeamsFollowUpSeconds { get; set; } = 8;
     /// <summary>Only forward notifications that come from a coding agent.</summary>
     public bool TeamsOnlyAgentNotifications { get; set; } = false;
     /// <summary>Max one Teams message per pane per this many seconds (0 = no limit).</summary>

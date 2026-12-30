@@ -262,19 +262,20 @@ public static class Program
                 --title <text>      Notification title (default: "Terminal")
                 --body <text>       Notification body
                 --subtitle <text>   Notification subtitle
-                --options <a,b,c>   Answer buttons on the Teams card (each types its label + Enter)
-                --menu <a,b,c>      Numbered menu buttons "1) a", "2) b" (each presses its digit key)
+                --options <a,b,c>   Expected answers, shown as a hint on the Teams card
+                --menu <a,b,c>      Numbered menu "1) a  2) b", shown as a hint on the Teams card
 
               ask                   Ask a question that can be answered from Teams
                 --title <text>      Question title (e.g. the agent name)
                 --body <text>       The question
-                --options <a,b,c>   Answer buttons: each types its label, then Enter
-                                    (free-text prompts, e.g. Read-Host)
-                --menu <a,b,c>      Numbered menu: buttons "1) a", "2) b", ... press the digit
-                                    key only, no Enter (Claude Code / Codex permission menus)
-                                    Neither: key buttons 1, 2, 3, y, n, Enter, Esc.
-                                    Every card also has a text box: Send types it + Enter;
-                                    Send with an empty box presses Enter alone.
+                --options <a,b,c>   Expected answers, shown as a hint: "Reply with one of: a · b"
+                --menu <a,b,c>      Numbered menu, shown as a hint: "Reply with the number:
+                                    1) a  2) b" (the digit selects in Claude Code / Codex
+                                    menus; the Enter after it is harmless)
+                                    The card has a text box and one Send button: Send types
+                                    the text + Enter; an empty box presses Enter alone.
+                                    If the agent is still waiting afterwards, cmux sends a
+                                    new card automatically.
 
               workspace             Manage workspaces
                 list                List all workspaces

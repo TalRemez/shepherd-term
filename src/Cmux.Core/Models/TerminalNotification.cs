@@ -22,14 +22,15 @@ public record TerminalNotification
     public NotificationSource Source { get; init; }
 
     /// <summary>
-    /// Explicit answers (<c>--options "a,b,c"</c>): each Teams button types its label, then Enter.
-    /// Null = default key buttons (unless <see cref="Menu"/> is set).
+    /// Expected answers (<c>--options "a,b,c"</c>): listed on the Teams card as a hint ("Reply with
+    /// one of: a · b · c"). Cards have no answer buttons; the user types into the text box.
     /// </summary>
     public IReadOnlyList<string>? Options { get; init; }
 
     /// <summary>
-    /// Numbered menu (<c>--menu "a,b,c"</c>): buttons "1) a", "2) b", … press the digit key only
-    /// (agent permission menus select on the digit). Takes precedence over <see cref="Options"/>.
+    /// Numbered menu (<c>--menu "a,b,c"</c>): listed on the Teams card as "Reply with the number:
+    /// 1) a  2) b …" (the digit selects in agent menus; the trailing Enter is harmless).
+    /// Takes precedence over <see cref="Options"/>.
     /// </summary>
     public IReadOnlyList<string>? Menu { get; init; }
 

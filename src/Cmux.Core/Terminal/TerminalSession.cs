@@ -294,6 +294,8 @@ public sealed class TerminalSession : IDisposable
 
         ParseLocked(data);
 
+        // Same as the ConPTY read loop, so raw-output watchers (Teams follow-ups) see daemon output too.
+        RawOutputReceived?.Invoke(data);
         OutputReceived?.Invoke();
         Redraw?.Invoke();
     }

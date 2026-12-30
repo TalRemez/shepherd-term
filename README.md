@@ -117,8 +117,8 @@ The CLI talks to the running app over a named pipe (`\\.\pipe\cmux`).
 
 ```powershell
 cmux notify --title "Claude Code" --body "Waiting for input"
-cmux ask --title "Claude Code" --body "Deploy now?" --options "Yes,No"   # answerable from Teams: types "Yes" + Enter
-cmux ask --title "Claude Code" --body "Allow edit?" --menu "Yes,Yes always,No"   # presses 1 / 2 / 3
+cmux ask --title "Claude Code" --body "Deploy now?" --options "Yes,No"   # answerable from Teams; card hint: "Reply with one of: Yes · No"
+cmux ask --title "Claude Code" --body "Allow edit?" --menu "Yes,Yes always,No"   # card hint: "Reply with the number: 1) Yes  2) Yes always  3) No"
 cmux workspace list
 cmux workspace create --name "My Project"
 cmux workspace select --index 0
@@ -159,7 +159,7 @@ Add hooks to `~/.claude/settings.json` so Claude Code pings you when it's waitin
 }
 ```
 
-Hooks run inside the pane's shell, so `CMUX_PANE_ID` ties them to the right pane and, with Teams set up, you can answer from Teams. Claude Code's permission prompt is a numbered menu, so a question for it should press the digit:
+Hooks run inside the pane's shell, so `CMUX_PANE_ID` ties them to the right pane and, with Teams set up, you can answer from Teams. Claude Code's permission prompt is a numbered menu, so list its choices with `--menu`; you reply with the digit:
 
 ```json
 "Notification": [
@@ -173,7 +173,7 @@ Any other tool works the same way: call `cmux notify` / `cmux ask` from its hook
 
 ## Microsoft Teams notifications
 
-cmux can send notifications to you in Teams, and you can **answer agents from Teams**, for example from your phone. When an agent asks something, the Teams card has a text box with **Send (types + Enter)** and a row of buttons (see [Card buttons](#card-buttons)). Your answer is typed into the pane that asked, and only that pane.
+cmux can send notifications to you in Teams, and you can **answer agents from Teams**, for example from your phone. When an agent asks something, the Teams card has a text box and one **Send** button (see [Answering a card](#answering-a-card)). Your answer is typed into the pane that asked, and only that pane.
 
 Only standard Power Automate connectors are used (Teams, OneDrive for Business): no premium licence, no Azure app registration and no IT approval.
 
@@ -186,7 +186,7 @@ Only standard Power Automate connectors are used (Teams, OneDrive for Business):
    CMUX_TEAMS_WEBHOOK_URL=https://<env>.environment.api.powerplatform.com:443/powerautomate/automations/direct/.../invoke?api-version=1&sp=...&sv=1.0&sig=...
    ```
 
-3. **Test round trip.** Tick **Send notifications to Teams**, **Save**, click **Test round trip**, then tap any button on the card in Teams. cmux shows **✅ Round trip works (answered from Teams in N s)**. In File Explorer, right-click your `OneDrive - <company>\cmux` folder → **OneDrive → Always keep on this device**, so answers reach cmux within seconds.
+3. **Test round trip.** Tick **Send notifications to Teams**, **Save**, click **Test round trip**, then tap **Send** on the card in Teams. cmux shows **✅ Round trip works (answered from Teams in N s)**. In File Explorer, right-click your `OneDrive - <company>\cmux` folder → **OneDrive → Always keep on this device**, so answers reach cmux within seconds.
 
 Details, troubleshooting and how to export the flow for others: [docs/teams-flow.md](docs/teams-flow.md).
 
@@ -198,26 +198,29 @@ The **Away** pill in the title bar (or `Ctrl+Shift+Y`, or *Toggle away from cmux
 
 ### On your phone
 
-- Cards arrive in your Teams chat with **Workflows** (the Flow bot), on desktop and in the Teams mobile app; the buttons and the text box work in both.
+- Cards arrive in your Teams chat with **Workflows** (the Flow bot), on desktop and in the Teams mobile app; the text box and **Send** work in both.
 - Teams only pushes to your phone while you're inactive on the PC. To get pushes at your desk, turn on **Away**, lock the PC (`Win+L`), or in Teams mobile → **Settings → Notifications** turn off the option that blocks phone notifications while you're active on desktop (the wording varies).
-- Once answered, a card is replaced by **✅ Sent to cmux** and can't be used again.
+- Once answered, a card is replaced by **✅ Sent to cmux** and can't be used again. If the agent is still waiting after your answer, cmux sends a new card automatically.
 
-### Card buttons
+### Answering a card
 
-| Card | Buttons | What a tap does |
+Every question card has the question, a text box (*Type your answer…*) and one **Send** button. Send types your text into the pane, then presses Enter. **Send with an empty box presses Enter alone** (accept the default / submit what's already typed). There are no other buttons: one-key buttons without Enter left agents waiting.
+
+| Card | Shows | You reply |
 |---|---|---|
-| Every card | text box + **Send (types + Enter)** | types the text, then Enter. **Send with an empty box presses Enter alone** (accept the default / submit what's already typed) |
-| default (no `--options` / `--menu`) | **⌨ 1**, **⌨ 2**, **⌨ 3**, **⌨ y**, **⌨ n**, **⏎ Enter**, **Esc** | presses that one key, **no Enter** |
-| `--options "a,b,c"` | **a**, **b**, **c** | types the label, then Enter. For free-text prompts (`Read-Host`, `input()`) |
-| `--menu "Yes,Yes always,No"` | **1) Yes**, **2) Yes always**, **3) No** | presses the digit only, no Enter. For numbered menus that select on the digit (Claude Code / Codex permission prompts) |
+| default | the question | any text (`Read-Host`, `input()`, a chat agent) |
+| `--options "a,b,c"` | *Reply with one of: a · b · c* | one of the answers |
+| `--menu "Yes,Yes always,No"` | *Reply with the number: 1) Yes  2) Yes always  3) No* | the digit. Claude Code / Codex menus select on the digit; the Enter after it is harmless |
+
+If the pane prints no new line within **Still waiting after** seconds (default 8) of your answer being typed, the agent probably didn't accept it, so cmux sends a new card *"<pane> is still waiting"* with the same question and what was typed. At most 3 per question; none if you typed into the pane at the PC or closed it.
 
 ### What becomes a question
 
 - With **Two-way replies** on (the default), every notification raised from a pane becomes an answerable card. That covers OSC 9/99/777 output and `cmux notify` run inside a cmux pane. cmux sets `CMUX_PANE_ID`, `CMUX_SURFACE_ID` and `CMUX_WORKSPACE_ID` in every shell it starts, so a Claude Code hook knows its pane. Other notifications are plain cards.
-- `cmux ask --title T --body B [--options "a,b,c" | --menu "a,b,c"]` is always a question, even with two-way replies off. `--options` / `--menu` (also on `cmux notify`) replace the default key buttons, see [Card buttons](#card-buttons).
+- `cmux ask --title T --body B [--options "a,b,c" | --menu "a,b,c"]` is always a question, even with two-way replies off. `--options` / `--menu` (also on `cmux notify`) list the expected answers on the card, see [Answering a card](#answering-a-card).
 - Each question is its own card. Several agents, and several questions from one pane, can be open at once. An older card still works after the pane asked again, as long as it hasn't been answered or expired.
 
-Other settings: **Only when cmux isn't focused** (default on: plain notifications raised while cmux is focused are skipped; questions wait instead and are sent when the cmux window loses focus or is minimized, or after **Idle before sending** seconds without keyboard/mouse input on the PC, default 60. Typing into the pane first cancels its waiting questions, since you answered locally; the status bar shows *Teams ⇄ (2 waiting)* meanwhile; **Away** overrides it), **Only agent notifications**, **Min interval** (bursts of plain notifications from one pane are collapsed; questions are never rate limited), **Include working directory**, **Answers folder** (default `%OneDriveCommercial%\cmux\answers`, else `%OneDrive%\cmux\answers`), **Question lifetime** (default 24 h) and **Recipient** (your Teams sign-in; empty = your Windows sign-in). After an answer is delivered, the status bar briefly shows *Answered from Teams → pane*.
+Other settings: **Only when cmux isn't focused** (default on: plain notifications raised while cmux is focused are skipped; questions wait instead and are sent when the cmux window loses focus or is minimized, or after **Idle before sending** seconds without keyboard/mouse input on the PC, default 60. Typing into the pane first cancels its waiting questions, since you answered locally; the status bar shows *Teams ⇄ (2 waiting)* meanwhile; **Away** overrides it), **Only agent notifications**, **Min interval** (bursts of plain notifications from one pane are collapsed; questions are never rate limited), **Include working directory**, **Answers folder** (default `%OneDriveCommercial%\cmux\answers`, else `%OneDrive%\cmux\answers`), **Question lifetime** (default 24 h), **Still waiting after** (default 8 s, 0 = no follow-up cards) and **Recipient** (your Teams sign-in; empty = your Windows sign-in). After an answer is delivered, the status bar briefly shows *Answered from Teams → pane*.
 
 ### Security model
 

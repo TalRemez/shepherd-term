@@ -35,6 +35,29 @@ public sealed class TeamsPaneHost : ITeamsPaneHost
         return true;
     });
 
+    /// <summary>
+    /// Subscribes to the pane's raw output (local ConPTY and daemon-fed sessions alike). The handler
+    /// runs on the read thread outside the buffer lock; unsubscribing needs no UI hop.
+    /// </summary>
+    public IDisposable? WatchOutput(TeamsPaneRef pane, Action<byte[]> onOutput)
+    {
+        var session = OnUi(() => Resolve(pane).Session);
+        if (session == null)
+            return null;
+        void Handler(byte[] data)
+        {
+            try { onOutput(data); } catch { }
+        }
+        session.RawOutputReceived += Handler;
+        return new Unsubscribe(() => session.RawOutputReceived -= Handler);
+    }
+
+    private sealed class Unsubscribe(Action action) : IDisposable
+    {
+        private Action? _action = action;
+        public void Dispose() => Interlocked.Exchange(ref _action, null)?.Invoke();
+    }
+
     private (WorkspaceViewModel? Workspace, SurfaceViewModel? Surface, TerminalSession? Session) Resolve(TeamsPaneRef pane)
     {
         var workspace = _viewModel()?.Workspaces.FirstOrDefault(w => w.Workspace.Id == pane.WorkspaceId);

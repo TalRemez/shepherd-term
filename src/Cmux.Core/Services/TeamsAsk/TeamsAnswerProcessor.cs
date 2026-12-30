@@ -14,6 +14,13 @@ public interface ITeamsPaneHost
 
     /// <summary>Writes input bytes to the pane's session (as if typed). False if the pane is gone.</summary>
     bool Write(TeamsPaneRef pane, byte[] data);
+
+    /// <summary>
+    /// Calls <paramref name="onOutput"/> with the pane's raw output until the result is disposed
+    /// (null if the pane is gone or can't be watched). The callback runs on the session's read
+    /// thread, outside the buffer lock: keep it cheap.
+    /// </summary>
+    IDisposable? WatchOutput(TeamsPaneRef pane, Action<byte[]> onOutput) => null;
 }
 
 public sealed record TeamsAnswerDecision(bool Delivered, string Reason, TeamsQuestion? Question = null, string? Action = null)
@@ -69,6 +76,9 @@ public sealed class TeamsAnswerProcessor
 
     /// <summary>Raised (on a background thread) after a delivery.</summary>
     public event Action<TeamsAnsweredEvent>? Answered;
+
+    /// <summary>Watches a pane after delivery and sends a "still waiting" card if it doesn't move on.</summary>
+    public TeamsFollowUpService? FollowUps { get; set; }
 
     /// <summary>Handles one answer file.</summary>
     public async Task<TeamsAnswerDecision> HandleAsync(TeamsAnswerFile file, CancellationToken cancellationToken = default)
@@ -157,29 +167,38 @@ public sealed class TeamsAnswerProcessor
         var described = action.Describe();
         if (!question.IsTest)
         {
-            if (action.Kind == TeamsAnswerActionKind.Key)
+            // Watch before typing, so no output produced in response to the answer is missed.
+            var watch = FollowUps?.BeginWatch(question);
+            if (!await TypeAsync(question, action, text, options, ct).ConfigureAwait(false))
             {
-                if (!_host.Write(question.Pane, TeamsAnswerKeys.KeyBytes(action.KeyName)))
-                    return (Reject("write failed (pane gone)", question, described), responderCheck);
+                watch?.Dispose();
+                return (Reject("write failed (pane gone)", question, described), responderCheck);
             }
-            else
-            {
-                if (text.Length > 0)
-                {
-                    if (!_host.Write(question.Pane, Encoding.UTF8.GetBytes(text)))
-                        return (Reject("write failed (pane gone)", question, described), responderCheck);
-                    // Separate Enter: TUIs (Claude Code, Codex) treat text+CR in one chunk as a paste.
-                    await _delay(options.EnterDelay, ct).ConfigureAwait(false);
-                }
-                if (!_host.Write(question.Pane, TeamsAnswerKeys.KeyBytes("enter")))
-                    return (Reject("write failed (pane gone)", question, described), responderCheck);
-            }
+            // What the follow-up card quotes back: the typed text, else the key name.
+            var summary = action.Kind == TeamsAnswerActionKind.Key ? action.KeyName
+                : text.Length > 0 ? text : "Enter";
+            FollowUps?.Delivered(watch, summary);
         }
 
         var label = question.IsTest ? "round-trip test" : PaneLabel(info?.WorkspaceName ?? question.WorkspaceName, info?.PaneTitle ?? question.PaneTitle);
         var evt = new TeamsAnsweredEvent(question, described, label, _utcNow() - question.CreatedAt);
         try { Answered?.Invoke(evt); } catch { }
         return (new TeamsAnswerDecision(true, question.IsTest ? "round-trip test answered" : "delivered", question, described), responderCheck);
+    }
+
+    /// <summary>Types the answer: a whitelisted key, or text then a separate Enter (empty text = Enter alone).</summary>
+    private async Task<bool> TypeAsync(TeamsQuestion question, TeamsAnswerAction action, string text, TeamsAskOptions options, CancellationToken ct)
+    {
+        if (action.Kind == TeamsAnswerActionKind.Key)
+            return _host.Write(question.Pane, TeamsAnswerKeys.KeyBytes(action.KeyName));
+        if (text.Length > 0)
+        {
+            if (!_host.Write(question.Pane, Encoding.UTF8.GetBytes(text)))
+                return false;
+            // Separate Enter: TUIs (Claude Code, Codex) treat text+CR in one chunk as a paste.
+            await _delay(options.EnterDelay, ct).ConfigureAwait(false);
+        }
+        return _host.Write(question.Pane, TeamsAnswerKeys.KeyBytes("enter"));
     }
 
     /// <summary>"Backend • Agent pane" (or whichever part is known).</summary>

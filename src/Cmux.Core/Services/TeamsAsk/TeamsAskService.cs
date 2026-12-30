@@ -1,3 +1,5 @@
+using Cmux.Core.Models;
+
 namespace Cmux.Core.Services;
 
 /// <summary>
@@ -20,18 +22,22 @@ public sealed class TeamsAskService : IDisposable
         string? statePath,
         string? logPath,
         Func<DateTimeOffset>? utcNow = null,
-        Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        Func<TimeSpan, CancellationToken, Task>? followUpDelay = null)
     {
         _options = options;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         Store = new TeamsQuestionStore(statePath, _utcNow);
         Log = new TeamsAskLog(logPath, _utcNow);
-        Processor = new TeamsAnswerProcessor(Store, host, options, Log, _utcNow, delay);
+        FollowUps = new TeamsFollowUpService(host, options, Log, followUpDelay);
+        Processor = new TeamsAnswerProcessor(Store, host, options, Log, _utcNow, delay) { FollowUps = FollowUps };
     }
 
     public TeamsQuestionStore Store { get; }
     public TeamsAskLog Log { get; }
     public TeamsAnswerProcessor Processor { get; }
+    /// <summary>"Still waiting" cards after an answer didn't get the agent moving.</summary>
+    public TeamsFollowUpService FollowUps { get; }
 
     /// <summary>Folder being watched, or null when stopped.</summary>
     public string? WatchedFolder
@@ -106,6 +112,23 @@ public sealed class TeamsAskService : IDisposable
         var question = Store.Issue(pane, workspaceName, paneTitle, options.QuestionLifetime);
         Log.Write($"ISSUED q={question.Id[..6]}… pane={pane.PaneId}");
         return question;
+    }
+
+    /// <summary>
+    /// The question provider for Teams dispatch: issues a question for a pane notification and
+    /// remembers what was asked (for "still waiting" follow-ups). Null for pane-less notifications.
+    /// </summary>
+    public string? IssueQuestionFor(TerminalNotification notification, TeamsNotificationContext context)
+    {
+        if (string.IsNullOrEmpty(notification.PaneId))
+            return null;
+        var question = IssueQuestion(
+            new TeamsPaneRef(notification.WorkspaceId, notification.SurfaceId, notification.PaneId),
+            context.WorkspaceName,
+            context.PaneTitle);
+        if (question != null)
+            FollowUps.Remember(question.Id, notification);
+        return question?.Id;
     }
 
     /// <summary>A pane-less question for Settings → "Test round trip" (answering it types nothing).</summary>
