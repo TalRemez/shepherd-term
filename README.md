@@ -2,7 +2,7 @@
 
 A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF + ConPTY, and designed for working alongside AI coding agents (Claude Code, Codex, …): workspaces, tabs, split panes, sessions that survive restarts, and notifications when an agent needs you, including in **Microsoft Teams**.
 
-> This repository is a fork of [mkurman/cmux-windows](https://github.com/mkurman/cmux-windows). `main` mirrors upstream; the `fixes` branch carries the fixes and additions described below (terminal emulation fixes, Unicode/Nerd Font support, a large test suite, Teams notifications). Pull requests go against `fixes`.
+> This repository is a fork of [mkurman/cmux-windows](https://github.com/mkurman/cmux-windows) with many fixes and additions (terminal emulation fixes, Unicode/Nerd Font support, a large test suite, Teams notifications). `main` is the current version; `upstream-main` mirrors the original project.
 
 > 🤖 **Are you an AI agent?** Read [`AGENTS.md`](AGENTS.md) instead. It has the architecture map, exact commands, and the rules for working in this repo.
 
@@ -54,7 +54,6 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 ```powershell
 git clone https://github.com/TalRemez/cmux_windows.git
 cd cmux_windows
-git checkout fixes
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Launch
 ```
 
@@ -335,10 +334,10 @@ dotnet publish src/Cmux.Daemon/Cmux.Daemon.csproj -c Release -r win-x64 --self-c
 
 ### Contributing
 
-- Branch from `fixes`; keep `main` as a clean mirror of upstream.
+- Branch from `main` for changes; `upstream-main` is a clean mirror of the original project.
 - Add or update tests with every fix. A bug you can't fix yet gets a test tagged `[Trait("Status", "KnownBug")]` with a one-line comment.
 - Keep `dotnet build` warning-free and both test projects green.
-- Sync upstream: `git fetch upstream && git checkout main && git merge upstream/main && git push origin main`, then merge `main` into `fixes`.
+- Sync the original project: `git fetch upstream && git checkout upstream-main && git merge --ff-only upstream/main && git push origin upstream-main`, then `git checkout main && git merge upstream-main`.
 
 ---
 
