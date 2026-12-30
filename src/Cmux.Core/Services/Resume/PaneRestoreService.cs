@@ -43,6 +43,9 @@ public sealed class PaneRestoreService
     public RestoreLog Log => _log;
     public PaneAgentTracker Tracker => _tracker;
 
+    /// <summary>Resume mode was prepared for a pane (pane id, agent). Raised on the restore task's thread.</summary>
+    public event Action<string, AgentSessionInfo>? ResumePrepared;
+
     /// <summary>The decision for one pane (pure).</summary>
     public static PaneRestoreOutcome Decide(bool restoredFromLayout, bool shellStillRunning, AgentSessionInfo? agent)
     {
@@ -127,6 +130,7 @@ public sealed class PaneRestoreService
                 _tracker.Seed(pane.PaneId, agent, sticky: true);
                 _log.ResumePrepared(pane.PaneId, agent!.Agent, ResumeCommandBuilder.SafeSessionId(agent.SessionId),
                     ResumeCommandBuilder.WantsSkipPermissions(agent, options.SkipPermissions), options.PreTypeCommands);
+                try { ResumePrepared?.Invoke(pane.PaneId, agent); } catch (Exception ex) { _log.Error(pane.PaneId, "resume event", ex); }
             }
             else
             {

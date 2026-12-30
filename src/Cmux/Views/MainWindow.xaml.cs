@@ -171,6 +171,7 @@ public partial class MainWindow : Window
         UpdateWindowClip();
         Cmux.Services.TeamsNotificationBridge.AttachWindow(this);
         Cmux.Services.PaneActivityHub.AttachWindow(this);
+        InitAgentDashboard();
         // "Turn off Away when I return": any key or click in cmux (except on the Away pill itself).
         PreviewKeyDown += (_, _) => ViewModel.TeamsAway.UserReturned();
         PreviewMouseDown += (_, e) =>
@@ -437,6 +438,10 @@ public partial class MainWindow : Window
                     return;
                 case Key.A: // Toggle agent chat
                     ToggleAgentChat();
+                    e.Handled = true;
+                    return;
+                case Key.G: // Agent dashboard (Ctrl+Shift+G)
+                    ToggleAgentDashboard();
                     e.Handled = true;
                     return;
                 case Key.Y: // Away from cmux (Ctrl+Shift+Y)
@@ -1138,6 +1143,7 @@ public partial class MainWindow : Window
             new() { Id = "layout-3col", Label = "Layout: 3 Columns", Icon = "\uE745", Category = "Layout", Execute = () => ApplyLayout(3, 1) },
             new() { Id = "layout-grid", Label = "Layout: Grid 2x2", Icon = "\uF0E2", Category = "Layout", Execute = () => ApplyLayout(2, 2) },
             new() { Id = "layout-main-stack", Label = "Layout: Main + Stack", Icon = "\uE745", Category = "Layout", Execute = () => ApplyMainStackLayout() },
+            .. AgentDashboardPaletteItems(),
         ];
     }
 

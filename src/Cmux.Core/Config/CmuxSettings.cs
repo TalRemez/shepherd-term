@@ -6,7 +6,7 @@ namespace Cmux.Core.Config;
 /// Application-wide settings with sensible defaults.
 /// Serialized to/from settings.json via <see cref="SettingsService"/>.
 /// </summary>
-public class CmuxSettings
+public partial class CmuxSettings
 {
     // ── Appearance ──────────────────────────────────────────────
 

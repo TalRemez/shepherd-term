@@ -190,6 +190,7 @@ public class SplitPaneContainer : ContentControl
         terminal.SearchRequested += () => SearchRequested?.Invoke();
         terminal.UserInputWritten += () =>
         {
+            Cmux.Services.AgentDashboardHub.OnLocalInput(paneId); // before the status hub clears "needs you"
             Cmux.Services.TeamsNotificationBridge.OnLocalInput(paneId);
             Cmux.Services.PaneActivityHub.OnLocalInput(paneId);
         };
@@ -236,6 +237,7 @@ public class SplitPaneContainer : ContentControl
         var resetPaneName = new MenuItem { Header = "Reset Pane Name" };
         resetPaneName.Click += (_, _) => _surface?.SetPaneCustomName(paneId, string.Empty);
         headerMenu.Items.Add(resetPaneName);
+        headerMenu.Items.Add(Cmux.Services.AgentDashboardHub.CreateTimelineMenuItem(paneId));
 
         header.ContextMenu = headerMenu;
 
