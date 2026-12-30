@@ -22,7 +22,14 @@ public class OscLiveProbe(ITestOutputHelper output)
         var cmd = Environment.GetEnvironmentVariable("CMUX_REPRO_CMD");
         if (string.IsNullOrEmpty(cmd)) return;
         local.Start(cmd);
-        Thread.Sleep(8000);
+        // PowerShell start-up time varies a lot; wait for the notifications instead of a fixed sleep.
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < deadline)
+        {
+            lock (got) if (got.Count(g => g.StartsWith("local: ")) >= 2) break;
+            Thread.Sleep(200);
+        }
+        Thread.Sleep(500);
 
         // Same bytes fed into a daemon-style mirror session (FeedOutput path).
         using var mirror = new TerminalSession("probe-mirror", 100, 20);
