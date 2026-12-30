@@ -11,10 +11,16 @@
     must stop it or the old code keeps running. If cmux is running from the install
     directory the script stops unless you pass -Force, which closes it and its shells.
 
+    -ClaudeHooks then connects Claude Code to cmux (cmux integrate claude --bell): five async
+    "cmux hook" entries in ~/.claude/settings.json (backed up first; only cmux's entries are
+    touched) and the terminal bell for "needs you". Run it again any time; it is idempotent.
+
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Force -Launch
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -ClaudeHooks
 #>
 [CmdletBinding()]
 param(
@@ -25,7 +31,9 @@ param(
     [switch]$Force,
     [switch]$NoPath,
     [switch]$NoShortcut,
-    [switch]$Launch
+    [switch]$Launch,
+    # Connect Claude Code: run `cmux integrate claude --bell` from the install folder.
+    [switch]$ClaudeHooks
 )
 
 $ErrorActionPreference = 'Stop'
@@ -84,6 +92,15 @@ if (-not $NoShortcut) {
     $shortcut.WorkingDirectory = $env:USERPROFILE
     $shortcut.Save()
     Write-Host 'Start Menu shortcut: cmux'
+}
+
+$cmuxExe = Join-Path $InstallDir 'cmux.exe'
+if ($ClaudeHooks) {
+    # The installed cmux.exe writes its own path into the hooks, so they survive the next rebuild.
+    & $cmuxExe integrate claude --bell
+    if ($LASTEXITCODE -ne 0) { Write-Warning "cmux integrate claude failed (exit $LASTEXITCODE); cmux itself is installed." }
+} else {
+    Write-Host 'To connect Claude Code (status colors, attention, resume): cmux integrate claude --bell'
 }
 
 if ($Launch) {

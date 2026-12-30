@@ -12,6 +12,8 @@ namespace Cmux.Cli;
 ///   cmux ask --title "Title" --body "Question" [--options "a,b,c" | --menu "a,b,c"]
 ///   cmux state working|idle|needs-input|clear
 ///   cmux hook [--agent claude|codex] [--state working|idle|needs-input|clear]   (payload JSON on stdin)
+///   cmux integrate claude [--bell|--no-bell] [--remove] [--status]   (standalone; no running cmux needed)
+///   cmux integrate codex [--remove] [--status]
 ///   cmux workspace list
 ///   cmux workspace create --name "My Workspace"
 ///   cmux workspace select --index 0
@@ -58,6 +60,7 @@ public static class Program
                 "ask" => await HandleNotify(args[1..], ask: true),
                 "state" => await HandleState(args[1..]),
                 "hook" => await HandleHook(args[1..]),
+                "integrate" => IntegrateCommand.Run(args[1..], Console.Out, Console.Error),
                 "workspace" => await HandleWorkspace(args[1..]),
                 "surface" => await HandleSurface(args[1..]),
                 "split" => await HandleSplit(args[1..]),
@@ -410,6 +413,17 @@ public static class Program
                                     Silent, always exits 0.
                 --agent <name>      claude (default) or codex
                 --state <s>         State to report when the payload has no known event
+
+              integrate claude      Connect Claude Code to cmux (no running cmux needed): adds
+                                    5 async "cmux hook" entries to ~/.claude/settings.json
+                                    (backup first; only cmux's entries are touched)
+                --bell              Also make Claude Code ring the terminal bell when it needs
+                                    you (the previous setting is remembered)
+                --no-bell           Put the previous notification setting back
+                --remove            Remove cmux's hooks
+                --status            Show what's installed
+              integrate codex       Same for Codex: notify = [cmux.exe, hook, ...] in
+                                    ~/.codex/config.toml (--remove, --status)
 
               workspace             Manage workspaces
                 list                List all workspaces

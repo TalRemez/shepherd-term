@@ -150,6 +150,15 @@ public sealed class AgentHookHandler(
     /// <summary>Raises the cmux notification for a Notification hook (the app adds it to NotificationService).</summary>
     public Action<AgentHookNotification>? Notify { get; set; }
 
+    /// <summary>
+    /// Attention source "hooks" (Settings): false = state reports and the hook's notification are
+    /// ignored. The agent session record (resume after restart) is still kept. Null = on.
+    /// </summary>
+    public Func<bool>? ReportsEnabled { get; set; }
+
+    /// <summary>Does a Notification hook also create a cmux notification (panel, badge, Teams)? Null = on.</summary>
+    public Func<bool>? NotificationsEnabled { get; set; }
+
     public string Handle(IReadOnlyDictionary<string, string> args)
     {
         var paneId = args.GetValueOrDefault("paneId")?.Trim();
@@ -177,6 +186,9 @@ public sealed class AgentHookHandler(
             });
         }
 
+        if (ReportsEnabled?.Invoke() == false)
+            return JsonSerializer.Serialize(new { ok = true, paneId, state = (string?)null, ignored = "hooks off" });
+
         string? reported = null;
         if (args.TryGetValue("state", out var stateText) && PaneActivityTracker.TryParseReport(stateText, out var state))
         {
@@ -184,7 +196,7 @@ public sealed class AgentHookHandler(
             reported = PaneActivityTracker.ReportName(state);
         }
 
-        if (AgentHook.IsNotification(eventName))
+        if (AgentHook.IsNotification(eventName) && NotificationsEnabled?.Invoke() != false)
         {
             var title = args.GetValueOrDefault("title") ?? AgentTitle(agent);
             var body = args.GetValueOrDefault("message") ?? $"{AgentTitle(agent)} needs your input";

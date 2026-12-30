@@ -16,7 +16,7 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [The `cmux` CLI](#the-cmux-cli)
 - [Notifications from AI agents](#notifications-from-ai-agents)
-- [Agent status colors](#agent-status-colors)
+- [Agent status colors](#agent-status-colors) (and [Agent attention](#agent-attention))
 - [Microsoft Teams notifications](#microsoft-teams-notifications)
 - [Restart & resume](#restart--resume)
 - [Highlighting](#highlighting)
@@ -69,7 +69,17 @@ The script:
 3. adds that folder to your user `PATH` (open a new terminal to use `cmux`);
 4. creates a **cmux** Start Menu shortcut.
 
-Options: `-InstallDir <path>`, `-Configuration Debug`, `-NoPath`, `-NoShortcut`, `-Launch`, `-Force` (see below).
+Options: `-InstallDir <path>`, `-Configuration Debug`, `-NoPath`, `-NoShortcut`, `-Launch`, `-Force` (see below), `-ClaudeHooks` (next step).
+
+### Connect Claude Code (recommended)
+
+If you use Claude Code, connect it once so cmux knows exactly when Claude works, waits or needs you, and can resume the right session after a restart:
+
+```powershell
+cmux integrate claude --bell
+```
+
+or add `-ClaudeHooks` to the install command, or use **Settings → Notifications → Claude Code integration → Install**. It adds five async `cmux hook` entries to `~/.claude/settings.json` (a backup is made first, only cmux's entries are touched, running it again changes nothing) and, with `--bell`, asks Claude Code to ring the terminal bell when it needs you. Details: [Claude Code](#claude-code). Codex: `cmux integrate codex`.
 
 ### Updating
 
@@ -126,6 +136,8 @@ cmux ask --title "Claude Code" --body "Deploy now?" --options "Yes,No"   # answe
 cmux ask --title "Claude Code" --body "Allow edit?" --menu "Yes,Yes always,No"   # card hint: "Reply with the number: 1) Yes  2) Yes always  3) No"
 cmux state needs-input                     # this pane's agent status: working | idle | needs-input | clear
 cmux hook --agent claude < payload.json    # for agent hooks: event -> status, records the session id (silent)
+cmux integrate claude --bell               # connect Claude Code (hooks + bell); --status, --remove, --no-bell
+cmux integrate codex                       # connect Codex (notify in ~/.codex/config.toml); --status, --remove
 cmux workspace list
 cmux workspace create --name "My Project"
 cmux workspace select --index 0
@@ -136,7 +148,7 @@ cmux status
 cmux --help
 ```
 
-If you see *"cmux is not running?"*, start the app first.
+If you see *"cmux is not running?"*, start the app first. (`cmux integrate` doesn't need the app.)
 
 ---
 
@@ -151,24 +163,30 @@ Inside a cmux pane, `cmux notify`/`cmux ask` are attributed to that pane (cmux s
 
 ### Claude Code
 
-Add one hook command for all events to `~/.claude/settings.json`. `cmux hook` reads the event Claude Code passes on stdin, colors the pane (see [Agent status colors](#agent-status-colors)), raises a notification when Claude needs you, and remembers which Claude session runs in the pane:
+Run `cmux integrate claude --bell` once (or **Settings → Notifications → Claude Code integration → Install**, or `scripts\install.ps1 -ClaudeHooks`). It adds one hook command for five events to `~/.claude/settings.json` (or `%CLAUDE_CONFIG_DIR%\settings.json`), with the path of the installed `cmux.exe`:
 
 ```json
 {
+  "preferredNotifChannel": "terminal_bell",
   "hooks": {
-    "SessionStart":     [ { "hooks": [ { "type": "command", "command": "cmux hook --agent claude" } ] } ],
-    "UserPromptSubmit": [ { "hooks": [ { "type": "command", "command": "cmux hook --agent claude" } ] } ],
-    "PreToolUse":       [ { "matcher": "*", "hooks": [ { "type": "command", "command": "cmux hook --agent claude" } ] } ],
-    "PostToolUse":      [ { "matcher": "*", "hooks": [ { "type": "command", "command": "cmux hook --agent claude" } ] } ],
-    "Notification":     [ { "hooks": [ { "type": "command", "command": "cmux hook --agent claude" } ] } ],
-    "Stop":             [ { "hooks": [ { "type": "command", "command": "cmux hook --agent claude" } ] } ],
-    "SubagentStop":     [ { "hooks": [ { "type": "command", "command": "cmux hook --agent claude" } ] } ],
-    "SessionEnd":       [ { "hooks": [ { "type": "command", "command": "cmux hook --agent claude" } ] } ]
+    "SessionStart":     [ { "hooks": [ { "type": "command", "command": "\"C:/Users/you/AppData/Local/Programs/cmux/cmux.exe\" hook --agent claude", "async": true, "timeout": 10 } ] } ],
+    "UserPromptSubmit": [ { "hooks": [ { "type": "command", "command": "\"C:/Users/you/AppData/Local/Programs/cmux/cmux.exe\" hook --agent claude", "async": true, "timeout": 10 } ] } ],
+    "Notification":     [ { "hooks": [ { "type": "command", "command": "\"C:/Users/you/AppData/Local/Programs/cmux/cmux.exe\" hook --agent claude", "async": true, "timeout": 10 } ] } ],
+    "Stop":             [ { "hooks": [ { "type": "command", "command": "\"C:/Users/you/AppData/Local/Programs/cmux/cmux.exe\" hook --agent claude", "async": true, "timeout": 10 } ] } ],
+    "SessionEnd":       [ { "hooks": [ { "type": "command", "command": "\"C:/Users/you/AppData/Local/Programs/cmux/cmux.exe\" hook --agent claude", "async": true, "timeout": 10 } ] } ]
   }
 }
 ```
 
-`cmux hook` is silent (prints nothing), takes a few milliseconds, and always exits 0, also when cmux isn't running or the hook runs outside cmux, so it never gets in Claude's way. It never stores or forwards the prompt, tool input or transcript: only the event name, the session id, the working directory and, for `Notification`, the message Claude shows you.
+`cmux hook` reads the event Claude Code passes on stdin, colors the pane (see [Agent status colors](#agent-status-colors)), raises a notification when Claude needs you, and remembers which Claude session runs in the pane.
+
+- **Why async:** starting `cmux.exe` takes up to a second. A synchronous hook would make Claude wait that long on every event; with `"async": true` Claude carries on at once and the pane updates a moment later.
+- **Why only five events:** every hook is a new process. `PreToolUse` / `PostToolUse` would start one per tool call for little gain; the prompt (working), `Notification` (needs you), `Stop` (idle) and session start/end are what the status needs.
+- **The bell (`--bell`, the Settings checkbox):** sets `"preferredNotifChannel": "terminal_bell"`, so Claude Code rings the bell when it needs you; cmux turns a bell from a pane you're not looking at into "needs you" (see [Agent attention](#agent-attention)). The previous value is remembered in cmux's settings and put back by `--no-bell`, `--remove` or unticking the box.
+- **Safe edits:** the file is parsed as JSON (unknown keys and your other hooks, events and matchers stay as they are), backed up to `settings.json.cmux-bak-<timestamp>` before every write, and replaced atomically. A file that isn't valid JSON is refused, not touched. Comments and trailing commas are accepted when reading, but the file is written back as plain JSON (the backup keeps them). Installing twice changes nothing; **Remove** removes only commands containing `cmux.exe" hook` or `cmux hook`.
+- **Status:** `cmux integrate claude --status` or the Settings card says *Hooks installed ✓ (5 events, async)*, *Not installed*, *Installed, but pointing at a different cmux.exe* (an old install or a dev build: **Repair** / run it again), or *Custom hook found* (a hook command of yours mentions cmux; left alone).
+
+`cmux hook` is silent (prints nothing) and always exits 0, also when cmux isn't running or the hook runs outside cmux, so it never gets in Claude's way. It never stores or forwards the prompt, tool input or transcript: only the event name, the session id, the working directory and, for `Notification`, the message Claude shows you.
 
 Hooks run inside the pane's shell, so `CMUX_PANE_ID` ties them to the right pane and, with Teams set up, you can answer from Teams. Claude Code's permission prompt is a single-key numbered menu; to answer it from Teams with just the digit (no Enter), use `cmux ask --menu` for `Notification` instead of `cmux hook` (the pane still turns red, because `cmux ask` raises a question from it):
 
@@ -178,7 +196,7 @@ Hooks run inside the pane's shell, so `CMUX_PANE_ID` ties them to the right pane
 ]
 ```
 
-Any other tool works the same way: call `cmux notify` / `cmux ask` / `cmux state` from its hook or completion command (Codex: `notify = ["cmux", "hook", "--agent", "codex"]` in `~/.codex/config.toml`; the JSON it passes as an argument is read like stdin). **Agents and scripts with a single-key menu** (`[Console]::ReadKey`, `getch`, a TUI that selects on the digit) **should ask with `cmux ask --menu`**. Otherwise the Enter typed after the answer stays in the input buffer and answers the next prompt.
+Any other tool works the same way: call `cmux notify` / `cmux ask` / `cmux state` from its hook or completion command (Codex: `cmux integrate codex` writes `notify = ["<cmux.exe>", "hook", "--agent", "codex"]` into `~/.codex/config.toml`, unless another notify program is already set, which Codex allows only one of; the JSON Codex passes as an argument is read like stdin). **Agents and scripts with a single-key menu** (`[Console]::ReadKey`, `getch`, a TUI that selects on the digit) **should ask with `cmux ask --menu`**. Otherwise the Enter typed after the answer stays in the input buffer and answers the next prompt.
 
 ---
 
@@ -197,7 +215,25 @@ Colors are never the only cue: working has a spinner, needs-you has a **!** and 
 
 **Exact states come from hooks.** Without hooks cmux guesses from output, notifications and the agent process; with the [`cmux hook`](#claude-code) setup above it knows exactly (prompt or tool use = working, `Notification` = needs you, `Stop` = idle, `SessionEnd` = back to guessing). A hook report wins over the guesses until the next report or 10 minutes without output. From any script: `cmux state working|idle|needs-input|clear`.
 
-**Settings → Notifications → Agent status:** turn the colors, symbols, pulse, workspace flash, taskbar flash, bell-means-needs-you, tab dots and status-bar counts on or off (all on by default), set the "working" window, and pick the colors: *Default (blue / black / red)*, *Color-blind friendly (blue / grey / yellow)*, or your own three colors.
+**Settings → Notifications → Agent status:** turn the colors, symbols, tab dots and status-bar counts on or off (all on by default), set the "working" window, and pick the colors: *Default (blue / black / red)*, *Color-blind friendly (blue / grey / yellow)*, or your own three colors.
+
+### Agent attention
+
+**Settings → Notifications → Agent attention** decides what marks a pane "needs you" and what cmux does about it. Everything is on by default except where noted; a settings.json from an older cmux gets these defaults.
+
+Sources:
+
+| Option | Default | Notes |
+|---|---|---|
+| Notifications from panes (OSC 9/99/777, `cmux notify`/`ask`) | on | The notification itself still shows in the panel either way |
+| Claude Code / Codex hooks (`cmux hook`) | on | Off: hook state reports and the hook's notification are ignored (the session id for resume is still recorded) |
+| ↳ Hook "needs your input" also creates a cmux notification | on | Feeds the notification panel, badge and Teams |
+| Terminal bell (BEL) from a pane you're not looking at | on | Pair it with `cmux integrate claude --bell` |
+| ↳ …even from the focused pane | **off** | A bell while cmux is active and the pane is visible still marks it |
+| Bell debounce | 2 s | Agents may ring several times in a row; bells within this window of the last one that counted are one event, so a burst doesn't re-flash or re-mark a pane you just answered |
+| Teams questions | on | |
+
+Actions: pulse the pane, flash the workspace in the sidebar, flash the taskbar button until you switch to cmux, pop cmux up without taking keyboard focus (all on), and **Play a sound** (Windows "Exclamation", at most once every 5 s; off by default).
 
 ---
 
@@ -358,6 +394,7 @@ The palette avoids telling things apart by red vs green (added/removed are blue/
 | Teams answers (written by the flow, synced by OneDrive) | `%OneDriveCommercial%\cmux\answers` (configurable) |
 | Saved sessions / layout (saved continuously, incl. each pane's agent) | `%LOCALAPPDATA%\cmux\session.json` |
 | Agent session per pane (from `cmux hook`: agent, session id, cwd) | `%LOCALAPPDATA%\cmux\pane-agents.json` (also in `session.json` as `agentSession`) |
+| Claude Code / Codex integration (written by `cmux integrate` / Settings) | `~/.claude/settings.json`, `~/.codex/config.toml`; backups next to them as `*.cmux-bak-<timestamp>` |
 | Restore decisions after a restart | `%LOCALAPPDATA%\cmux\logs\restore.log` |
 | Snippets | `%LOCALAPPDATA%\cmux\snippets.json` |
 | Command logs, transcripts | `%LOCALAPPDATA%\cmux\logs\` |

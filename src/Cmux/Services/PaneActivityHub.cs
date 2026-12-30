@@ -29,6 +29,7 @@ public static class PaneActivityHub
     private static int _scanning;
     private static int _flushQueued;
     private static int _lastNeedsAttention;
+    private static readonly Throttle SoundThrottle = new(TimeSpan.FromSeconds(5));
 
     private static PaneActivityOptions _options = new();
     public static PaneActivityTracker Tracker { get; } = new(options: () => _options);
@@ -53,6 +54,8 @@ public static class PaneActivityHub
         {
             PaneExists = pane => FindSurface(pane) != null,
             Notify = RaiseHookNotification,
+            ReportsEnabled = () => SettingsService.Current.AttentionFromHooks,
+            NotificationsEnabled = () => SettingsService.Current.AttentionHookCreatesNotification,
         };
 
         Tracker.StateChanged += OnStateChanged;
@@ -72,7 +75,7 @@ public static class PaneActivityHub
         };
         TeamsNotificationBridge.Ask.QuestionIssued += q =>
         {
-            Tracker.OnAttention(q.PaneId);
+            Tracker.OnAttention(q.PaneId, AttentionSource.TeamsQuestion);
             QueueFlush();
         };
 
@@ -104,11 +107,7 @@ public static class PaneActivityHub
         try
         {
             var s = SettingsService.Current;
-            _options = new PaneActivityOptions
-            {
-                WorkingWindow = TimeSpan.FromSeconds(Math.Clamp(s.AgentStatusWorkingWindowSeconds, 1, 60)),
-                BellMeansAttention = s.AgentStatusBellMeansAttention,
-            };
+            _options = PaneActivityOptions.FromSettings(s);
             ActivityVisualSettings.Set(ActivityVisualOptions.FromSettings(s, SystemParameters.ClientAreaAnimation));
             _viewModel?.RefreshActivity();
         }
@@ -301,16 +300,22 @@ public static class PaneActivityHub
         return null;
     }
 
-    // ── Taskbar flash ───────────────────────────────────────────
+    // ── Attention actions: sound, taskbar flash, pop-up ─────────
 
     private static void MaybeFlashTaskbar(int needsAttention)
     {
         var previous = _lastNeedsAttention;
         _lastNeedsAttention = needsAttention;
-        if (needsAttention <= previous || _mainWindow == null || _mainWindow.IsActive)
+        if (needsAttention <= previous)
             return;
         var s = SettingsService.Current;
         if (!s.AgentStatusEnabled)
+            return;
+        // Throttled: several panes (or a bell burst plus the hook's notification) can start needing
+        // you within moments; one sound is enough.
+        if (s.AttentionPlaySound && SoundThrottle.TryEnter())
+            System.Media.SystemSounds.Exclamation.Play();
+        if (_mainWindow == null || _mainWindow.IsActive)
             return;
         var hwnd = new WindowInteropHelper(_mainWindow).Handle;
         if (hwnd == IntPtr.Zero)
