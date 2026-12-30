@@ -170,7 +170,7 @@ Only standard Power Automate connectors are used (Teams, OneDrive for Business):
 
 ### Set up in 3 steps
 
-1. **Import the flow.** In [make.powerautomate.com](https://make.powerautomate.com): **My flows → Import → Import Package (Legacy)**, upload the cmux flow package ([`docs/teams-flow/`](docs/teams-flow/README.md)), pick your Teams and OneDrive connections, **Import**, **Open flow**. No package yet? Build it once by following [docs/teams-flow.md](docs/teams-flow.md); it takes about 10 minutes.
+1. **Import the flow.** In [make.powerautomate.com](https://make.powerautomate.com): **My flows → Import → Import Package (Legacy)**, upload [`docs/teams-flow/cmux-teams-flow.zip`](docs/teams-flow/cmux-teams-flow.zip), pick your own Teams and OneDrive connections, **Import**, **Open flow** (turn it on if it's off). Prefer to build it yourself? Follow [docs/teams-flow.md](docs/teams-flow.md) (about 10 minutes).
 2. **Paste the URL.** Copy the trigger's **HTTP POST URL** (the flow's first step, *When a Teams webhook request is received*) into **Settings → Notifications → Flow URL** and **Save**, or put it in `%LOCALAPPDATA%\cmux\cmux.env`:
 
    ```dotenv

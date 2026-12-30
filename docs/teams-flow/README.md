@@ -1,6 +1,10 @@
 # Exported cmux Teams flow
 
-Commit the exported Power Automate package here as **`docs/teams-flow/cmux-teams-flow.zip`**, so new users can import it ([import steps](../teams-flow.md#import-the-flow-new-users)).
+**[`cmux-teams-flow.zip`](cmux-teams-flow.zip)** is the exported Power Automate package. New users import it ([import steps](../teams-flow.md#import-the-flow-new-users)); nothing in it is tied to one person.
+
+It was exported from a working flow (verified end to end: text answers, button answers and plain notifications). Before committing, the creator/last-modified ids and the connection display name were replaced with placeholders; there's no e-mail, tenant id or URL inside. The flow logic: `kind == question` → *Post adaptive card and wait for a response* → OneDrive *Create file* `/cmux/answers/<questionId>.json` → *Terminate*; otherwise the template's *Post card in a chat or channel* steps post the card. Every Teams step uses *Flow bot → Chat with Flow bot*, Recipient `triggerBody()?['recipient']`, card `triggerBody()?['card']`.
+
+To update it, export again:
 
 Export it from **My flows → ⋯ → Export → Package (.zip)**, with the flow set to **Create as new** and every connection set to **Select during import** ([export steps](../teams-flow.md#export-the-flow-to-share-it)).
 
