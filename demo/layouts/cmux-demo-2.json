@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "name": "cmux demo 2",
+  "description": "Demo: a PowerShell pane with OSC 133 prompt marks (command blocks) next to one scripted fake agent. {repo} is replaced by the recorder.",
+  "surfaces": [
+    {
+      "name": "Shell + agent",
+      "root": {
+        "direction": "Vertical",
+        "ratio": 0.55,
+        "first": {
+          "pane": {
+            "name": "shell",
+            "workingDirectory": "{repo}",
+            "shell": "powershell.exe",
+            "startupCommand": "Invoke-Expression (Get-Content -Raw -LiteralPath '{repo}\\demo\\shell\\demo-commands.ps1')",
+            "runOnOpen": true
+          }
+        },
+        "second": {
+          "pane": {
+            "name": "agent",
+            "workingDirectory": "{repo}",
+            "startupCommand": "powershell -NoProfile -ExecutionPolicy Bypass -File \"{repo}\\demo\\agents\\fake-agent.ps1\" -Role frontend -Speed 1.3 -AutoContinueSeconds 8",
+            "runOnOpen": true
+          }
+        }
+      },
+      "focusedPaneIndex": 0
+    }
+  ],
+  "selectedSurfaceIndex": 0
+}

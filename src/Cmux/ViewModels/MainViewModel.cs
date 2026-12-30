@@ -7,6 +7,7 @@ using Cmux.Core.Config;
 using Cmux.Core.IPC;
 using Cmux.Core.Models;
 using Cmux.Core.Services;
+using Cmux.Core.Services.Automation;
 
 namespace Cmux.ViewModels;
 
@@ -491,6 +492,10 @@ public partial class MainViewModel : ObservableObject
 
     private async Task<string> HandlePipeCommand(string command, Dictionary<string, string> args)
     {
+        // Automation commands marshal their own UI work (cmux send waits between text and Enter).
+        if (AutomationCommandHandler.Handles(command))
+            return await Automation.HandleAsync(command, args);
+
         return await Application.Current.Dispatcher.InvokeAsync(() =>
         {
             return command switch
@@ -499,7 +504,6 @@ public partial class MainViewModel : ObservableObject
                 "PANE.STATE" => Cmux.Services.PaneActivityHub.HandleStateCommand(args),
                 AgentHook.PipeCommand => Cmux.Services.PaneActivityHub.HandleHookCommand(args),
                 "WORKSPACE.LIST" => HandleWorkspaceList(),
-                "WORKSPACE.CREATE" => HandleWorkspaceCreate(args),
                 "WORKSPACE.SELECT" => HandleWorkspaceSelect(args),
                 "SURFACE.CREATE" => HandleSurfaceCreate(args),
                 "SURFACE.SELECT" => HandleSurfaceSelect(args),
@@ -572,15 +576,6 @@ public partial class MainViewModel : ObservableObject
             surfaces = w.Surfaces.Count,
         });
         return JsonSerializer.Serialize(list);
-    }
-
-    private string HandleWorkspaceCreate(Dictionary<string, string> args)
-    {
-        CreateNewWorkspace();
-        var ws = Workspaces[^1];
-        if (args.TryGetValue("name", out var name))
-            ws.Name = name;
-        return JsonSerializer.Serialize(new { id = ws.Workspace.Id, name = ws.Name });
     }
 
     private string HandleWorkspaceSelect(Dictionary<string, string> args)

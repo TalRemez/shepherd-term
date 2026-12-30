@@ -15,7 +15,12 @@ namespace Cmux.Cli;
 ///   cmux integrate claude [--bell|--no-bell] [--remove] [--status]   (standalone; no running cmux needed)
 ///   cmux integrate codex [--remove] [--status]
 ///   cmux workspace list
-///   cmux workspace create --name "My Workspace"
+///   cmux workspace create --name "My Workspace" [--preset "3 Claude agents"]
+///   cmux palette list | cmux palette run "Agent dashboard"
+///   cmux search-all "redis"
+///   cmux focus --pane &lt;id&gt; | --workspace &lt;name|index&gt;
+///   cmux send --pane &lt;id&gt; --text "yes" [--enter]
+///   cmux pane list [--workspace &lt;name|index&gt; | --workspace-id &lt;id&gt;]
 ///   cmux workspace select --index 0
 ///   cmux surface create
 ///   cmux split right
@@ -64,6 +69,11 @@ public static class Program
                 "workspace" => await HandleWorkspace(args[1..]),
                 "surface" => await HandleSurface(args[1..]),
                 "split" => await HandleSplit(args[1..]),
+                "palette" => await SendRequest(BuildPaletteRequest(args[1..], out var paletteError), paletteError),
+                "search-all" or "searchall" => await SendRequest(BuildSearchAllRequest(args[1..]), null),
+                "focus" => await SendRequest(BuildFocusRequest(args[1..], out var focusError), focusError),
+                "send" => await SendRequest(BuildSendRequest(args[1..], out var sendError), sendError),
+                "pane" => await SendRequest(BuildPaneRequest(args[1..], out var paneError), paneError),
                 "status" => await HandleStatus(),
                 "help" or "--help" or "-h" => PrintHelp(),
                 "version" or "--version" or "-v" => PrintVersion(),
@@ -230,12 +240,139 @@ public static class Program
         return subcommand switch
         {
             "list" or "ls" => await SendAndPrint("WORKSPACE.LIST"),
-            "create" or "new" => await SendAndPrint("WORKSPACE.CREATE", parsed),
+            "create" or "new" => await SendRequest(BuildWorkspaceCreateRequest(args[1..]), null),
             "select" => await SendAndPrint("WORKSPACE.SELECT", parsed),
             "next" => await SendAndPrint("WORKSPACE.NEXT"),
             "previous" or "prev" => await SendAndPrint("WORKSPACE.PREVIOUS"),
             _ => Error($"Unknown workspace command: {subcommand}"),
         };
+    }
+
+    /// <summary>A pipe command and its arguments, built from the CLI arguments.</summary>
+    public sealed record CliRequest(string Command, Dictionary<string, string> Args);
+
+    /// <summary><c>cmux workspace create [--name n] [--preset p]</c> (the name may be positional).</summary>
+    public static CliRequest BuildWorkspaceCreateRequest(string[] args)
+    {
+        var parsed = ParseArgs(args);
+        var cmdArgs = new Dictionary<string, string>();
+        if ((Option(parsed, "name", "n") ?? JoinPositionals(parsed)) is { } name)
+            cmdArgs["name"] = name;
+        if (Option(parsed, "preset", "p") is { } preset)
+            cmdArgs["preset"] = preset;
+        return new CliRequest("WORKSPACE.CREATE", cmdArgs);
+    }
+
+    /// <summary><c>cmux palette list</c> / <c>cmux palette run "&lt;title or unique prefix&gt;"</c>.</summary>
+    public static CliRequest? BuildPaletteRequest(string[] args, out string? error)
+    {
+        error = null;
+        var sub = args.Length > 0 ? args[0].ToLowerInvariant() : "";
+        if (sub is "list" or "ls")
+            return new CliRequest("PALETTE.LIST", []);
+        if (sub is "run" or "exec")
+        {
+            var parsed = ParseArgs(args[1..]);
+            if ((Option(parsed, "title") ?? JoinPositionals(parsed)) is { } title)
+                return new CliRequest("PALETTE.RUN", new() { ["title"] = title.Trim() });
+            error = "Usage: cmux palette run \"<command title>\"";
+            return null;
+        }
+        error = "Usage: cmux palette <list | run \"<command title>\">";
+        return null;
+    }
+
+    /// <summary><c>cmux search-all "&lt;query&gt;"</c>: opens the Search-all panel with the query (empty = just open it).</summary>
+    public static CliRequest BuildSearchAllRequest(string[] args)
+    {
+        var parsed = ParseArgs(args);
+        var query = Option(parsed, "query", "q") ?? JoinPositionals(parsed) ?? "";
+        return new CliRequest("SEARCHALL.OPEN", new() { ["query"] = query });
+    }
+
+    /// <summary><c>cmux focus --pane &lt;id&gt;</c> or <c>cmux focus --workspace &lt;name|index&gt;</c>.</summary>
+    public static CliRequest? BuildFocusRequest(string[] args, out string? error)
+    {
+        error = null;
+        var parsed = ParseArgs(args);
+        var pane = Option(parsed, "pane", "pane-id");
+        var workspace = Option(parsed, "workspace", "w");
+        if ((pane == null) == (workspace == null))
+        {
+            error = "Usage: cmux focus --pane <id> | --workspace <name|index>";
+            return null;
+        }
+        return new CliRequest("FOCUS", pane != null ? new() { ["paneId"] = pane } : new() { ["workspace"] = workspace! });
+    }
+
+    /// <summary>
+    /// <c>cmux send --pane &lt;id&gt; --text "..." [--enter]</c>: types text into a pane. The app strips
+    /// control characters (newlines become spaces) and presses Enter as a separate write.
+    /// </summary>
+    public static CliRequest? BuildSendRequest(string[] args, out string? error)
+    {
+        error = null;
+        var parsed = ParseArgs(args);
+        var pane = Option(parsed, "pane", "pane-id");
+        var text = parsed.TryGetValue("text", out var t) && t != "true" ? t : JoinPositionals(parsed) ?? "";
+        var enter = parsed.ContainsKey("enter");
+        if (pane == null || (text.Length == 0 && !enter))
+        {
+            error = "Usage: cmux send --pane <id> --text <text> [--enter]";
+            return null;
+        }
+        var cmdArgs = new Dictionary<string, string> { ["paneId"] = pane, ["text"] = text };
+        if (enter)
+            cmdArgs["enter"] = "true";
+        return new CliRequest("PANE.SEND", cmdArgs);
+    }
+
+    /// <summary><c>cmux pane list [--workspace &lt;name|index&gt; | --workspace-id &lt;id&gt;]</c>: panes of a workspace's selected tab, with their agent state.</summary>
+    public static CliRequest? BuildPaneRequest(string[] args, out string? error)
+    {
+        error = null;
+        var sub = args.Length > 0 ? args[0].ToLowerInvariant() : "";
+        if (sub is not ("list" or "ls"))
+        {
+            error = "Usage: cmux pane list [--workspace <name|index>]";
+            return null;
+        }
+        var parsed = ParseArgs(args[1..]);
+        var cmdArgs = new Dictionary<string, string>();
+        if (Option(parsed, "workspace-id") is { } workspaceId)
+            cmdArgs["workspaceId"] = workspaceId;
+        else if (Option(parsed, "workspace", "w") is { } workspace)
+            cmdArgs[int.TryParse(workspace, out _) ? "workspaceIndex" : "workspaceName"] = workspace;
+        return new CliRequest("PANE.LIST", cmdArgs);
+    }
+
+    /// <summary>The first of <paramref name="keys"/> given with a value (a bare flag doesn't count).</summary>
+    private static string? Option(Dictionary<string, string> parsed, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (parsed.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value) && value != "true")
+                return value.Trim();
+        }
+        return null;
+    }
+
+    /// <summary>Positional arguments joined with spaces (so <c>cmux palette run Agent dashboard</c> works unquoted); null if none.</summary>
+    private static string? JoinPositionals(Dictionary<string, string> parsed)
+    {
+        var parts = new List<string>();
+        for (int i = 0; parsed.TryGetValue($"_arg{i}", out var part); i++)
+            parts.Add(part);
+        var joined = string.Join(" ", parts).Trim();
+        return joined.Length == 0 ? null : joined;
+    }
+
+    /// <summary>Sends a built request and prints the reply; exit code 1 for a usage error or an error reply.</summary>
+    private static async Task<int> SendRequest(CliRequest? request, string? usageError)
+    {
+        if (request == null)
+            return Error(usageError ?? "Invalid arguments");
+        return await SendAndPrint(request.Command, request.Args, failOnError: true);
     }
 
     private static async Task<int> HandleSurface(string[] args)
@@ -280,9 +417,10 @@ public static class Program
         return await SendAndPrint("STATUS");
     }
 
-    private static async Task<int> SendAndPrint(string command, Dictionary<string, string>? args = null)
+    private static async Task<int> SendAndPrint(string command, Dictionary<string, string>? args = null, bool failOnError = false)
     {
         var response = await NamedPipeClient.SendCommand(command, args, PipeTag, TimeoutMs);
+        var failed = failOnError && IsErrorReply(response);
 
         // Pretty-print JSON
         try
@@ -296,7 +434,25 @@ public static class Program
             Console.WriteLine(response);
         }
 
-        return 0;
+        return failed ? 1 : 0;
+    }
+
+    /// <summary>A reply with <c>"ok": false</c> or an <c>"error"</c> property.</summary>
+    public static bool IsErrorReply(string response)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(response);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return false;
+            if (doc.RootElement.TryGetProperty("error", out _))
+                return true;
+            return doc.RootElement.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.False;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -427,8 +583,10 @@ public static class Program
 
               workspace             Manage workspaces
                 list                List all workspaces
-                create              Create a new workspace
+                create              Create a new workspace (prints its id and pane ids)
                   --name <text>     Workspace name
+                  --preset <name>   Lay it out like this layout preset (its startup
+                                    commands are typed as the preset says)
                 select              Select a workspace
                   --index <n>       Workspace index (0-based)
                   --id <id>         Workspace ID
@@ -443,6 +601,22 @@ public static class Program
               split                 Split the focused pane
                 right               Split vertically (left/right)
                 down                Split horizontally (top/bottom)
+
+              palette list          List the command palette's entries
+              palette run <title>   Run a palette entry by exact title or unique prefix
+                                    (e.g. "Agent dashboard", "Search all panes")
+              search-all <query>    Open Search all panes with this query
+              focus                 Focus a pane or a workspace
+                --pane <id>         Pane id (from "workspace create" / "pane list")
+                --workspace <w>     Workspace name or index (1-based)
+              send                  Type text into a pane (control characters are
+                                    stripped, newlines become spaces)
+                --pane <id>         Target pane id
+                --text <text>       Text to type
+                --enter             Then press Enter (a separate write)
+              pane list             Panes of a workspace's tab, with their agent state
+                --workspace <w>     Workspace name or index (default: the selected one)
+                --workspace-id <id> Workspace id (from "workspace create")
 
               status                Show cmux status
 

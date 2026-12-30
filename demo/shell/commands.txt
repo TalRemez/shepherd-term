@@ -1,0 +1,6 @@
+# Commands the recorder types into the "shell" pane of the "cmux demo 2" workspace, one per line,
+# at a real PowerShell prompt (each becomes a command block with a ✓ / ✗ gutter mark).
+git log --oneline -3
+dotnet --version
+Get-Item nope.txt
+Get-ChildItem src | Select-Object Name, LastWriteTime

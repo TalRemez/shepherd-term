@@ -36,6 +36,7 @@ public partial class MainWindow : Window
 
         CommandPaletteControl.PaletteClosed += () => FocusTerminal();
         CommandPaletteControl.ItemExecuted += item => FocusTerminal();
+        WireAutomation();
 
 
         // Wire snippet picker events
