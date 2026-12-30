@@ -187,6 +187,15 @@ public partial class CmuxSettings
     public List<string> DisabledBuiltInRules { get; set; } = [];
     public List<CustomHighlightRule> CustomHighlightRules { get; set; } = [];
 
+    // ── Updates (see Services/Updates/UpdateService) ────────────
+
+    /// <summary>Check GitHub for a newer release 30 s after startup and every 24 h. Never installs by itself.</summary>
+    public bool CheckForUpdatesAutomatically { get; set; } = true;
+    /// <summary>A version the user chose to skip ("Skip this version"); automatic checks don't offer it again.</summary>
+    public string SkippedUpdateVersion { get; set; } = "";
+    /// <summary>GitHub "owner/name" whose releases are checked (forks can point at their own).</summary>
+    public string UpdateRepository { get; set; } = "TalRemez/cmux_windows";
+
     // ── Collections ─────────────────────────────────────────────
 
     public List<ShellProfile> ShellProfiles { get; set; } = [];

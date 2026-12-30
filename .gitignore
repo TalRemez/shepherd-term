@@ -12,6 +12,7 @@ bld/
 out/
 artifacts/
 publish/
+dist/
 x64/
 x86/
 

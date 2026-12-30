@@ -1,5 +1,7 @@
 # cmux for Windows
 
+[![CI](https://github.com/TalRemez/cmux_windows/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TalRemez/cmux_windows/actions/workflows/ci.yml)
+
 A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF + ConPTY, and designed for working alongside AI coding agents (Claude Code, Codex, …): workspaces, tabs, split panes, sessions that survive restarts, and notifications when an agent needs you, including in **Microsoft Teams**.
 
 > This repository is a fork of [mkurman/cmux-windows](https://github.com/mkurman/cmux-windows) with many fixes and additions (terminal emulation fixes, Unicode/Nerd Font support, a large test suite, Teams notifications). `main` is the current version; `upstream-main` mirrors the original project.
@@ -55,14 +57,28 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 
 ## Install
 
-### Requirements
+### Download the latest release (no .NET needed)
+
+Releases are self-contained: you don't need the .NET SDK or runtime.
+
+```powershell
+irm https://raw.githubusercontent.com/TalRemez/cmux_windows/main/scripts/install-release.ps1 | iex
+```
+
+or download [`scripts/install-release.ps1`](scripts/install-release.ps1) and run `powershell -ExecutionPolicy Bypass -File install-release.ps1 -Launch`. It downloads `cmux-<version>-win-x64.zip` from the [latest release](https://github.com/TalRemez/cmux_windows/releases/latest), **verifies its SHA-256** against the published `.sha256` file (it refuses to install on a missing or wrong checksum), and installs it like `install.ps1` below: `%LOCALAPPDATA%\Programs\cmux`, user `PATH`, Start Menu shortcut. Options: `-Version 1.2.3`, `-Repository owner/name` (forks), `-InstallDir`, `-NoPath`, `-NoShortcut`, `-Launch`, `-Force` (stops a running cmux and its daemon: **closes open cmux shells**).
+
+You can also unzip a release by hand anywhere and run `cmuxw.exe`.
+
+**Updates:** cmux checks GitHub for a newer release 30 s after startup and once a day (Settings → Behavior → Updates; *Help → Check for Updates Now* any time). When there is one, a small notice offers **Update**, **Release notes** or **Skip this version**. Nothing is installed until you click Update: cmux then downloads the zip, verifies the SHA-256, closes, replaces its files and restarts. If background sessions are running it asks first: *updating restarts background sessions; agents will be closed, and you can resume them after* (see [Restart & resume](#restart--resume)). Help → About shows the running version.
+
+### Requirements (build from source)
 
 - Windows 10 or 11 (x64)
 - [.NET 10 SDK](https://dotnet.microsoft.com/download) to build: `winget install Microsoft.DotNet.SDK.10`
 - WebView2 Runtime (already present on Windows 11; needed for the browser pane)
 - Recommended: a [Nerd Font](https://www.nerdfonts.com/) if your prompt uses icons (oh-my-posh, Starship). cmux finds an installed Nerd Font automatically.
 
-### Build and install (recommended)
+### Build and install from source
 
 ```powershell
 git clone https://github.com/TalRemez/cmux_windows.git
@@ -89,7 +105,7 @@ cmux integrate claude --bell
 
 or add `-ClaudeHooks` to the install command, or use **Settings → Notifications → Claude Code integration → Install**. It adds five async `cmux hook` entries to `~/.claude/settings.json` (a backup is made first, only cmux's entries are touched, running it again changes nothing) and, with `--bell`, asks Claude Code to ring the terminal bell when it needs you. Details: [Claude Code](#claude-code). Codex: `cmux integrate codex`.
 
-### Updating
+### Updating a source install
 
 ```powershell
 git pull
@@ -545,16 +561,30 @@ tests/
   Cmux.Tests/    xUnit tests for Core, daemon and CLI
   Cmux.UiTests/  WPF tests (run on an STA thread, offscreen rendering)
 scripts/
-  install.ps1    build + install for the current user
+  install.ps1          build + install for the current user (from source)
+  install-release.ps1  download, verify and install a release (no .NET needed)
+  build-release.ps1    build the release zip + .sha256 (used by the release workflow)
+.github/workflows/
+  ci.yml         build + tests on every push / PR to main
+  release.yml    builds and publishes a GitHub release for a v* tag
 ```
 
-### Publishing a portable build
+### Continuous integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and pull request to `main` (Windows runner, .NET 10): `dotnet build Cmux.sln -c Release` (warnings are errors), `Cmux.Tests` without `Live`/`KnownBug` tests, and `Cmux.UiTests` (offscreen WPF rendering). The `.trx` results are uploaded as the `test-results` artifact.
+
+### Releases
+
+The version lives in one place, `<Version>` in [`Directory.Build.props`](Directory.Build.props); release builds override it from the tag. To cut a release:
 
 ```powershell
-dotnet publish src/Cmux/Cmux.csproj        -c Release -r win-x64 --self-contained true -o publish/cmux-win-x64
-dotnet publish src/Cmux.Cli/Cmux.Cli.csproj -c Release -r win-x64 --self-contained true -o publish/cmux-win-x64
-dotnet publish src/Cmux.Daemon/Cmux.Daemon.csproj -c Release -r win-x64 --self-contained true -o publish/cmux-win-x64
+git tag v1.2.3
+git push origin v1.2.3
 ```
+
+[`.github/workflows/release.yml`](.github/workflows/release.yml) then runs the tests, builds `cmux-1.2.3-win-x64.zip` with [`scripts/build-release.ps1`](scripts/build-release.ps1) (app, CLI and daemon published **self-contained** win-x64 with `-p:Version=1.2.3`, plus README, LICENSE, the Teams flow package and `install-release.ps1`), writes `cmux-1.2.3-win-x64.zip.sha256`, and creates the GitHub release with both files and notes listing the commits since the previous tag. A tag with a suffix (`v1.2.3-beta.1`) becomes a pre-release, which the in-app update check ignores. You can also start the workflow by hand (*Actions → Release → Run workflow*) with a version; it tags the selected commit.
+
+Build the same zip locally: `powershell -File scripts\build-release.ps1 -Version 1.2.3` (output in `dist\`).
 
 ### Contributing
 

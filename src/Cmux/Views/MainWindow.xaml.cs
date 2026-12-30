@@ -172,6 +172,7 @@ public partial class MainWindow : Window
         Cmux.Services.TeamsNotificationBridge.AttachWindow(this);
         Cmux.Services.PaneActivityHub.AttachWindow(this);
         InitAgentDashboard();
+        Cmux.Services.UpdateHub.AttachWindow(this);
         // "Turn off Away when I return": any key or click in cmux (except on the Away pill itself).
         PreviewKeyDown += (_, _) => ViewModel.TeamsAway.UserReturned();
         PreviewMouseDown += (_, e) =>
@@ -670,11 +671,14 @@ public partial class MainWindow : Window
     private void MenuAbout_Click(object sender, RoutedEventArgs e)
     {
         MessageBox.Show(
-            "cmux for Windows\nA terminal multiplexer optimized for modern workflows.",
+            $"cmux for Windows {Cmux.Services.UpdateHub.DisplayVersion}\nA terminal multiplexer optimized for modern workflows.",
             "About cmux",
             MessageBoxButton.OK,
             MessageBoxImage.Information);
     }
+
+    private async void MenuCheckForUpdates_Click(object sender, RoutedEventArgs e) =>
+        await Cmux.Services.UpdateHub.CheckNowAsync();
 
     // Toolbar handlers
     private void ToolbarSplitRight_Click(object sender, RoutedEventArgs e) => ViewModel.SelectedWorkspace?.SelectedSurface?.SplitRight();

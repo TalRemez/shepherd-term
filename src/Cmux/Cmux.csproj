@@ -6,7 +6,6 @@
     <UseWPF>true</UseWPF>
     <RootNamespace>Cmux</RootNamespace>
     <AssemblyName>cmuxw</AssemblyName>
-    <Version>1.0.6</Version>
     <ApplicationIcon>Assets\app-icon.ico</ApplicationIcon>
   </PropertyGroup>
 

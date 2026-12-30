@@ -107,6 +107,7 @@ public partial class SettingsWindow : Window
         LoadResumeSettings(s);
         LoadAgentDashboardSettings(s);
         LoadBlockSettings(s);
+        LoadUpdateSettings(s);
         LogRetentionDaysBox.Text = Math.Clamp(s.CommandLogRetentionDays, 0, 3650).ToString();
         CaptureOnCloseCheck.IsChecked = s.CaptureTranscriptsOnClose;
         CaptureOnClearCheck.IsChecked = s.CaptureTranscriptsOnClear;
@@ -224,6 +225,7 @@ public partial class SettingsWindow : Window
         SaveResumeSettings(s);
         SaveAgentDashboardSettings(s);
         SaveBlockSettings(s);
+        SaveUpdateSettings(s);
         if (int.TryParse(LogRetentionDaysBox.Text, out int retentionDays))
             s.CommandLogRetentionDays = Math.Clamp(retentionDays, 0, 3650);
         s.CaptureTranscriptsOnClose = CaptureOnCloseCheck.IsChecked == true;

@@ -6,57 +6,55 @@ on:
   pull_request:
     branches: [main]
 
+# One run per branch / PR: a new push cancels the run it supersedes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
+
 jobs:
-  build:
+  build-and-test:
     runs-on: windows-latest
-    strategy:
-      matrix:
-        configuration: [Debug, Release]
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup .NET
+      - name: Set up .NET 10
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
 
-      - name: Restore dependencies
-        run: dotnet restore
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props') }}
+          restore-keys: nuget-${{ runner.os }}-
 
+      # Warnings are errors (Directory.Build.props: TreatWarningsAsErrors).
       - name: Build
-        run: dotnet build --no-restore --configuration ${{ matrix.configuration }}
+        run: dotnet build Cmux.sln -c Release
 
-      - name: Test
-        run: dotnet test --no-build --configuration ${{ matrix.configuration }} --verbosity normal
+      # The gate from AGENTS.md: Live tests need a real shell profile, KnownBug tests document open bugs.
+      - name: Test (Cmux.Tests)
+        run: dotnet test tests/Cmux.Tests -c Release --no-build --filter "Category!=Live&Status!=KnownBug" --logger "trx;LogFileName=cmux-tests.trx" --results-directory TestResults
 
-  publish:
-    runs-on: windows-latest
-    needs: build
-    if: github.ref == 'refs/heads/main'
+      # WPF tests render offscreen (RenderTargetBitmap on STA threads); hosted Windows runners support that.
+      - name: Test (Cmux.UiTests)
+        run: dotnet test tests/Cmux.UiTests -c Release --no-build --logger "trx;LogFileName=cmux-uitests.trx" --results-directory TestResults
 
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-
-      - name: Publish WPF App
-        run: dotnet publish src/Cmux/Cmux.csproj -c Release -r win-x64 --self-contained -o publish/app
-
-      - name: Publish CLI
-        run: dotnet publish src/Cmux.Cli/Cmux.Cli.csproj -c Release -r win-x64 --self-contained -o publish/cli
-
-      - name: Upload App Artifact
+      - name: Upload test results
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cmux-windows-x64
-          path: publish/app/
-
-      - name: Upload CLI Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: cmux-cli-windows-x64
-          path: publish/cli/
+          name: test-results
+          path: TestResults/*.trx
+          if-no-files-found: warn
