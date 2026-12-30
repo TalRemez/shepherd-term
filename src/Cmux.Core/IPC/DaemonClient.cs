@@ -818,7 +818,9 @@ public sealed class DaemonClient : IDisposable
     /// Creates or attaches to a daemon session. Attaching takes the pane over from any other client.
     /// Returns null on failure, or when this client already attached the pane (never attach twice).
     /// </summary>
-    public async Task<DaemonSessionInfo?> CreateSessionAsync(string paneId, int cols, int rows, string? workingDirectory = null, string? command = null)
+    public async Task<DaemonSessionInfo?> CreateSessionAsync(
+        string paneId, int cols, int rows, string? workingDirectory = null, string? command = null,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         if (!IsConnected) return null;
         if (!_attachedPanes.TryAdd(paneId, 0))
@@ -835,6 +837,7 @@ public sealed class DaemonClient : IDisposable
             Rows = rows,
             WorkingDirectory = workingDirectory,
             Command = command,
+            Environment = environment is { Count: > 0 } ? new Dictionary<string, string>(environment) : null,
         }).ConfigureAwait(false);
 
         DaemonSessionInfo? info = null;

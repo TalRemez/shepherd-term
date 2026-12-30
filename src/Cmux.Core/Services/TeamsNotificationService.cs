@@ -1,8 +1,6 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Cmux.Core.Config;
 using Cmux.Core.Models;
@@ -18,11 +16,15 @@ public sealed record TeamsNotificationOptions
     public bool OnlyAgentNotifications { get; init; }
     public int MinIntervalSeconds { get; init; } = 10;
     public bool IncludeWorkingDirectory { get; init; } = true;
+    /// <summary>Pane notifications become answerable question cards (<c>cmux ask</c> always does).</summary>
+    public bool TwoWay { get; init; } = true;
+    /// <summary>The user's Teams UPN, sent as <c>recipient</c> so the flow knows whom to message.</summary>
+    public string? Recipient { get; init; }
 
     /// <summary>
     /// Builds options from settings. The webhook URL is only fetched (decrypted) when enabled.
     /// </summary>
-    public static TeamsNotificationOptions FromSettings(CmuxSettings settings, Func<string?> webhookUrlProvider) => new()
+    public static TeamsNotificationOptions FromSettings(CmuxSettings settings, Func<string?> webhookUrlProvider, Func<string?>? recipientProvider = null) => new()
     {
         Enabled = settings.TeamsNotificationsEnabled,
         WebhookUrl = settings.TeamsNotificationsEnabled ? webhookUrlProvider() : null,
@@ -30,6 +32,8 @@ public sealed record TeamsNotificationOptions
         OnlyAgentNotifications = settings.TeamsOnlyAgentNotifications,
         MinIntervalSeconds = Math.Clamp(settings.TeamsMinIntervalSeconds, 0, 86_400),
         IncludeWorkingDirectory = settings.TeamsIncludeWorkingDirectory,
+        TwoWay = settings.TeamsTwoWayReplies,
+        Recipient = settings.TeamsNotificationsEnabled ? recipientProvider?.Invoke() : null,
     };
 }
 
@@ -59,7 +63,11 @@ public enum TeamsDispatchOutcome
 
 public sealed record TeamsSendResult(bool Success, int? StatusCode, string Message, int Attempts);
 
-public sealed record TeamsDispatchResult(TeamsDispatchOutcome Outcome, TeamsSendResult? Send = null);
+/// <param name="QuestionId">Set when the message was sent as a question card.</param>
+public sealed record TeamsDispatchResult(TeamsDispatchOutcome Outcome, TeamsSendResult? Send = null, string? QuestionId = null)
+{
+    public bool IsQuestion => QuestionId != null;
+}
 
 /// <summary>
 /// Forwards cmux notifications to a Microsoft Teams Workflows webhook as Adaptive Cards.
@@ -120,10 +128,10 @@ public sealed partial class TeamsNotificationService
     public event Action<string>? StatusChanged;
 
     /// <summary>
-    /// Optional: returns the reply code (without '#') to show on a card that is about to be sent,
-    /// or null for no code. Called only for notifications that pass filters and rate limiting.
+    /// Issues a question id for a notification that should become a question card, or returns null
+    /// (then it is sent as a plain notification). Called only after the filters pass.
     /// </summary>
-    public Func<TerminalNotification, TeamsNotificationContext, string?>? ReplyCodeProvider { get; set; }
+    public Func<TerminalNotification, TeamsNotificationContext, string?>? QuestionProvider { get; set; }
 
     /// <summary>
     /// Heuristic: does the notification text mention a known coding agent?
@@ -139,6 +147,13 @@ public sealed partial class TeamsNotificationService
         }
         return false;
     }
+
+    /// <summary>
+    /// Should this notification be sent as a question? <c>cmux ask</c> always; otherwise any
+    /// notification tied to a pane while two-way replies are on.
+    /// </summary>
+    public static bool WantsQuestion(TerminalNotification notification, TeamsNotificationOptions options) =>
+        notification.Ask || (options.TwoWay && !string.IsNullOrEmpty(notification.PaneId));
 
     /// <summary>Validates the webhook URL: absolute https with a host.</summary>
     public static bool ValidateWebhookUrl(string? url, out string error)
@@ -178,7 +193,8 @@ public sealed partial class TeamsNotificationService
     }
 
     /// <summary>
-    /// Applies filters and rate limiting, then sends. Never throws.
+    /// Applies filters, then sends a question card (never rate limited: each question is its own
+    /// card and flow run) or a rate-limited notification. Never throws.
     /// </summary>
     public async Task<TeamsDispatchResult> DispatchAsync(
         TerminalNotification notification,
@@ -194,7 +210,8 @@ public sealed partial class TeamsNotificationService
             if (options.OnlyWhenInactive && context.IsAppActive)
                 return new(TeamsDispatchOutcome.SkippedAppActive);
 
-            if (options.OnlyAgentNotifications && !context.IsAgent)
+            // An explicit `cmux ask` is always meant for the user, whoever runs it.
+            if (options.OnlyAgentNotifications && !context.IsAgent && !notification.Ask)
                 return new(TeamsDispatchOutcome.SkippedNotAgent);
 
             if (!ValidateWebhookUrl(options.WebhookUrl, out var urlError))
@@ -203,6 +220,20 @@ public sealed partial class TeamsNotificationService
                 return new(string.IsNullOrWhiteSpace(options.WebhookUrl)
                     ? TeamsDispatchOutcome.NoWebhookUrl
                     : TeamsDispatchOutcome.InvalidWebhookUrl);
+            }
+
+            string? questionId = null;
+            if (WantsQuestion(notification, options))
+            {
+                try { questionId = QuestionProvider?.Invoke(notification, context); }
+                catch { /* a broken provider must not block the notification */ }
+            }
+
+            if (questionId != null)
+            {
+                var questionJson = TeamsCardBuilder.BuildQuestionJson(notification, context, questionId, options.IncludeWorkingDirectory, options.Recipient);
+                var sent = await PostWithRetryAsync(options.WebhookUrl!.Trim(), questionJson, cancellationToken).ConfigureAwait(false);
+                return new(sent.Success ? TeamsDispatchOutcome.Sent : TeamsDispatchOutcome.Failed, sent, questionId);
             }
 
             var key = notification.PaneId ?? notification.SurfaceId ?? notification.WorkspaceId ?? "";
@@ -231,11 +262,7 @@ public sealed partial class TeamsNotificationService
                 state.LastSent = now;
             }
 
-            string? replyCode = null;
-            try { replyCode = ReplyCodeProvider?.Invoke(notification, context); }
-            catch { /* a broken code provider must not block the notification */ }
-
-            var json = TeamsCardBuilder.BuildJson(notification, context, options.IncludeWorkingDirectory, suppressed, replyCode);
+            var json = TeamsCardBuilder.BuildJson(notification, context, options.IncludeWorkingDirectory, suppressed, options.Recipient);
             var result = await PostWithRetryAsync(options.WebhookUrl!.Trim(), json, cancellationToken).ConfigureAwait(false);
             return new(result.Success ? TeamsDispatchOutcome.Sent : TeamsDispatchOutcome.Failed, result);
         }
@@ -253,7 +280,35 @@ public sealed partial class TeamsNotificationService
     public async Task<TeamsSendResult> SendTestAsync(
         string? webhookUrl,
         TeamsNotificationContext? context = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? recipient = null)
+    {
+        var notification = new TerminalNotification
+        {
+            WorkspaceId = "",
+            SurfaceId = "",
+            Title = "cmux test notification",
+            Subtitle = "Teams forwarding is working",
+            Body = "If you can read this in Teams, cmux will forward agent notifications to this channel/chat.",
+            Source = NotificationSource.Cli,
+            Timestamp = _utcNow().UtcDateTime,
+        };
+        var ctx = context ?? new TeamsNotificationContext
+        {
+            WorkspaceName = "Settings",
+            PaneTitle = "Test",
+            WorkingDirectory = Environment.CurrentDirectory,
+        };
+
+        return await SendJsonAsync(webhookUrl, TeamsCardBuilder.BuildJson(notification, ctx, includeWorkingDirectory: true, suppressedCount: 0, recipient), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Posts a prebuilt payload (e.g. the round-trip test question) to <paramref name="webhookUrl"/>,
+    /// ignoring enable/filters/rate limit. Never throws.
+    /// </summary>
+    public async Task<TeamsSendResult> SendJsonAsync(string? webhookUrl, string json, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -263,25 +318,6 @@ public sealed partial class TeamsNotificationService
                 SetStatus(msg);
                 return new TeamsSendResult(false, null, msg, 0);
             }
-
-            var notification = new TerminalNotification
-            {
-                WorkspaceId = "",
-                SurfaceId = "",
-                Title = "cmux test notification",
-                Subtitle = "Teams forwarding is working",
-                Body = "If you can read this in Teams, cmux will forward agent notifications to this channel/chat.",
-                Source = NotificationSource.Cli,
-                Timestamp = _utcNow().UtcDateTime,
-            };
-            var ctx = context ?? new TeamsNotificationContext
-            {
-                WorkspaceName = "Settings",
-                PaneTitle = "Test",
-                WorkingDirectory = Environment.CurrentDirectory,
-            };
-
-            var json = TeamsCardBuilder.BuildJson(notification, ctx, includeWorkingDirectory: true, suppressedCount: 0);
             return await PostWithRetryAsync(webhookUrl!.Trim(), json, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -289,30 +325,6 @@ public sealed partial class TeamsNotificationService
             var msg = $"Last error: {ex.GetType().Name}";
             SetStatus(msg);
             return new TeamsSendResult(false, null, msg, 0);
-        }
-    }
-
-    /// <summary>
-    /// Posts a prebuilt card payload (inbound confirmations, help, status). Exempt from the focus and
-    /// agent filters and from the per-pane rate limit, but requires forwarding to be enabled with a
-    /// valid webhook URL. Never throws.
-    /// </summary>
-    public async Task<TeamsSendResult> SendCardAsync(JsonObject payload, CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            var options = _optionsProvider();
-            if (!options.Enabled)
-                return new TeamsSendResult(false, null, "Teams forwarding is disabled", 0);
-            if (!ValidateWebhookUrl(options.WebhookUrl, out var urlError))
-                return new TeamsSendResult(false, null, $"Last error: {urlError}", 0);
-
-            var json = payload.ToJsonString(new JsonSerializerOptions { WriteIndented = false });
-            return await PostWithRetryAsync(options.WebhookUrl!.Trim(), json, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            return new TeamsSendResult(false, null, $"Last error: {ex.GetType().Name}", 0);
         }
     }
 

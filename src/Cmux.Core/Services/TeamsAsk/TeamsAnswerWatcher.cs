@@ -2,21 +2,21 @@ using System.Text;
 
 namespace Cmux.Core.Services;
 
-/// <summary>A complete inbox file, read and ready to handle.</summary>
-public sealed record TeamsInboxFile(string Path, string Content, DateTimeOffset LastWriteUtc);
+/// <summary>A complete answer file, read and ready to handle.</summary>
+public sealed record TeamsAnswerFile(string Path, string Content, DateTimeOffset LastWriteUtc);
 
 /// <summary>Where a handled file goes: processed/ or rejected/ (with a reason file).</summary>
-public sealed record TeamsInboxFileResult(bool Rejected, string Reason);
+public sealed record TeamsAnswerFileResult(bool Rejected, string Reason);
 
 /// <summary>
-/// Watches the OneDrive-synced inbox folder. OneDrive writes files in stages (placeholder, temp
+/// Watches the OneDrive-synced answers folder. OneDrive writes files in stages (placeholder, temp
 /// name, growing size) and FileSystemWatcher drops events, so the watcher is only a hint: a
 /// periodic rescan is the source of truth. A file is handled once it is complete: not a temp/
 /// placeholder name, non-empty, size and timestamp unchanged for <see cref="StableFor"/>, and
 /// openable without a sharing violation. Handled files move to processed/ or rejected/ (each
 /// capped at <see cref="KeepFiles"/>). Never throws from scans.
 /// </summary>
-public sealed class TeamsInboxWatcher : IDisposable
+public sealed class TeamsAnswerWatcher : IDisposable
 {
     public const string ProcessedFolderName = "processed";
     public const string RejectedFolderName = "rejected";
@@ -25,9 +25,9 @@ public sealed class TeamsInboxWatcher : IDisposable
     public static readonly TimeSpan EmptyFileTimeout = TimeSpan.FromMinutes(2);
 
     private readonly string _folder;
-    private readonly Func<TeamsInboxFile, Task<TeamsInboxFileResult>> _handler;
+    private readonly Func<TeamsAnswerFile, Task<TeamsAnswerFileResult>> _handler;
     private readonly Func<DateTimeOffset> _utcNow;
-    private readonly TeamsInboundLog? _log;
+    private readonly TeamsAskLog? _log;
     private readonly Dictionary<string, Observation> _observations = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _gate = new(1, 1);
     private FileSystemWatcher? _watcher;
@@ -38,11 +38,11 @@ public sealed class TeamsInboxWatcher : IDisposable
 
     private sealed record Observation(long Size, DateTime LastWriteUtc, DateTimeOffset StableSince);
 
-    public TeamsInboxWatcher(
+    public TeamsAnswerWatcher(
         string folder,
-        Func<TeamsInboxFile, Task<TeamsInboxFileResult>> handler,
+        Func<TeamsAnswerFile, Task<TeamsAnswerFileResult>> handler,
         Func<DateTimeOffset>? utcNow = null,
-        TeamsInboundLog? log = null)
+        TeamsAskLog? log = null)
     {
         _folder = folder;
         _handler = handler;
@@ -69,7 +69,7 @@ public sealed class TeamsInboxWatcher : IDisposable
     /// <summary>Starts the FileSystemWatcher (best effort) and the periodic rescan.</summary>
     public void Start()
     {
-        if (_disposed) throw new ObjectDisposedException(nameof(TeamsInboxWatcher));
+        if (_disposed) throw new ObjectDisposedException(nameof(TeamsAnswerWatcher));
         try { Directory.CreateDirectory(_folder); } catch { }
 
         try
@@ -114,7 +114,7 @@ public sealed class TeamsInboxWatcher : IDisposable
         }
     }
 
-    /// <summary>One pass over the inbox. Returns how many files were handled.</summary>
+    /// <summary>One pass over the answers folder. Returns how many files were handled.</summary>
     public async Task<int> ScanOnceAsync()
     {
         if (_disposed)
@@ -207,14 +207,14 @@ public sealed class TeamsInboxWatcher : IDisposable
             if (content == null)
                 continue; // still being written / synced; try again next scan
 
-            TeamsInboxFileResult result;
+            TeamsAnswerFileResult result;
             try
             {
-                result = await _handler(new TeamsInboxFile(path, content, new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero))).ConfigureAwait(false);
+                result = await _handler(new TeamsAnswerFile(path, content, new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero))).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                result = new TeamsInboxFileResult(true, $"handler error ({ex.GetType().Name})");
+                result = new TeamsAnswerFileResult(true, $"handler error ({ex.GetType().Name})");
             }
 
             Move(path, result.Rejected, result.Reason);
@@ -263,10 +263,17 @@ public sealed class TeamsInboxWatcher : IDisposable
         }
         catch (Exception ex)
         {
-            _log?.Write($"MOVE failed ({ex.GetType().Name}) file={Path.GetFileName(path)}");
+            _log?.Write($"MOVE failed ({ex.GetType().Name}) file={ShortName(path)}");
             // Couldn't move it: delete so it isn't handled again (dedupe would also catch it).
             try { File.Delete(path); } catch { }
         }
+    }
+
+    /// <summary>Answer files are named after the question id (a capability): log a prefix only.</summary>
+    private static string ShortName(string path)
+    {
+        var name = Path.GetFileName(path);
+        return name.Length <= 6 ? name : name[..6] + "…";
     }
 
     private static string UniquePath(string dir, string fileName)

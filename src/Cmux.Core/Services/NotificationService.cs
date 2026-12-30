@@ -28,7 +28,9 @@ public class NotificationService
         string title,
         string? subtitle,
         string body,
-        NotificationSource source)
+        NotificationSource source,
+        IReadOnlyList<string>? options = null,
+        bool ask = false)
     {
         var notification = new TerminalNotification
         {
@@ -39,6 +41,8 @@ public class NotificationService
             Subtitle = subtitle,
             Body = body,
             Source = source,
+            Options = options is { Count: > 0 } ? options : null,
+            Ask = ask,
             IsRead = false,
         };
 

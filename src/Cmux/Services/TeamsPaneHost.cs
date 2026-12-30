@@ -7,15 +7,15 @@ using Cmux.ViewModels;
 namespace Cmux.Services;
 
 /// <summary>
-/// <see cref="ITeamsInboundPaneHost"/> over the live view models. Lookups and writes run on the UI
-/// thread (same path as keyboard input); screen reads copy lines under the session's SyncRoot.
+/// <see cref="ITeamsPaneHost"/> over the live view models. Lookups and writes run on the UI
+/// thread (same path as keyboard input).
 /// </summary>
-public sealed class TeamsInboundPaneHost : ITeamsInboundPaneHost
+public sealed class TeamsPaneHost : ITeamsPaneHost
 {
     private static readonly TimeSpan InvokeTimeout = TimeSpan.FromSeconds(5);
     private readonly Func<MainViewModel?> _viewModel;
 
-    public TeamsInboundPaneHost(Func<MainViewModel?> viewModel) => _viewModel = viewModel;
+    public TeamsPaneHost(Func<MainViewModel?> viewModel) => _viewModel = viewModel;
 
     public TeamsPaneInfo? FindPane(TeamsPaneRef pane) => OnUi(() =>
     {
@@ -34,22 +34,6 @@ public sealed class TeamsInboundPaneHost : ITeamsInboundPaneHost
         session.Write(data);
         return true;
     });
-
-    public IReadOnlyList<string>? ReadScreen(TeamsPaneRef pane)
-    {
-        var session = OnUi(() => Resolve(pane).Session);
-        if (session == null)
-            return null;
-
-        var lines = new List<string>();
-        lock (session.SyncRoot)
-        {
-            var buffer = session.Buffer;
-            for (var row = 0; row < buffer.Rows; row++)
-                lines.Add(buffer.GetLineText(row));
-        }
-        return lines;
-    }
 
     private (WorkspaceViewModel? Workspace, SurfaceViewModel? Surface, TerminalSession? Session) Resolve(TeamsPaneRef pane)
     {

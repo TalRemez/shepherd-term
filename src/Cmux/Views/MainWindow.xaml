@@ -513,8 +513,8 @@
                                                    Foreground="{StaticResource ForegroundDimBrush}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Border>
-                                <!-- Teams inbound replies -->
-                                <TextBlock Text="Teams inbound" FontSize="10" Margin="0,0,12,0"
+                                <!-- Teams answers (briefly shows "Answered from Teams -> pane") -->
+                                <TextBlock Text="{Binding TeamsInboundLabel}" FontSize="10" Margin="0,0,12,0"
                                            Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"
                                            ToolTip="{Binding TeamsInboundTooltip}"
                                            Visibility="{Binding TeamsInboundActive, Converter={StaticResource BoolToVisibility}}" />

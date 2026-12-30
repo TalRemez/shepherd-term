@@ -20,7 +20,8 @@ public interface IDaemonSessionHost
     /// <summary>Sessions whose shell is still running.</summary>
     int LiveSessionCount { get; }
 
-    DaemonSessionInfo CreateSession(string paneId, int cols, int rows, string? workingDirectory, string? command);
+    /// <param name="environment">Extra environment variables for a new shell (ignored when attaching).</param>
+    DaemonSessionInfo CreateSession(string paneId, int cols, int rows, string? workingDirectory, string? command, IReadOnlyDictionary<string, string>? environment = null);
     void WriteToSession(string paneId, byte[] data);
     void ResizeSession(string paneId, int cols, int rows);
     void CloseSession(string paneId);

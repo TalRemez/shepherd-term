@@ -76,6 +76,9 @@ public class DaemonRequest
     public string? WorkingDirectory { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Command { get; set; }
+    /// <summary>Extra environment variables for a new shell (SESSION_CREATE; e.g. CMUX_PANE_ID).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? Environment { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Data { get; set; }
     /// <summary>When true a v2 daemon sends no response (fire-and-forget).</summary>

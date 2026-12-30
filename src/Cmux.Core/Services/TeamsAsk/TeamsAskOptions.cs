@@ -4,43 +4,38 @@ using Cmux.Core.Config;
 
 namespace Cmux.Core.Services;
 
-/// <summary>Snapshot of the Teams inbound (reply) options, built from <see cref="CmuxSettings"/>.</summary>
-public sealed record TeamsInboundOptions
+/// <summary>Snapshot of the Teams ask &amp; answer options, built from <see cref="CmuxSettings"/>.</summary>
+public sealed record TeamsAskOptions
 {
-    public const int DefaultMaxMessageLength = 2000;
+    public const int DefaultMaxAnswerLength = 2000;
 
+    /// <summary>Teams forwarding is on: questions can be issued and the answers folder is watched.</summary>
     public bool Enabled { get; init; }
-    /// <summary>Resolved inbox folder (null if none could be determined).</summary>
-    public string? InboxFolder { get; init; }
-    public bool AllowScreen { get; init; }
-    public TimeSpan CodeLifetime { get; init; } = TimeSpan.FromHours(24);
-    public TimeSpan MaxMessageAge { get; init; } = TimeSpan.FromMinutes(15);
-    public bool NormalizePunctuation { get; init; } = true;
-    /// <summary>
-    /// Codes live for <see cref="CodeLifetime"/> after the pane's last notification. When false,
-    /// a routed reply also extends the code so a back-and-forth can continue past that window.
-    /// </summary>
-    public bool RequireRecentNotification { get; init; } = true;
-    public int MaxMessageLength { get; init; } = DefaultMaxMessageLength;
+    /// <summary>Ordinary pane notifications become questions (explicit <c>cmux ask</c> always does).</summary>
+    public bool TwoWay { get; init; } = true;
+    /// <summary>Resolved answers folder (null if none could be determined).</summary>
+    public string? AnswersFolder { get; init; }
+    public TimeSpan QuestionLifetime { get; init; } = TimeSpan.FromHours(24);
+    /// <summary>Configured recipient UPN ("my account"); null = use the one learned from the first answer.</summary>
+    public string? MyAccount { get; init; }
+    public int MaxAnswerLength { get; init; } = DefaultMaxAnswerLength;
     /// <summary>Pause between typing the text and pressing Enter (TUIs treat one fast chunk as a paste).</summary>
     public TimeSpan EnterDelay { get; init; } = TimeSpan.FromMilliseconds(150);
 
-    public static TeamsInboundOptions FromSettings(CmuxSettings s, Func<string, string?>? environment = null) => new()
+    public static TeamsAskOptions FromSettings(CmuxSettings s, Func<string, string?>? environment = null) => new()
     {
-        Enabled = s.TeamsInboundEnabled,
-        InboxFolder = ResolveInboxFolder(s.TeamsInboundFolder, environment ?? Environment.GetEnvironmentVariable),
-        AllowScreen = s.TeamsInboundAllowScreen,
-        CodeLifetime = TimeSpan.FromHours(Math.Clamp(s.TeamsInboundCodeLifetimeHours, 1, 24 * 14)),
-        MaxMessageAge = TimeSpan.FromMinutes(Math.Clamp(s.TeamsInboundMaxMessageAgeMinutes, 1, 24 * 60)),
-        NormalizePunctuation = s.TeamsInboundNormalizePunctuation,
-        RequireRecentNotification = s.TeamsInboundRequireRecentNotification,
+        Enabled = s.TeamsNotificationsEnabled,
+        TwoWay = s.TeamsTwoWayReplies,
+        AnswersFolder = ResolveAnswersFolder(s.TeamsAnswersFolder, environment ?? Environment.GetEnvironmentVariable),
+        QuestionLifetime = TimeSpan.FromHours(Math.Clamp(s.TeamsQuestionLifetimeHours, 1, 24 * 14)),
+        MyAccount = string.IsNullOrWhiteSpace(s.TeamsRecipient) ? null : s.TeamsRecipient.Trim(),
     };
 
     /// <summary>
-    /// Configured folder (environment variables expanded), else <c>%OneDriveCommercial%\cmux\inbox</c>,
-    /// else <c>%OneDrive%\cmux\inbox</c>, else null.
+    /// Configured folder (environment variables expanded), else <c>%OneDriveCommercial%\cmux\answers</c>,
+    /// else <c>%OneDrive%\cmux\answers</c>, else null.
     /// </summary>
-    public static string? ResolveInboxFolder(string? configured, Func<string, string?> environment)
+    public static string? ResolveAnswersFolder(string? configured, Func<string, string?> environment)
     {
         if (!string.IsNullOrWhiteSpace(configured))
             return ExpandVariables(configured.Trim(), environment);
@@ -49,7 +44,7 @@ public sealed record TeamsInboundOptions
         {
             var root = environment(variable);
             if (!string.IsNullOrWhiteSpace(root))
-                return System.IO.Path.Combine(root.Trim(), "cmux", "inbox");
+                return System.IO.Path.Combine(root.Trim(), "cmux", "answers");
         }
         return null;
     }
@@ -80,9 +75,10 @@ public sealed record TeamsInboundOptions
 
 /// <summary>
 /// Append-only decision log (<c>%LOCALAPPDATA%\cmux\logs\teams-inbound.log</c> in production).
-/// Records decisions and reasons, never message text or the webhook URL. Rotates at 1 MB.
+/// Records decisions, reasons, a short question-id prefix and pane ids; never answer text or the
+/// webhook URL. Rotates at 1 MB.
 /// </summary>
-public sealed class TeamsInboundLog
+public sealed class TeamsAskLog
 {
     public const long MaxBytes = 1024 * 1024;
 
@@ -93,7 +89,7 @@ public sealed class TeamsInboundLog
     private readonly Func<DateTimeOffset> _utcNow;
     private readonly object _lock = new();
 
-    public TeamsInboundLog(string? path, Func<DateTimeOffset>? utcNow = null)
+    public TeamsAskLog(string? path, Func<DateTimeOffset>? utcNow = null)
     {
         _path = path;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
@@ -104,7 +100,7 @@ public sealed class TeamsInboundLog
     public void Write(string line)
     {
         var entry = $"{_utcNow().UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture)} {OneLine(line)}";
-        System.Diagnostics.Debug.WriteLine($"[TeamsInbound] {entry}");
+        System.Diagnostics.Debug.WriteLine($"[TeamsAsk] {entry}");
         if (string.IsNullOrEmpty(_path))
             return;
         lock (_lock)
@@ -121,7 +117,7 @@ public sealed class TeamsInboundLog
             }
             catch
             {
-                // Logging must never break message handling.
+                // Logging must never break answer handling.
             }
         }
     }

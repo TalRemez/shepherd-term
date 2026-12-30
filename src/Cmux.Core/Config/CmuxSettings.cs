@@ -61,21 +61,23 @@ public class CmuxSettings
     public int TeamsMinIntervalSeconds { get; set; } = 10;
     public bool TeamsIncludeWorkingDirectory { get; set; } = true;
 
-    // ── Teams replies (inbound) ─────────────────────────────────
-    // Off by default; also needs pairing (stored in teams-inbound-state.json, not here).
+    // ── Teams two-way (ask & answer cards) ──────────────────────
+    // Questions are answered by tapping a button / typing on the Teams card; a Power Automate
+    // flow saves the card submission as <questionId>.json into a OneDrive-synced folder.
+    // Outstanding questions live in teams-ask-state.json, not here.
 
-    public bool TeamsInboundEnabled { get; set; } = false;
-    /// <summary>OneDrive-synced inbox folder ("" = %OneDriveCommercial%\cmux\inbox, else %OneDrive%\cmux\inbox).</summary>
-    public string TeamsInboundFolder { get; set; } = "";
-    /// <summary>Allow "#CODE !screen" to post the pane's last lines to Teams.</summary>
-    public bool TeamsInboundAllowScreen { get; set; } = false;
-    public int TeamsInboundCodeLifetimeHours { get; set; } = 24;
-    /// <summary>Ignore messages older than this (protects against replaying a backlog after a sync outage).</summary>
-    public int TeamsInboundMaxMessageAgeMinutes { get; set; } = 15;
-    /// <summary>Map smart quotes/dashes from mobile keyboards to ASCII.</summary>
-    public bool TeamsInboundNormalizePunctuation { get; set; } = true;
-    /// <summary>Codes expire a fixed time after the pane's last notification (replies don't extend them).</summary>
-    public bool TeamsInboundRequireRecentNotification { get; set; } = true;
+    /// <summary>Pane notifications become question cards that can be answered from Teams.</summary>
+    public bool TeamsTwoWayReplies { get; set; } = true;
+    /// <summary>OneDrive-synced answers folder ("" = %OneDriveCommercial%\cmux\answers, else %OneDrive%\cmux\answers).</summary>
+    public string TeamsAnswersFolder { get; set; } = "";
+    /// <summary>A question can be answered for this many hours.</summary>
+    public int TeamsQuestionLifetimeHours { get; set; } = 24;
+    /// <summary>
+    /// Your Teams sign-in (UPN): sent as "recipient" so the flow knows whom to message, and (when
+    /// set here) the only responder whose answers are accepted. Empty = the Windows sign-in UPN,
+    /// else the responder learned from the first valid answer.
+    /// </summary>
+    public string TeamsRecipient { get; set; } = "";
 
     // ── Collections ─────────────────────────────────────────────
 

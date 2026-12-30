@@ -1381,10 +1381,10 @@
 
                         <Border Background="#FF1A1A1A" CornerRadius="6" Padding="14,12" Margin="0,0,0,10">
                             <StackPanel>
-                                <TextBlock Text="Teams notifications" FontWeight="SemiBold" FontSize="14"
+                                <TextBlock Text="Microsoft Teams" FontWeight="SemiBold" FontSize="14"
                                            Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,4" />
                                 <TextBlock Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"
-                                           Text="Forward cmux notifications to a Microsoft Teams channel or chat. In Teams, create a Workflow from the template &quot;Send webhook alerts to a channel&quot; (or the chat variant) and put its HTTP POST URL in %LOCALAPPDATA%\cmux\cmux.env as CMUX_TEAMS_WEBHOOK_URL=..., in the CMUX_TEAMS_WEBHOOK_URL user environment variable, or paste it below (stored encrypted with Windows DPAPI, never in settings.json). Changes apply on the next send." />
+                                           Text="Get agent questions as cards in Teams and answer them with a tap, even from your phone. Setup: 1) import the cmux flow in Power Automate (docs/teams-flow.md), 2) paste its trigger URL below or put CMUX_TEAMS_WEBHOOK_URL=... in %LOCALAPPDATA%\cmux\cmux.env, 3) click Test round trip. Answers are only typed into the pane that asked, never run by cmux." />
 
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
@@ -1393,7 +1393,7 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Enable" Style="{StaticResource SectionLabel}" />
                                     <CheckBox x:Name="TeamsEnabledCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Forward notifications to Teams" />
+                                              Content="Send notifications to Teams" />
                                 </Grid>
 
                                 <Grid Margin="0,0,0,10">
@@ -1401,22 +1401,63 @@
                                         <ColumnDefinition Width="160" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Webhook URL" Style="{StaticResource SectionLabel}" />
-                                    <Grid Grid.Column="1">
-                                        <PasswordBox x:Name="TeamsWebhookUrlBox" Style="{StaticResource SettingsPasswordBox}" />
-                                        <TextBox x:Name="TeamsWebhookUrlTextBox" Style="{StaticResource SettingsTextBox}" Visibility="Collapsed" />
-                                    </Grid>
-                                    <CheckBox x:Name="TeamsShowUrlCheck" Grid.Column="2" Style="{StaticResource SettingsCheck}"
-                                              Content="Show" Margin="8,0,0,0" VerticalAlignment="Center"
-                                              Checked="TeamsShowUrl_Changed" Unchecked="TeamsShowUrl_Changed" />
-                                    <Button Grid.Column="3" Content="Clear" Style="{StaticResource CmuxButton}" Padding="10,5"
+                                    <TextBlock Text="Flow URL" Style="{StaticResource SectionLabel}" />
+                                    <PasswordBox x:Name="TeamsWebhookUrlBox" Grid.Column="1" Style="{StaticResource SettingsPasswordBox}"
+                                                 ToolTip="Paste the flow's HTTP POST URL. Stored encrypted with Windows DPAPI, never in settings.json, and never shown again." />
+                                    <Button Grid.Column="2" Content="Clear" Style="{StaticResource CmuxButton}" Padding="10,5"
                                             Margin="8,0,0,0" Click="ClearTeamsWebhook_Click" />
                                 </Grid>
                                 <TextBlock x:Name="TeamsUrlSourceText" Margin="160,-4,0,10" FontSize="12" TextWrapping="Wrap"
                                            Foreground="{StaticResource ForegroundDimBrush}"
                                            ToolTip="The URL is resolved on every send, first match wins: %LOCALAPPDATA%\cmux\cmux.env (CMUX_TEAMS_WEBHOOK_URL=...), then the CMUX_TEAMS_WEBHOOK_URL user/process environment variable, then the URL saved here." />
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Recipient" Style="{StaticResource SectionLabel}" />
+                                    <TextBox x:Name="TeamsRecipientBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}"
+                                             ToolTip="Optional: your Teams sign-in (e.g. you@company.com). Empty = your Windows sign-in, else learned from your first answer. When set here, only answers from this account are accepted." />
+                                </Grid>
+                                <TextBlock x:Name="TeamsRecipientText" Margin="160,-4,0,10" FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{StaticResource ForegroundDimBrush}" />
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Two-way" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="TeamsTwoWayCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Two-way replies: pane notifications get answer buttons (cmux ask always does)" />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Answers folder" Style="{StaticResource SectionLabel}" />
+                                    <TextBox x:Name="TeamsAnswersFolderBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}"
+                                             ToolTip="Leave empty for %OneDriveCommercial%\cmux\answers (or %OneDrive%\cmux\answers). The flow saves answers to /cmux/answers in your OneDrive. Environment variables are expanded." />
+                                    <Button Grid.Column="2" Content="Browse..." Style="{StaticResource CmuxButton}" Padding="10,5"
+                                            Margin="8,0,0,0" Click="TeamsAnswersBrowse_Click" />
+                                </Grid>
+                                <TextBlock x:Name="TeamsAnswersFolderHint" Margin="160,-4,0,10" FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{StaticResource ForegroundDimBrush}" />
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Question lifetime (h)" Style="{StaticResource SectionLabel}" />
+                                    <TextBox x:Name="TeamsQuestionLifetimeBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
+                                             HorizontalAlignment="Left" ToolTip="A question card can be answered for this many hours (1-336)." />
+                                </Grid>
 
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
@@ -1446,7 +1487,7 @@
                                     <TextBlock Text="Min Interval (sec)" Style="{StaticResource SectionLabel}" />
                                     <TextBox x:Name="TeamsMinIntervalBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
                                              HorizontalAlignment="Left"
-                                             ToolTip="At most one Teams message per pane in this many seconds; bursts are collapsed and counted in the next message. 0 = no limit." />
+                                             ToolTip="At most one plain notification per pane in this many seconds; bursts are collapsed and counted in the next message. Questions are never rate limited. 0 = no limit." />
                                 </Grid>
 
                                 <Grid Margin="0,0,0,10">
@@ -1459,123 +1500,22 @@
                                               Content="Include working directory" />
                                 </Grid>
 
-                                <Grid Margin="0,4,0,0">
+                                <Grid Margin="0,4,0,6">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="160" />
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <Button x:Name="TeamsTestButton" Grid.Column="1" Content="Send test notification"
-                                            Style="{StaticResource CmuxButton}" Padding="10,5" Click="TeamsTest_Click" />
-                                    <TextBlock x:Name="TeamsStatusText" Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center"
-                                               Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" TextWrapping="Wrap" />
-                                </Grid>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Background="#FF1A1A1A" CornerRadius="6" Padding="14,12" Margin="0,0,0,10">
-                            <StackPanel>
-                                <TextBlock Text="Replies from Teams" FontWeight="SemiBold" FontSize="14"
-                                           Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,4" />
-                                <TextBlock Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"
-                                           Text="Answer agents from Teams (e.g. your phone). A Power Automate flow saves each chat message as a JSON file in a OneDrive folder; cmux watches the synced folder and types replies that carry a card's code (e.g. #K7Q yes) into that pane. Needs Teams notifications above and pairing below. Replies are only typed as input, never run by cmux. See README, Replying from Teams." />
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Enable" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="TeamsInboundEnabledCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Route Teams replies into panes" />
+                                    <Button x:Name="TeamsRoundTripButton" Grid.Column="1" Content="Test round trip"
+                                            Style="{StaticResource CmuxButton}" Padding="10,5" Click="TeamsRoundTrip_Click"
+                                            ToolTip="Sends a question card to Teams. Tap any button on it; cmux confirms when the answer arrives." />
+                                    <TextBlock x:Name="TeamsRoundTripText" Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center"
+                                               Foreground="{StaticResource ForegroundBrush}" FontSize="12" TextWrapping="Wrap" />
                                 </Grid>
 
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Inbox folder" Style="{StaticResource SectionLabel}" />
-                                    <TextBox x:Name="TeamsInboundFolderBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}"
-                                             ToolTip="Leave empty for %OneDriveCommercial%\cmux\inbox (or %OneDrive%\cmux\inbox). Environment variables are expanded." />
-                                    <Button Grid.Column="2" Content="Browse..." Style="{StaticResource CmuxButton}" Padding="10,5"
-                                            Margin="8,0,0,0" Click="TeamsInboundBrowse_Click" />
-                                </Grid>
-                                <TextBlock x:Name="TeamsInboundFolderHint" Margin="160,-4,0,10" FontSize="12" TextWrapping="Wrap"
+                                <TextBlock x:Name="TeamsStatusText" Margin="160,0,0,2" FontSize="12" TextWrapping="Wrap"
                                            Foreground="{StaticResource ForegroundDimBrush}" />
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Pairing" Style="{StaticResource SectionLabel}" />
-                                    <TextBlock x:Name="TeamsPairingText" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap"
-                                               Foreground="{StaticResource ForegroundBrush}" FontSize="12" />
-                                    <Button x:Name="TeamsPairCopyButton" Grid.Column="2" Content="Copy" Style="{StaticResource CmuxButton}"
-                                            Padding="10,5" Margin="8,0,0,0" Visibility="Collapsed" Click="TeamsPairCopy_Click"
-                                            ToolTip="Copy the pairing message, then paste it into the Teams chat" />
-                                    <Button x:Name="TeamsPairButton" Grid.Column="3" Content="Show pairing code" Style="{StaticResource CmuxButton}"
-                                            Padding="10,5" Margin="8,0,0,0" Click="TeamsPair_Click" />
-                                    <Button x:Name="TeamsUnpairButton" Grid.Column="4" Content="Unpair" Style="{StaticResource CmuxButton}"
-                                            Padding="10,5" Margin="8,0,0,0" Click="TeamsUnpair_Click" />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Screen" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="TeamsInboundScreenCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Allow screen replies (#CODE !screen posts the pane's last 25 lines, secrets redacted)" />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Punctuation" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="TeamsInboundNormalizeCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Normalise smart quotes and dashes to ASCII" />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Codes" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="TeamsInboundRecentCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Only route to panes that notified within the code lifetime (replies don't extend it)" />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Code lifetime (hours)" Style="{StaticResource SectionLabel}" />
-                                    <TextBox x:Name="TeamsInboundLifetimeBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
-                                             HorizontalAlignment="Left" ToolTip="A reply code stops working this long after the pane's last notification (1-336)." />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Max message age (min)" Style="{StaticResource SectionLabel}" />
-                                    <TextBox x:Name="TeamsInboundMaxAgeBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
-                                             HorizontalAlignment="Left" ToolTip="Older messages are rejected, so a OneDrive sync backlog is never replayed into panes (1-1440)." />
-                                </Grid>
-
-                                <TextBlock x:Name="TeamsInboundStatusText" Margin="160,0,0,0" FontSize="12" TextWrapping="Wrap"
+                                <TextBlock x:Name="TeamsAnswerStatusText" Margin="160,0,0,0" FontSize="12" TextWrapping="Wrap"
                                            Foreground="{StaticResource ForegroundDimBrush}" />
                             </StackPanel>
                         </Border>

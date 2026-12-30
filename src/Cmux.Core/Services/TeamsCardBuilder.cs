@@ -8,37 +8,48 @@ using Cmux.Core.Models;
 namespace Cmux.Core.Services;
 
 /// <summary>
-/// Builds the Teams Workflows ("Post to a channel when a webhook request is received")
-/// message payload: a single Adaptive Card attachment.
+/// Builds the Teams webhook payload. One payload works with both flows: the "Send webhook alerts to
+/// a chat" template reads <c>attachments</c> (and ignores the rest); the cmux ask &amp; answer flow
+/// reads <c>kind</c>, <c>questionId</c> and <c>card</c> (the Adaptive Card as a JSON string, which
+/// is what "Post adaptive card and wait for a response" takes as its Message).
 /// </summary>
 public static partial class TeamsCardBuilder
 {
     public const int MaxTitleLength = 200;
     public const int MaxBodyLength = 2000;
     public const int MaxFieldLength = 300;
+    public const int MaxOptions = 9;
+    public const int MaxOptionLabelLength = 40;
     public const string Ellipsis = "…";
 
+    public const string KindNotify = "notify";
+    public const string KindQuestion = "question";
+    /// <summary>Id of the card's text input; the flow merges it into the submitted data.</summary>
+    public const string AnswerInputId = "answer";
+
+    /// <summary>Default quick answers for agent panes: label → action token.</summary>
+    public static IReadOnlyList<(string Label, string Action)> DefaultQuickAnswers { get; } =
+    [
+        ("1", "!1"), ("2", "!2"), ("3", "!3"),
+        ("Yes (y)", "!y"), ("No (n)", "!n"), ("Enter", "!enter"), ("Esc", "!esc"),
+    ];
+
+    private static readonly JsonSerializerOptions CompactJson = new() { WriteIndented = false };
+
     /// <summary>
-    /// Builds the full webhook payload for a notification.
+    /// Builds the full webhook payload for a notification (<c>kind = notify</c>).
     /// </summary>
     public static JsonObject Build(
         TerminalNotification notification,
         TeamsNotificationContext context,
         bool includeWorkingDirectory,
         int suppressedCount,
-        string? replyCode = null)
+        string? recipient = null)
     {
         var body = new JsonArray();
 
-        var title = Clean(notification.Title, MaxTitleLength);
-        if (string.IsNullOrWhiteSpace(title))
-            title = "cmux notification";
-
+        var title = CardTitle(notification);
         body.Add(TextBlock(title, weight: "Bolder", size: "Medium"));
-
-        // Several agents share one chat: the code is how a reply finds its way back to this pane.
-        if (!string.IsNullOrEmpty(replyCode))
-            body.Add(TextBlock(ReplyHint(replyCode), size: "Medium", color: "Accent"));
 
         var subtitle = Clean(notification.Subtitle, MaxFieldLength);
         if (!string.IsNullOrWhiteSpace(subtitle))
@@ -67,16 +78,144 @@ public static partial class TeamsCardBuilder
 
         body.Add(TextBlock(FormatTimestamp(notification.Timestamp), isSubtle: true, size: "Small"));
 
-        var fallback = string.IsNullOrEmpty(replyCode) ? title : $"#{replyCode} {title}";
-        return WrapCard(body, fallback);
+        return Envelope(CreateCard(body, title), KindNotify, null, title, PlainText(notification.Body), recipient);
     }
 
-    /// <summary>"Reply with **#K7Q** …" line shown on cards that accept replies.</summary>
-    public static string ReplyHint(string replyCode) =>
-        $"Reply with **#{replyCode}** followed by your answer (or #{replyCode} !enter, !esc, !1…!9)";
+    /// <summary>
+    /// Builds the payload for a question card (<c>kind = question</c>): quick-answer buttons and a
+    /// text input, each submitting <c>{questionId, action}</c>.
+    /// </summary>
+    public static JsonObject BuildQuestion(
+        TerminalNotification notification,
+        TeamsNotificationContext context,
+        string questionId,
+        bool includeWorkingDirectory,
+        string? recipient = null)
+    {
+        var body = new JsonArray();
+        var title = CardTitle(notification);
+        body.Add(TextBlock(title, weight: "Bolder", size: "Medium"));
 
-    /// <summary>Wraps card body elements into the Workflows webhook message payload.</summary>
-    public static JsonObject WrapCard(JsonArray body, string? fallbackText = null)
+        var subtitle = Clean(notification.Subtitle, MaxFieldLength);
+        if (!string.IsNullOrWhiteSpace(subtitle))
+            body.Add(TextBlock(subtitle, isSubtle: true));
+
+        var text = Clean(notification.Body, MaxBodyLength);
+        if (!string.IsNullOrWhiteSpace(text))
+            body.Add(TextBlock(ToMarkdownParagraphs(text)));
+
+        body.Add(TextBlock(BuildSourceLine(context, notification.Timestamp), isSubtle: true, size: "Small", spacing: "Medium"));
+        if (includeWorkingDirectory)
+        {
+            var cwd = Clean(context.WorkingDirectory, MaxFieldLength);
+            if (!string.IsNullOrWhiteSpace(cwd))
+                body.Add(TextBlock(cwd, isSubtle: true, size: "Small", monospace: true));
+        }
+
+        AddAnswerControls(body, questionId, QuickAnswers(notification.Options));
+        return Envelope(CreateCard(body, title), KindQuestion, questionId, title, PlainText(notification.Body), recipient);
+    }
+
+    /// <summary>Settings → "Test round trip": a question card any button of which completes the test.</summary>
+    public static JsonObject BuildTestQuestion(string questionId, DateTime timestamp, string? recipient = null)
+    {
+        const string title = "cmux test: tap any button";
+        var body = new JsonArray
+        {
+            TextBlock(title, weight: "Bolder", size: "Medium"),
+            TextBlock("When cmux shows \"Round trip works\", answers from Teams reach your panes."),
+            TextBlock(BuildSourceLine(new TeamsNotificationContext { WorkspaceName = "Settings", PaneTitle = "Test round trip" }, timestamp),
+                isSubtle: true, size: "Small", spacing: "Medium"),
+        };
+        AddAnswerControls(body, questionId, [("OK", "!enter"), ("Yes (y)", "!y"), ("No (n)", "!n")]);
+        return Envelope(CreateCard(body, title), KindQuestion, questionId, "cmux test", title, recipient);
+    }
+
+    public static string BuildTestQuestionJson(string questionId, DateTime timestamp, string? recipient = null) =>
+        BuildTestQuestion(questionId, timestamp, recipient).ToJsonString(CompactJson);
+
+    /// <summary>Buttons for explicit options (<c>!1</c>…<c>!9</c>), or the default quick answers.</summary>
+    public static IReadOnlyList<(string Label, string Action)> QuickAnswers(IReadOnlyList<string>? options)
+    {
+        var cleaned = (options ?? [])
+            .Select(o => Truncate(Sanitize(o).Replace('\n', ' '), MaxOptionLabelLength))
+            .Where(o => o.Length > 0)
+            .Take(MaxOptions)
+            .ToList();
+        if (cleaned.Count == 0)
+            return DefaultQuickAnswers;
+        return cleaned.Select((label, i) => (label, $"!{i + 1}")).ToList();
+    }
+
+    /// <summary>Splits <c>"Yes,Yes don't ask again,No"</c> into options (empty parts dropped).</summary>
+    public static IReadOnlyList<string> ParseOptions(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? []
+            : value.Split(',').Select(o => o.Trim()).Where(o => o.Length > 0).Take(MaxOptions).ToList();
+
+    private static void AddAnswerControls(JsonArray body, string questionId, IReadOnlyList<(string Label, string Action)> answers)
+    {
+        // A few short ActionSets instead of one long row: Teams shows a limited number of buttons
+        // per row (extra ones go into an overflow menu), so keep rows small. Long labels get a row each.
+        List<List<(string Label, string Action)>> rows;
+        if (ReferenceEquals(answers, DefaultQuickAnswers))
+            rows = [answers.Take(3).ToList(), answers.Skip(3).ToList()];
+        else
+        {
+            var perRow = answers.Any(a => a.Label.Length > 12) ? 1 : 3;
+            rows = answers.Chunk(perRow).Select(c => c.ToList()).ToList();
+        }
+
+        var first = true;
+        foreach (var row in rows)
+        {
+            var actions = new JsonArray();
+            foreach (var (label, action) in row)
+                actions.Add(SubmitAction(label, questionId, action));
+            var set = new JsonObject { ["type"] = "ActionSet", ["actions"] = actions };
+            if (first)
+                set["spacing"] = "Medium";
+            first = false;
+            body.Add(set);
+        }
+
+        body.Add(new JsonObject
+        {
+            ["type"] = "Input.Text",
+            ["id"] = AnswerInputId,
+            ["placeholder"] = "Type an answer…",
+            ["isMultiline"] = false,
+            ["maxLength"] = MaxBodyLength,
+            ["spacing"] = "Medium",
+        });
+        body.Add(new JsonObject
+        {
+            ["type"] = "ActionSet",
+            ["actions"] = new JsonArray { SubmitAction("Send", questionId, TeamsAnswerKeys.TextAction) },
+        });
+    }
+
+    private static JsonObject SubmitAction(string title, string questionId, string action) => new()
+    {
+        ["type"] = "Action.Submit",
+        ["title"] = title,
+        ["data"] = new JsonObject
+        {
+            ["questionId"] = questionId,
+            ["action"] = action,
+        },
+    };
+
+    private static string CardTitle(TerminalNotification notification)
+    {
+        var title = Clean(notification.Title, MaxTitleLength);
+        return string.IsNullOrWhiteSpace(title) ? "cmux notification" : title;
+    }
+
+    private static string PlainText(string? value) => Truncate(Sanitize(value), MaxBodyLength);
+
+    /// <summary>An Adaptive Card 1.4 with the given body.</summary>
+    public static JsonObject CreateCard(JsonArray body, string? fallbackText = null)
     {
         var card = new JsonObject
         {
@@ -87,8 +226,18 @@ public static partial class TeamsCardBuilder
         };
         if (!string.IsNullOrEmpty(fallbackText))
             card["fallbackText"] = fallbackText;
+        return card;
+    }
 
-        return new JsonObject
+    /// <summary>
+    /// The webhook payload: the Workflows message envelope (<c>type</c>, <c>attachments</c>) plus the
+    /// fields the ask &amp; answer flow reads (<c>kind</c>, <c>questionId</c>, <c>card</c> as a string,
+    /// <c>title</c>, <c>text</c>, <c>recipient</c>: the user's UPN, so the flow needs no hardcoded address).
+    /// </summary>
+    public static JsonObject Envelope(JsonObject card, string kind, string? questionId, string? title, string? text, string? recipient = null)
+    {
+        var cardJson = card.ToJsonString(CompactJson);
+        var payload = new JsonObject
         {
             ["type"] = "message",
             ["attachments"] = new JsonArray
@@ -100,7 +249,15 @@ public static partial class TeamsCardBuilder
                     ["content"] = card,
                 },
             },
+            ["kind"] = kind,
         };
+        if (questionId != null)
+            payload["questionId"] = questionId;
+        payload["card"] = cardJson;
+        payload["title"] = title ?? "";
+        payload["text"] = text ?? "";
+        payload["recipient"] = recipient ?? "";
+        return payload;
     }
 
     public static string BuildJson(
@@ -108,9 +265,23 @@ public static partial class TeamsCardBuilder
         TeamsNotificationContext context,
         bool includeWorkingDirectory,
         int suppressedCount,
-        string? replyCode = null) =>
-        Build(notification, context, includeWorkingDirectory, suppressedCount, replyCode)
-            .ToJsonString(new JsonSerializerOptions { WriteIndented = false });
+        string? recipient = null) =>
+        Build(notification, context, includeWorkingDirectory, suppressedCount, recipient).ToJsonString(CompactJson);
+
+    public static string BuildQuestionJson(
+        TerminalNotification notification,
+        TeamsNotificationContext context,
+        string questionId,
+        bool includeWorkingDirectory,
+        string? recipient = null) =>
+        BuildQuestion(notification, context, questionId, includeWorkingDirectory, recipient).ToJsonString(CompactJson);
+
+    /// <summary>"cmux • workspace • pane • 14:02" (empty parts are skipped).</summary>
+    public static string BuildSourceLine(TeamsNotificationContext context, DateTime timestamp)
+    {
+        var local = timestamp.Kind == DateTimeKind.Local ? timestamp : DateTime.SpecifyKind(timestamp, DateTimeKind.Utc).ToLocalTime();
+        return BuildSourceLine(context) + " • " + local.ToString("HH:mm", CultureInfo.InvariantCulture);
+    }
 
     /// <summary>"cmux • workspace • pane" (empty parts are skipped).</summary>
     public static string BuildSourceLine(TeamsNotificationContext context)
