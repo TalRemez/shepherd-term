@@ -105,7 +105,7 @@ Close the window whenever you like: your shells keep running in the daemon and r
 
 **Panes**: `Ctrl+D` split right · `Ctrl+Shift+D` split down · `Ctrl+Alt+Arrow` focus neighbour · `Ctrl+Shift+Z` zoom
 
-**Productivity**: `Ctrl+Shift+P` command palette · `Ctrl+Shift+F` search · `Ctrl+Shift+L` command logs · `Ctrl+Shift+V` session vault · `Ctrl+Alt+H` history picker · `Ctrl+I` notifications · `Ctrl+Shift+U` latest unread · `Ctrl+,` settings
+**Productivity**: `Ctrl+Shift+P` command palette · `Ctrl+Shift+F` search · `Ctrl+Shift+L` command logs · `Ctrl+Shift+V` session vault · `Ctrl+Alt+H` history picker · `Ctrl+I` notifications · `Ctrl+Shift+U` latest unread · `Ctrl+Shift+Y` away from cmux (Teams) · `Ctrl+,` settings
 
 **In the terminal**: `Ctrl+C` copies when text is selected, otherwise interrupts · `Ctrl+V` / `Shift+Insert` paste · `Ctrl+Backspace` delete word · `Ctrl+←/→` word movement · `Alt+<key>` is sent as Meta to the shell
 
@@ -117,7 +117,8 @@ The CLI talks to the running app over a named pipe (`\\.\pipe\cmux`).
 
 ```powershell
 cmux notify --title "Claude Code" --body "Waiting for input"
-cmux ask --title "Claude Code" --body "Deploy now?" --options "Yes,No"   # answerable from Teams
+cmux ask --title "Claude Code" --body "Deploy now?" --options "Yes,No"   # answerable from Teams: types "Yes" + Enter
+cmux ask --title "Claude Code" --body "Allow edit?" --menu "Yes,Yes always,No"   # presses 1 / 2 / 3
 cmux workspace list
 cmux workspace create --name "My Project"
 cmux workspace select --index 0
@@ -158,13 +159,21 @@ Add hooks to `~/.claude/settings.json` so Claude Code pings you when it's waitin
 }
 ```
 
-Any other tool works the same way: call `cmux notify` from its hook or completion command.
+Hooks run inside the pane's shell, so `CMUX_PANE_ID` ties them to the right pane and, with Teams set up, you can answer from Teams. Claude Code's permission prompt is a numbered menu, so a question for it should press the digit:
+
+```json
+"Notification": [
+  { "hooks": [ { "type": "command", "command": "cmux ask --title \"Claude Code\" --body \"Needs your input\" --menu \"Yes,Yes don't ask again,No\"" } ] }
+]
+```
+
+Any other tool works the same way: call `cmux notify` / `cmux ask` from its hook or completion command.
 
 ---
 
 ## Microsoft Teams notifications
 
-cmux can send notifications to you in Teams, and you can **answer agents from Teams**, for example from your phone. When an agent asks something, the Teams card has answer buttons (**1**, **2**, **3**, **Yes**, **No**, **Enter**, **Esc**, or the agent's own options) and a text box. Your answer is typed into the pane that asked, and only that pane.
+cmux can send notifications to you in Teams, and you can **answer agents from Teams**, for example from your phone. When an agent asks something, the Teams card has a text box with **Send (types + Enter)** and a row of buttons (see [Card buttons](#card-buttons)). Your answer is typed into the pane that asked, and only that pane.
 
 Only standard Power Automate connectors are used (Teams, OneDrive for Business): no premium licence, no Azure app registration and no IT approval.
 
@@ -177,25 +186,44 @@ Only standard Power Automate connectors are used (Teams, OneDrive for Business):
    CMUX_TEAMS_WEBHOOK_URL=https://<env>.environment.api.powerplatform.com:443/powerautomate/automations/direct/.../invoke?api-version=1&sp=...&sv=1.0&sig=...
    ```
 
-3. **Test round trip.** Tick **Send notifications to Teams**, **Save**, click **Test round trip**, then tap any button on the card in Teams. cmux shows **✅ Round trip works (answered from Teams in N s)**.
+3. **Test round trip.** Tick **Send notifications to Teams**, **Save**, click **Test round trip**, then tap any button on the card in Teams. cmux shows **✅ Round trip works (answered from Teams in N s)**. In File Explorer, right-click your `OneDrive - <company>\cmux` folder → **OneDrive → Always keep on this device**, so answers reach cmux within seconds.
 
 Details, troubleshooting and how to export the flow for others: [docs/teams-flow.md](docs/teams-flow.md).
 
 > ⚠️ Anyone with the URL can post into your Teams chat. Don't commit it, paste it into issues, or share screenshots of it. cmux looks the URL up fresh on every send, first match wins: `cmux.env`, then the `CMUX_TEAMS_WEBHOOK_URL` user environment variable, then the URL saved in Settings (encrypted with Windows DPAPI). The Settings page shows where it came from, never the URL itself. `.gitignore` blocks `*.env` files.
 
+### Away from cmux
+
+The **Away** pill in the title bar (or `Ctrl+Shift+Y`, or *Toggle away from cmux* in the command palette) tells cmux you're not at this screen: questions **and** notifications go to Teams right away, even while cmux is focused, and questions already waiting are sent at once. When it's on, the pill reads **Away: Teams on** and the status bar *Teams ⇄ away*. It stays on across restarts. It's disabled until Teams is set up. Optional: **Settings → Notifications → Turn off Away when I return** switches it off on your next key press or click in cmux.
+
+### On your phone
+
+- Cards arrive in your Teams chat with **Workflows** (the Flow bot), on desktop and in the Teams mobile app; the buttons and the text box work in both.
+- Teams only pushes to your phone while you're inactive on the PC. To get pushes at your desk, turn on **Away**, lock the PC (`Win+L`), or in Teams mobile → **Settings → Notifications** turn off the option that blocks phone notifications while you're active on desktop (the wording varies).
+- Once answered, a card is replaced by **✅ Sent to cmux** and can't be used again.
+
+### Card buttons
+
+| Card | Buttons | What a tap does |
+|---|---|---|
+| Every card | text box + **Send (types + Enter)** | types the text, then Enter. **Send with an empty box presses Enter alone** (accept the default / submit what's already typed) |
+| default (no `--options` / `--menu`) | **⌨ 1**, **⌨ 2**, **⌨ 3**, **⌨ y**, **⌨ n**, **⏎ Enter**, **Esc** | presses that one key, **no Enter** |
+| `--options "a,b,c"` | **a**, **b**, **c** | types the label, then Enter. For free-text prompts (`Read-Host`, `input()`) |
+| `--menu "Yes,Yes always,No"` | **1) Yes**, **2) Yes always**, **3) No** | presses the digit only, no Enter. For numbered menus that select on the digit (Claude Code / Codex permission prompts) |
+
 ### What becomes a question
 
 - With **Two-way replies** on (the default), every notification raised from a pane becomes an answerable card. That covers OSC 9/99/777 output and `cmux notify` run inside a cmux pane. cmux sets `CMUX_PANE_ID`, `CMUX_SURFACE_ID` and `CMUX_WORKSPACE_ID` in every shell it starts, so a Claude Code hook knows its pane. Other notifications are plain cards.
-- `cmux ask --title T --body B [--options "a,b,c"]` is always a question, even with two-way replies off. `--options` (also on `cmux notify`) replaces the default buttons; `--options "Yes,Yes don't ask again,No"` makes buttons that press `1`, `2`, `3`.
+- `cmux ask --title T --body B [--options "a,b,c" | --menu "a,b,c"]` is always a question, even with two-way replies off. `--options` / `--menu` (also on `cmux notify`) replace the default key buttons, see [Card buttons](#card-buttons).
 - Each question is its own card. Several agents, and several questions from one pane, can be open at once. An older card still works after the pane asked again, as long as it hasn't been answered or expired.
 
-Other settings: **Only when cmux isn't focused** (default on: plain notifications raised while cmux is focused are skipped; questions wait instead and are sent when the cmux window loses focus or is minimized, or after **Idle before sending** seconds without keyboard/mouse input on the PC, default 60. Typing into the pane first cancels its waiting questions, since you answered locally; the status bar shows *Teams ⇄ (2 waiting)* meanwhile), **Only agent notifications**, **Min interval** (bursts of plain notifications from one pane are collapsed; questions are never rate limited), **Include working directory**, **Answers folder** (default `%OneDriveCommercial%\cmux\answers`, else `%OneDrive%\cmux\answers`), **Question lifetime** (default 24 h) and **Recipient** (your Teams sign-in; empty = your Windows sign-in). After an answer is delivered, the status bar briefly shows *Answered from Teams → pane*.
+Other settings: **Only when cmux isn't focused** (default on: plain notifications raised while cmux is focused are skipped; questions wait instead and are sent when the cmux window loses focus or is minimized, or after **Idle before sending** seconds without keyboard/mouse input on the PC, default 60. Typing into the pane first cancels its waiting questions, since you answered locally; the status bar shows *Teams ⇄ (2 waiting)* meanwhile; **Away** overrides it), **Only agent notifications**, **Min interval** (bursts of plain notifications from one pane are collapsed; questions are never rate limited), **Include working directory**, **Answers folder** (default `%OneDriveCommercial%\cmux\answers`, else `%OneDrive%\cmux\answers`), **Question lifetime** (default 24 h) and **Recipient** (your Teams sign-in; empty = your Windows sign-in). After an answer is delivered, the status bar briefly shows *Answered from Teams → pane*.
 
 ### Security model
 
 - **The question id is the capability.** Each question card carries a random 128-bit id. An answer file is acted on only if its name and its `data.questionId` match an **outstanding** question this cmux issued, it is the **first** answer to it (at most once, also across restarts), it hasn't **expired**, and the **pane still exists**.
 - **Responder check (soft):** if the answer names a responder (`userPrincipalName`) and cmux knows your account (the **Recipient** setting, or learned from your first valid answer), they must match. It is skipped when either side is unknown.
-- Answers are only ever **typed** into the pane as input: control characters are removed, line breaks become spaces, and Enter is sent separately. Buttons can only press whitelisted keys. cmux never runs anything itself, but whatever you send reaches the agent or shell in that pane exactly as if you typed it.
+- Answers are only ever **typed** into the pane as input: control characters are removed, line breaks become spaces, and Enter is sent separately. Key buttons can only press whitelisted keys; option buttons type their (sanitized) label like a typed answer. cmux never runs anything itself, but whatever you send reaches the agent or shell in that pane exactly as if you typed it.
 - Rejected answers move to `answers\rejected` with a `.reason.txt`; handled ones to `answers\processed` (the newest 200 of each are kept). Every decision is logged to `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` without the answer text, the URL or full question ids.
 - Anyone who can write files into your synced answers folder *and* knows an open question id could answer it, so keep that folder private (by default it's in your own OneDrive).
 
@@ -234,6 +262,7 @@ Other settings: **Only when cmux isn't focused** (default on: plain notification
 | `cmux` command not found | Open a **new** terminal after installing (PATH change), or check `%LOCALAPPDATA%\Programs\cmux` is on your user PATH. |
 | `cmux …` says it isn't running | Start the app first. The CLI talks to the app, not the daemon. |
 | Teams card not arriving | In Power Automate open the flow's **Run history**: a failed run shows why. Check the URL in `cmux.env` and the status line in Settings. |
+| Agent's own (OSC) notifications never reach Teams | `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` has one `DISPATCH outcome=… kind=… pane=… src=…` line per notification that reaches Teams forwarding (plus `ISSUED`, `NOT ISSUED (reason)`, `ERROR …`). No `DISPATCH` line at all means the notification never got there. |
 | Teams answer does nothing | Click **Test round trip** in Settings. Check `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` (one line per answer: delivered/rejected + reason), whether `<questionId>.json` reached the OneDrive `cmux\answers` folder on this PC, and the flow's run history. See [docs/teams-flow.md](docs/teams-flow.md#if-something-doesnt-work). |
 | Settings reset unexpectedly | `settings.json` had a syntax error. cmux keeps a copy of the damaged file next to it (`settings.json.<timestamp>.bak`); fix and copy it back. |
 

@@ -530,13 +530,9 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
                 WorkingDirectoryChanged?.Invoke(dir);
         };
 
-        session.NotificationReceived += (title, subtitle, body) =>
-        {
-            var source = NotificationSource.Osc9; // Default
-            _notificationService.AddNotification(
-                _workspaceId, Surface.Id, paneId,
-                title, subtitle, body, source);
-        };
+        Cmux.Services.PaneNotificationRelay.Wire(
+            session, _notificationService, _workspaceId, Surface.Id, paneId,
+            System.Windows.Application.Current?.Dispatcher);
 
         session.ShellPromptMarker += (marker, payload) =>
         {

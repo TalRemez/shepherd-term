@@ -21,8 +21,17 @@ public record TerminalNotification
     public DateTime Timestamp { get; init; } = DateTime.UtcNow;
     public NotificationSource Source { get; init; }
 
-    /// <summary>Explicit answer choices (<c>--options "a,b,c"</c>); null = default quick answers.</summary>
+    /// <summary>
+    /// Explicit answers (<c>--options "a,b,c"</c>): each Teams button types its label, then Enter.
+    /// Null = default key buttons (unless <see cref="Menu"/> is set).
+    /// </summary>
     public IReadOnlyList<string>? Options { get; init; }
+
+    /// <summary>
+    /// Numbered menu (<c>--menu "a,b,c"</c>): buttons "1) a", "2) b", … press the digit key only
+    /// (agent permission menus select on the digit). Takes precedence over <see cref="Options"/>.
+    /// </summary>
+    public IReadOnlyList<string>? Menu { get; init; }
 
     /// <summary>
     /// <c>cmux ask</c>: forward to Teams as an answerable question even when two-way replies are

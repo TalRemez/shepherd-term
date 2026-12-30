@@ -65,6 +65,13 @@ public class CmuxSettings
     /// <summary>Max one Teams message per pane per this many seconds (0 = no limit).</summary>
     public int TeamsMinIntervalSeconds { get; set; } = 10;
     public bool TeamsIncludeWorkingDirectory { get; set; } = true;
+    /// <summary>
+    /// "Away from cmux" (main window toggle): treat cmux as inactive for Teams, so questions and
+    /// notifications go out right away even while cmux is focused. Persisted across restarts.
+    /// </summary>
+    public bool TeamsAway { get; set; } = false;
+    /// <summary>Turn Away off again when the user comes back (keyboard/mouse input in cmux).</summary>
+    public bool TeamsAwayAutoOff { get; set; } = false;
 
     // ── Teams two-way (ask & answer cards) ──────────────────────
     // Questions are answered by tapping a button / typing on the Teams card; a Power Automate

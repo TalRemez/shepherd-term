@@ -218,4 +218,18 @@ public class CliAskArgsTests
     {
         Cmux.Cli.Program.BuildNotifyArgs(["--options"], ask: true, _ => null).Should().NotContainKey("options");
     }
+
+    [Fact]
+    public void Ask_PassesMenu()
+    {
+        var args = Cmux.Cli.Program.BuildNotifyArgs(["--body", "Proceed?", "--menu", "Yes,Yes always,No"], ask: true, _ => null);
+        args["menu"].Should().Be("Yes,Yes always,No");
+        args.Should().NotContainKey("options");
+    }
+
+    [Fact]
+    public void MenuFlagWithoutValue_IsIgnored()
+    {
+        Cmux.Cli.Program.BuildNotifyArgs(["--menu"], ask: true, _ => null).Should().NotContainKey("menu");
+    }
 }

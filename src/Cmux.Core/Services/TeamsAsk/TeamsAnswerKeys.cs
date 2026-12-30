@@ -7,19 +7,23 @@ public enum TeamsAnswerActionKind
 {
     /// <summary>Press one key (<c>!1</c>, <c>!y</c>, <c>!enter</c>, …).</summary>
     Key,
-    /// <summary>Type the card's text input, then press Enter.</summary>
+    /// <summary>
+    /// Type text, then press Enter: the card's text input (Send), or an <c>--options</c> button's
+    /// label (<see cref="TeamsAnswerAction.OptionText"/>). Empty text presses Enter alone.
+    /// </summary>
     Text,
     Invalid,
 }
 
 /// <summary>A parsed card action: a whitelisted key name, or "type the answer text".</summary>
-public sealed record TeamsAnswerAction(TeamsAnswerActionKind Kind, string KeyName = "")
+/// <param name="OptionText">For <c>text:&lt;label&gt;</c> (an <c>--options</c> button): the text to type instead of the text input.</param>
+public sealed record TeamsAnswerAction(TeamsAnswerActionKind Kind, string KeyName = "", string? OptionText = null)
 {
-    /// <summary>For logs and the in-app toast: "!1", "!enter", "text".</summary>
+    /// <summary>For logs and the in-app toast: "!1", "!enter", "text", "option" (never the text itself).</summary>
     public string Describe() => Kind switch
     {
         TeamsAnswerActionKind.Key => "!" + KeyName,
-        TeamsAnswerActionKind.Text => "text",
+        TeamsAnswerActionKind.Text => OptionText != null ? "option" : "text",
         _ => "invalid",
     };
 }
@@ -29,6 +33,9 @@ public static partial class TeamsAnswerKeys
 {
     /// <summary>The action token of the card's Send button (types the text input).</summary>
     public const string TextAction = "text";
+
+    /// <summary>Prefix of an <c>--options</c> button's action: <c>text:&lt;label&gt;</c> types the label, then Enter.</summary>
+    public const string OptionTextPrefix = "text:";
 
     /// <summary>
     /// Key names → the bytes a terminal sends for them. Cursor keys use normal (CSI) mode; ConPTY
@@ -54,6 +61,10 @@ public static partial class TeamsAnswerKeys
         var t = (token ?? "").Trim();
         if (t.Equals(TextAction, StringComparison.OrdinalIgnoreCase))
             return new(TeamsAnswerActionKind.Text);
+        // The label travels in the action (not in "answer"): Teams merges the card's text input
+        // into the submitted data under "answer", which would overwrite it.
+        if (t.StartsWith(OptionTextPrefix, StringComparison.OrdinalIgnoreCase) && t.Length > OptionTextPrefix.Length)
+            return new(TeamsAnswerActionKind.Text, OptionText: t[OptionTextPrefix.Length..]);
         if (t.Length > 1 && t[0] == '!' && KeySequences.ContainsKey(t[1..]))
             return new(TeamsAnswerActionKind.Key, t[1..].ToLowerInvariant());
         return new(TeamsAnswerActionKind.Invalid);

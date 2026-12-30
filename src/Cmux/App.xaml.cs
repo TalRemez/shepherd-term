@@ -66,14 +66,25 @@ public partial class App : Application
         // Wire up Windows toast notifications
         NotificationService.NotificationAdded += notification =>
         {
-            // Only show toast when the app window is not focused
-            var mainWindow = Current.MainWindow;
-            if (mainWindow != null && !mainWindow.IsActive)
+            // Application.MainWindow is UI-affine: hop over if a notification arrives off-thread.
+            if (!Dispatcher.CheckAccess())
             {
-                var workspaceName = "Terminal"; // Will be enriched by MainViewModel
-                Services.ToastNotificationHelper.ShowToast(notification, workspaceName);
+                Dispatcher.BeginInvoke(() => ShowToastIfInactive(notification));
+                return;
             }
+            ShowToastIfInactive(notification);
         };
+    }
+
+    private static void ShowToastIfInactive(Core.Models.TerminalNotification notification)
+    {
+        // Only show toast when the app window is not focused
+        var mainWindow = Current.MainWindow;
+        if (mainWindow != null && !mainWindow.IsActive)
+        {
+            var workspaceName = "Terminal"; // Will be enriched by MainViewModel
+            Services.ToastNotificationHelper.ShowToast(notification, workspaceName);
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Cmux.Core.Config;
 using Cmux.Core.IPC;
 using Cmux.Core.Models;
 using Cmux.Core.Services;
@@ -44,9 +45,18 @@ public partial class MainViewModel : ObservableObject
 
     public const string TeamsIdleLabel = "Teams ⇄";
 
-    /// <summary>"Teams ⇄", or "Teams ⇄ (2 waiting)" while questions wait for cmux to lose focus.</summary>
-    public static string TeamsLabel(int pendingQuestions) =>
-        pendingQuestions > 0 ? $"{TeamsIdleLabel} ({pendingQuestions} waiting)" : TeamsIdleLabel;
+    /// <summary>
+    /// "Teams ⇄", "Teams ⇄ away" while Away from cmux is on, or "Teams ⇄ (2 waiting)" while
+    /// questions wait for cmux to lose focus.
+    /// </summary>
+    public static string TeamsLabel(int pendingQuestions, bool away = false)
+    {
+        var label = away ? $"{TeamsIdleLabel} away" : TeamsIdleLabel;
+        return pendingQuestions > 0 ? $"{label} ({pendingQuestions} waiting)" : label;
+    }
+
+    /// <summary>"Away from cmux": the title bar pill, palette entry and shortcut.</summary>
+    public TeamsAwayState TeamsAway { get; }
 
     /// <summary>Answers from Teams are being watched (status bar indicator).</summary>
     [ObservableProperty]
@@ -71,6 +81,10 @@ public partial class MainViewModel : ObservableObject
             TotalUnreadCount = _notificationService.UnreadCount;
             UpdateWorkspaceNotificationCounts();
         };
+        TeamsAway = new TeamsAwayState(
+            () => SettingsService.Current,
+            s => SettingsService.Save(s),
+            Cmux.Services.TeamsNotificationBridge.IsTeamsConfigured);
         Cmux.Services.TeamsNotificationBridge.Attach(this);
 
         // Wire up the named pipe command handler
@@ -456,6 +470,7 @@ public partial class MainViewModel : ObservableObject
         var subtitle = args.GetValueOrDefault("subtitle");
         var ask = string.Equals(args.GetValueOrDefault("ask"), "true", StringComparison.OrdinalIgnoreCase);
         var options = TeamsCardBuilder.ParseOptions(args.GetValueOrDefault("options"));
+        var menu = TeamsCardBuilder.ParseOptions(args.GetValueOrDefault("menu"));
 
         // CMUX_PANE_ID (set by cmux in every shell) ties the call to the pane it ran in.
         string? workspaceId = null, surfaceId = null, paneId = null;
@@ -484,7 +499,8 @@ public partial class MainViewModel : ObservableObject
             title, subtitle, body,
             NotificationSource.Cli,
             options,
-            ask);
+            ask,
+            menu);
 
         return JsonSerializer.Serialize(new { ok = true, paneId });
     }

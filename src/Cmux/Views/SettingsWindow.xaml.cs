@@ -1062,6 +1062,7 @@ public partial class SettingsWindow : Window
         TeamsOnlyWhenInactiveCheck.IsChecked = s.TeamsOnlyWhenInactive;
         TeamsQuestionIdleBox.Text = Math.Clamp(s.TeamsQuestionIdleSeconds, 5, 86_400).ToString();
         TeamsOnlyAgentCheck.IsChecked = s.TeamsOnlyAgentNotifications;
+        TeamsAwayAutoOffCheck.IsChecked = s.TeamsAwayAutoOff;
         TeamsMinIntervalBox.Text = Math.Clamp(s.TeamsMinIntervalSeconds, 0, 3600).ToString();
         TeamsIncludeCwdCheck.IsChecked = s.TeamsIncludeWorkingDirectory;
         TeamsTwoWayCheck.IsChecked = s.TeamsTwoWayReplies;
@@ -1139,6 +1140,7 @@ public partial class SettingsWindow : Window
         if (int.TryParse(TeamsQuestionIdleBox.Text, out var idleSeconds))
             s.TeamsQuestionIdleSeconds = Math.Clamp(idleSeconds, 5, 86_400);
         s.TeamsOnlyAgentNotifications = TeamsOnlyAgentCheck.IsChecked == true;
+        s.TeamsAwayAutoOff = TeamsAwayAutoOffCheck.IsChecked == true;
         if (int.TryParse(TeamsMinIntervalBox.Text, out var minInterval))
             s.TeamsMinIntervalSeconds = Math.Clamp(minInterval, 0, 3600);
         s.TeamsIncludeWorkingDirectory = TeamsIncludeCwdCheck.IsChecked == true;

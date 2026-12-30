@@ -24,6 +24,8 @@ public sealed record TeamsNotificationOptions
     public int QuestionIdleSeconds { get; init; } = 60;
     /// <summary>Deferred (unsent) questions are dropped after this long, like any question.</summary>
     public TimeSpan QuestionLifetime { get; init; } = TimeSpan.FromHours(24);
+    /// <summary>"Away from cmux": cmux counts as inactive, so nothing is dropped or deferred for focus.</summary>
+    public bool Away { get; init; }
 
     /// <summary>
     /// Builds options from settings. The webhook URL is only fetched (decrypted) when enabled.
@@ -40,6 +42,7 @@ public sealed record TeamsNotificationOptions
         Recipient = settings.TeamsNotificationsEnabled ? recipientProvider?.Invoke() : null,
         QuestionIdleSeconds = Math.Clamp(settings.TeamsQuestionIdleSeconds, 5, 86_400),
         QuestionLifetime = TimeSpan.FromHours(Math.Clamp(settings.TeamsQuestionLifetimeHours, 1, 24 * 14)),
+        Away = settings.TeamsAway,
     };
 }
 
@@ -75,6 +78,8 @@ public sealed record TeamsSendResult(bool Success, int? StatusCode, string Messa
 public sealed record TeamsDispatchResult(TeamsDispatchOutcome Outcome, TeamsSendResult? Send = null, string? QuestionId = null)
 {
     public bool IsQuestion => QuestionId != null;
+    /// <summary>Set when dispatch threw ("ExceptionType: message", redacted); Outcome is then Failed.</summary>
+    public string? Error { get; init; }
 }
 
 /// <summary>
@@ -229,7 +234,7 @@ public sealed partial class TeamsNotificationService
         _ = Task.Run(async () =>
         {
             try { await DispatchAsync(notification, context).ConfigureAwait(false); }
-            catch { /* never surface into callers */ }
+            catch (Exception ex) { Log?.Write($"ERROR dispatch pane={LogPane(notification.PaneId)}: {DescribeError(ex)}"); }
         });
     }
 
@@ -242,6 +247,48 @@ public sealed partial class TeamsNotificationService
         TeamsNotificationContext context,
         CancellationToken cancellationToken = default)
     {
+        var result = await DispatchCoreAsync(notification, context, cancellationToken).ConfigureAwait(false);
+        LogDispatch(notification, result);
+        return result;
+    }
+
+    /// <summary>
+    /// One DISPATCH line per notification that reaches Teams forwarding, so a notification that
+    /// never turns into a card is never silent. No titles, bodies, full ids or URLs.
+    /// </summary>
+    private void LogDispatch(TerminalNotification notification, TeamsDispatchResult result)
+    {
+        if (result.Outcome == TeamsDispatchOutcome.Disabled || Log == null)
+            return;
+        try
+        {
+            var outcome = result.Error != null ? "Error" : result.Outcome.ToString();
+            var line = $"DISPATCH outcome={outcome} kind={(result.IsQuestion ? "question" : "notify")} pane={LogPane(notification.PaneId)} src={notification.Source}";
+            if (result.QuestionId != null)
+                line += $" q={result.QuestionId[..Math.Min(6, result.QuestionId.Length)]}…";
+            if (result.Send?.StatusCode is { } status)
+                line += $" status={status.ToString(CultureInfo.InvariantCulture)}";
+            if (result.Error != null)
+                line += $" error={result.Error}";
+            Log.Write(line);
+        }
+        catch
+        {
+            // Logging must never affect dispatch.
+        }
+    }
+
+    private static string LogPane(string? paneId) => string.IsNullOrEmpty(paneId) ? "-" : paneId;
+
+    /// <summary>"ExceptionType: message" with URLs redacted, for the inbound log.</summary>
+    public static string DescribeError(Exception ex) =>
+        $"{ex.GetType().Name}: {Redact(ex.Message, null)}";
+
+    private async Task<TeamsDispatchResult> DispatchCoreAsync(
+        TerminalNotification notification,
+        TeamsNotificationContext context,
+        CancellationToken cancellationToken)
+    {
         try
         {
             var options = _optionsProvider();
@@ -250,7 +297,8 @@ public sealed partial class TeamsNotificationService
 
             // While cmux is focused, plain notifications are dropped but questions are only deferred:
             // an agent waiting for input must reach the user once they switch away or walk off.
-            var defer = options.OnlyWhenInactive && context.IsAppActive;
+            // "Away from cmux" overrides focus: the user said they're not at this screen.
+            var defer = options.OnlyWhenInactive && context.IsAppActive && !options.Away;
             if (defer && !WantsQuestion(notification, options))
                 return new(TeamsDispatchOutcome.SkippedAppActive);
 
@@ -270,7 +318,13 @@ public sealed partial class TeamsNotificationService
             if (WantsQuestion(notification, options))
             {
                 try { questionId = QuestionProvider?.Invoke(notification, context); }
-                catch { /* a broken provider must not block the notification */ }
+                catch (Exception ex)
+                {
+                    // A broken provider must not block the notification, but must not be silent either.
+                    Log?.Write($"ERROR question provider pane={LogPane(notification.PaneId)}: {DescribeError(ex)}");
+                }
+                if (questionId == null)
+                    Log?.Write($"NO QUESTION (not issued, sending as notification) pane={LogPane(notification.PaneId)} src={notification.Source}");
             }
 
             if (defer && questionId == null)
@@ -320,7 +374,7 @@ public sealed partial class TeamsNotificationService
         {
             var message = $"Last error: {ex.GetType().Name}";
             SetStatus(message);
-            return new(TeamsDispatchOutcome.Failed, new TeamsSendResult(false, null, message, 0));
+            return new(TeamsDispatchOutcome.Failed, new TeamsSendResult(false, null, message, 0)) { Error = DescribeError(ex) };
         }
     }
 
@@ -389,6 +443,13 @@ public sealed partial class TeamsNotificationService
     }
 
     /// <summary>
+    /// "Away from cmux" was switched. Turning it on sends every deferred question right away
+    /// (oldest first); the options must already report the new state. Never throws.
+    /// </summary>
+    public Task OnAwayChanged(bool away) =>
+        away ? FlushPendingAsync("away") : Task.CompletedTask;
+
+    /// <summary>
     /// The user typed into <paramref name="paneId"/> from the cmux UI, i.e. answered locally: the
     /// pane's deferred (unsent) questions are cancelled. Questions already sent stay answerable.
     /// Called per keystroke; one volatile read when nothing is pending.
@@ -419,6 +480,11 @@ public sealed partial class TeamsNotificationService
             if (!options.Enabled || !options.OnlyWhenInactive)
             {
                 await FlushPendingAsync("focus filter off").ConfigureAwait(false);
+                return;
+            }
+            if (options.Away)
+            {
+                await FlushPendingAsync("away").ConfigureAwait(false);
                 return;
             }
             if (focused == false)

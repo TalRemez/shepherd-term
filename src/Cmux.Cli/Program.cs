@@ -8,8 +8,8 @@ namespace Cmux.Cli;
 /// Communicates with the running cmux app via named pipes.
 ///
 /// Usage:
-///   cmux notify --title "Title" --body "Body" [--options "a,b,c"]
-///   cmux ask --title "Title" --body "Question" [--options "a,b,c"]
+///   cmux notify --title "Title" --body "Body" [--options "a,b,c" | --menu "a,b,c"]
+///   cmux ask --title "Title" --body "Question" [--options "a,b,c" | --menu "a,b,c"]
 ///   cmux workspace list
 ///   cmux workspace create --name "My Workspace"
 ///   cmux workspace select --index 0
@@ -95,6 +95,8 @@ public static class Program
         if (subtitle != null) cmdArgs["subtitle"] = subtitle;
         if (parsed.TryGetValue("options", out var options) && !string.IsNullOrWhiteSpace(options) && options != "true")
             cmdArgs["options"] = options;
+        if (parsed.TryGetValue("menu", out var menu) && !string.IsNullOrWhiteSpace(menu) && menu != "true")
+            cmdArgs["menu"] = menu;
         if (ask) cmdArgs["ask"] = "true";
 
         AddEnv(cmdArgs, "paneId", environment(Cmux.Core.Terminal.CmuxPaneEnvironment.PaneIdVariable));
@@ -260,12 +262,19 @@ public static class Program
                 --title <text>      Notification title (default: "Terminal")
                 --body <text>       Notification body
                 --subtitle <text>   Notification subtitle
-                --options <a,b,c>   Answer buttons on the Teams card (sent as !1, !2, ...)
+                --options <a,b,c>   Answer buttons on the Teams card (each types its label + Enter)
+                --menu <a,b,c>      Numbered menu buttons "1) a", "2) b" (each presses its digit key)
 
               ask                   Ask a question that can be answered from Teams
                 --title <text>      Question title (e.g. the agent name)
                 --body <text>       The question
-                --options <a,b,c>   Answer buttons (default: 1, 2, 3, Yes, No, Enter, Esc)
+                --options <a,b,c>   Answer buttons: each types its label, then Enter
+                                    (free-text prompts, e.g. Read-Host)
+                --menu <a,b,c>      Numbered menu: buttons "1) a", "2) b", ... press the digit
+                                    key only, no Enter (Claude Code / Codex permission menus)
+                                    Neither: key buttons 1, 2, 3, y, n, Enter, Esc.
+                                    Every card also has a text box: Send types it + Enter;
+                                    Send with an empty box presses Enter alone.
 
               workspace             Manage workspaces
                 list                List all workspaces

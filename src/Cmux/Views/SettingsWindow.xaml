@@ -1475,6 +1475,17 @@
                                         <ColumnDefinition Width="160" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Away from cmux" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="TeamsAwayAutoOffCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Turn off Away when I return (keyboard/mouse in cmux)"
+                                              ToolTip="The Away pill in the title bar (Ctrl+Shift+Y) sends questions and notifications to Teams right away, even while cmux is focused. With this on, typing or clicking in cmux switches it off again." />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
                                     <TextBlock Text="Idle before sending (sec)" Style="{StaticResource SectionLabel}" />
                                     <TextBox x:Name="TeamsQuestionIdleBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
                                              HorizontalAlignment="Left"
