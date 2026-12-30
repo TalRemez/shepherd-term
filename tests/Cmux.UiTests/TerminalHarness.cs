@@ -21,9 +21,11 @@ internal sealed class TerminalHarness : IDisposable
     public TerminalControl Control { get; }
     public TerminalSession Session { get; }
     public List<string> Writes { get; } = [];
+    /// <summary>Text the control copied (block toolbar); the real clipboard is never touched.</summary>
+    public List<string> Copied { get; } = [];
     public string AllWrites => string.Concat(Writes);
 
-    public TerminalHarness(double width = 480, double height = 160, GhosttyTheme? theme = null, string font = "Consolas", int fontSize = 16, HighlightRuleSet? highlight = null)
+    public TerminalHarness(double width = 480, double height = 160, GhosttyTheme? theme = null, string font = "Consolas", int fontSize = 16, HighlightRuleSet? highlight = null, BlockOptions? blocks = null)
     {
         Control = new TerminalControl();
         theme ??= new GhosttyTheme
@@ -36,6 +38,9 @@ internal sealed class TerminalHarness : IDisposable
         Control.UpdateSettings(theme, font, fontSize);
         // Deterministic: highlight rules only when a test asks for them, never from the user's settings.
         Control.Highlighting = highlight ?? HighlightRuleSet.Empty;
+        // Same for command blocks / file links (the gutter shifts the grid): off unless asked for.
+        Control.BlockFeatures = blocks ?? BlockOptions.Off;
+        Control.ClipboardWriter = Copied.Add;
 
         Control.Measure(new Size(width, height));
         Control.Arrange(new Rect(0, 0, width, height));
@@ -70,9 +75,9 @@ internal sealed class TerminalHarness : IDisposable
     /// <summary>Pixel rectangle covering the given cells, inset to avoid neighbour bleed.</summary>
     public Int32Rect CellRect(int row, int col, int cols = 1, double inset = 0)
     {
-        double x0 = col * Control.CellWidth + inset;
+        double x0 = Control.GridLeft + col * Control.CellWidth + inset;
         double y0 = row * Control.CellHeight + inset;
-        double x1 = (col + cols) * Control.CellWidth - inset;
+        double x1 = Control.GridLeft + (col + cols) * Control.CellWidth - inset;
         double y1 = (row + 1) * Control.CellHeight - inset;
         int ix = (int)Math.Ceiling(x0), iy = (int)Math.Ceiling(y0);
         return new Int32Rect(ix, iy, Math.Max(1, (int)Math.Floor(x1) - ix), Math.Max(1, (int)Math.Floor(y1) - iy));

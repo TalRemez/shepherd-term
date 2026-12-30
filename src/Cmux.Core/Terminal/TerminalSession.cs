@@ -31,6 +31,9 @@ public sealed class TerminalSession : IDisposable
 
     public TerminalBuffer Buffer { get; }
 
+    /// <summary>Command blocks recorded from OSC 133 / 633 marks (main screen only). Use under <see cref="SyncRoot"/>.</summary>
+    public CommandBlockTracker Blocks { get; }
+
     /// <summary>
     /// Lock guarding <see cref="Buffer"/>. Every mutation (output parsing, resize, snapshot
     /// restore) happens while holding it; readers on other threads (the renderer, selection,
@@ -83,6 +86,7 @@ public sealed class TerminalSession : IDisposable
         PaneId = paneId;
         Buffer = new TerminalBuffer(cols, rows);
         _lock = Buffer.SyncRoot;
+        Blocks = new CommandBlockTracker(Buffer);
         _parser = new VtParser();
         _oscHandler = new OscHandler();
         WireParser();
@@ -155,6 +159,9 @@ public sealed class TerminalSession : IDisposable
         {
             QueueEvent(() => ShellPromptMarker?.Invoke(marker, payload));
         };
+
+        // Runs inside the parser (lock held, cursor where the mark was printed): O(1) bookkeeping.
+        _oscHandler.CommandMark += Blocks.OnMark;
 
         _oscHandler.PromptDrawn += () =>
         {

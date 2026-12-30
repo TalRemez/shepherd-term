@@ -1129,6 +1129,7 @@ public partial class MainWindow : Window
             new() { Id = "open-session-vault", Label = "Open Session Vault", Icon = "\uE8D1", Shortcut = "Ctrl+Shift+V", Category = "Logs", Execute = OpenSessionVault },
             new() { Id = "open-command-history", Label = "Open Command History", Icon = "\uE81C", Shortcut = "Ctrl+Alt+H", Category = "History", Execute = OpenCommandHistoryPicker },
             new() { Id = "insert-last-command", Label = "Insert Last Command", Icon = "\uE8A7", Shortcut = "Ctrl+Shift+H", Category = "History", Execute = InsertLastCommandFromHistory },
+            new() { Id = "copy-last-output", Label = "Copy Last Command Output", Description = "Output of the focused pane's last command (shell integration)", Icon = "\uE8C8", Category = "History", Execute = CopyLastCommandOutput },
             new() { Id = "search", Label = "Search", Icon = "\uE721", Shortcut = "Ctrl+Shift+F", Category = "View", Execute = () => ToggleSearch() },
             new() { Id = "toggle-away", Label = "Toggle away from cmux", Icon = "\uE7EE", Shortcut = "Ctrl+Shift+Y", Category = "Teams", Execute = () => ViewModel.TeamsAway.Toggle() },
             new() { Id = "toggle-agent-chat", Label = "Toggle Agent Chat", Icon = "\uE11B", Shortcut = "Ctrl+Shift+A", Category = "View", Execute = ToggleAgentChat },

@@ -106,6 +106,7 @@ public partial class SettingsWindow : Window
         AutoSaveBox.Text = s.AutoSaveIntervalSeconds.ToString();
         LoadResumeSettings(s);
         LoadAgentDashboardSettings(s);
+        LoadBlockSettings(s);
         LogRetentionDaysBox.Text = Math.Clamp(s.CommandLogRetentionDays, 0, 3650).ToString();
         CaptureOnCloseCheck.IsChecked = s.CaptureTranscriptsOnClose;
         CaptureOnClearCheck.IsChecked = s.CaptureTranscriptsOnClear;
@@ -222,6 +223,7 @@ public partial class SettingsWindow : Window
         if (int.TryParse(AutoSaveBox.Text, out int asv)) s.AutoSaveIntervalSeconds = asv;
         SaveResumeSettings(s);
         SaveAgentDashboardSettings(s);
+        SaveBlockSettings(s);
         if (int.TryParse(LogRetentionDaysBox.Text, out int retentionDays))
             s.CommandLogRetentionDays = Math.Clamp(retentionDays, 0, 3650);
         s.CaptureTranscriptsOnClose = CaptureOnCloseCheck.IsChecked == true;
