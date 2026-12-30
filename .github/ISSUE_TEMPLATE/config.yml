@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Browse the wishlist
+    url: https://github.com/TalRemez/cmux_windows/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement+sort%3Areactions-%2B1-desc
+    about: See what others have asked for and 👍 the wishes you want too.

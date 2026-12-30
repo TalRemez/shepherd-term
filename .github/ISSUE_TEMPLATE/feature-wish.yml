@@ -1,0 +1,38 @@
+name: Feature wish
+description: Add something you'd like cmux to do to the wishlist.
+title: "[Wish] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for adding to the wishlist! Upvote existing wishes with a 👍 reaction instead of opening a duplicate: [see the wishlist](https://github.com/TalRemez/cmux_windows/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement+sort%3Areactions-%2B1-desc).
+  - type: textarea
+    id: wish
+    attributes:
+      label: What would you like cmux to do?
+      placeholder: e.g. "Show each agent's token spend in the dashboard"
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why would it help you?
+      description: What are you doing today, and what gets in the way?
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Agents (status, dashboard, hooks)
+        - Terminal (rendering, input, colors)
+        - Workspaces, tabs and panes
+        - Restore and resume
+        - Notifications
+        - CLI and automation
+        - Other
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots, links to how another terminal does it (Warp, iTerm2, WezTerm...), etc.
