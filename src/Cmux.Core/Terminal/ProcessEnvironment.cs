@@ -25,10 +25,20 @@ public static class CmuxPaneEnvironment
         ["TERM_PROGRAM"] = "cmux",
     };
 
-    /// <summary>The variables for one pane (empty ids are left out).</summary>
-    public static Dictionary<string, string> For(string? workspaceId, string? surfaceId, string? paneId)
+    /// <summary>
+    /// The variables for one pane (empty ids are left out), plus <paramref name="instance"/>'s
+    /// (<see cref="Config.CmuxInstance.ShellEnvironment"/>: CMUX_INSTANCE / CMUX_PIPE_TAG / CMUX_HOME
+    /// of a separate instance, so <c>cmux.exe</c> in the pane talks to it; empty for the default).
+    /// </summary>
+    public static Dictionary<string, string> For(string? workspaceId, string? surfaceId, string? paneId,
+        IReadOnlyDictionary<string, string>? instance = null)
     {
         var env = new Dictionary<string, string>(TerminalIdentity, StringComparer.OrdinalIgnoreCase);
+        if (instance != null)
+        {
+            foreach (var (name, value) in instance)
+                env[name] = value;
+        }
         if (!string.IsNullOrEmpty(paneId)) env[PaneIdVariable] = paneId;
         if (!string.IsNullOrEmpty(surfaceId)) env[SurfaceIdVariable] = surfaceId;
         if (!string.IsNullOrEmpty(workspaceId)) env[WorkspaceIdVariable] = workspaceId;

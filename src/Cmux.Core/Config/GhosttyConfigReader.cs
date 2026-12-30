@@ -11,11 +11,19 @@ namespace Cmux.Core.Config;
 /// </summary>
 public class GhosttyConfigReader
 {
-    private static readonly string[] ConfigPaths =
-    [
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "ghostty", "config"),
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ghostty", "config"),
-    ];
+    private static readonly string[] ConfigPaths = ConfigPathsFor(CmuxInstance.Current);
+
+    /// <summary>
+    /// The user's Ghostty config files; a cmux instance with its own data folder (<c>CMUX_HOME</c>)
+    /// reads only <c>&lt;home&gt;\ghostty\config</c>, so it doesn't pick up the user's fonts and theme.
+    /// </summary>
+    public static string[] ConfigPathsFor(CmuxInstance instance) => instance.IsDefaultHome
+        ?
+        [
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "ghostty", "config"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ghostty", "config"),
+        ]
+        : [instance.PathFor("ghostty", "config")];
 
     /// <summary>True when the user has a Ghostty config file (it then takes precedence over the cmux theme).</summary>
     public static bool HasConfigFile() => ConfigPaths.Any(File.Exists);

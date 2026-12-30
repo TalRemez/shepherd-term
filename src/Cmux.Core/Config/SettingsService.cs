@@ -10,8 +10,7 @@ namespace Cmux.Core.Config;
 /// </summary>
 public static class SettingsService
 {
-    private static readonly string SettingsDir =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux");
+    private static readonly string SettingsDir = CmuxPaths.Home;
 
     private static readonly string SettingsPath =
         Path.Combine(SettingsDir, "settings.json");

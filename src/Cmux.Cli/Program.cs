@@ -21,6 +21,8 @@ namespace Cmux.Cli;
 ///   cmux focus --pane &lt;id&gt; | --workspace &lt;name|index&gt;
 ///   cmux send --pane &lt;id&gt; --text "yes" [--enter]
 ///   cmux pane list [--workspace &lt;name|index&gt; | --workspace-id &lt;id&gt;]
+///   cmux pane text --pane &lt;id&gt; [--last N]
+///   cmux --instance demo status   (a separate instance; or CMUX_INSTANCE / CMUX_PIPE_TAG)
 ///   cmux workspace select --index 0
 ///   cmux surface create
 ///   cmux split right
@@ -31,9 +33,40 @@ public static class Program
 {
     /// <summary>
     /// Pipe tag of the cmux instance to talk to (pipe "cmux-{tag}"); null = default "cmux".
-    /// Defaults to the CMUX_PIPE_TAG environment variable. Settable for tests.
+    /// Defaults to CMUX_PIPE_TAG, else CMUX_INSTANCE (both set in the shells of a separate
+    /// instance); a leading <c>--instance &lt;name&gt;</c> overrides it. Settable for tests.
     /// </summary>
-    public static string? PipeTag { get; set; } = Environment.GetEnvironmentVariable("CMUX_PIPE_TAG");
+    public static string? PipeTag { get; set; } = DefaultPipeTag(Environment.GetEnvironmentVariable);
+
+    /// <summary>
+    /// CMUX_PIPE_TAG, else CMUX_INSTANCE. Not validated here: an odd name just names a pipe that
+    /// doesn't exist (the call fails), which is safer than falling back to the default instance.
+    /// </summary>
+    public static string? DefaultPipeTag(Func<string, string?> environment)
+    {
+        foreach (var name in new[] { Cmux.Core.Config.CmuxInstance.PipeTagVariable, Cmux.Core.Config.CmuxInstance.InstanceVariable })
+        {
+            var value = environment(name);
+            if (!string.IsNullOrWhiteSpace(value))
+                return value.Trim();
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Strips the global options before the command (<c>cmux --instance demo status</c>):
+    /// <c>--instance</c> sets <see cref="PipeTag"/>; <c>--home</c> is accepted and ignored (the
+    /// data folder comes from CMUX_HOME; the CLI only needs the pipe).
+    /// </summary>
+    public static string[] ApplyGlobalOptions(string[] args)
+    {
+        if (args.Length == 0 || !args[0].StartsWith("--", StringComparison.Ordinal))
+            return args;
+        var (instance, _, rest) = Cmux.Core.Config.CmuxInstance.ReadGlobalOptions(args);
+        if (!string.IsNullOrWhiteSpace(instance))
+            PipeTag = instance.Trim();
+        return rest;
+    }
 
     /// <summary>Timeout for a whole CLI request (connect + send + response).</summary>
     public static int TimeoutMs { get; set; } = 5000;
@@ -49,6 +82,7 @@ public static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        args = ApplyGlobalOptions(args);
         if (args.Length == 0)
         {
             PrintHelp();
@@ -327,14 +361,32 @@ public static class Program
         return new CliRequest("PANE.SEND", cmdArgs);
     }
 
-    /// <summary><c>cmux pane list [--workspace &lt;name|index&gt; | --workspace-id &lt;id&gt;]</c>: panes of a workspace's selected tab, with their agent state.</summary>
+    /// <summary>
+    /// <c>cmux pane list [--workspace &lt;name|index&gt; | --workspace-id &lt;id&gt;]</c>: panes of a
+    /// workspace's selected tab, with their agent state. <c>cmux pane text --pane &lt;id&gt; [--last N]</c>:
+    /// the pane's last lines, recent command blocks and whether its shell is at a prompt.
+    /// </summary>
     public static CliRequest? BuildPaneRequest(string[] args, out string? error)
     {
         error = null;
         var sub = args.Length > 0 ? args[0].ToLowerInvariant() : "";
+        if (sub == "text")
+        {
+            var textArgs = ParseArgs(args[1..]);
+            var pane = Option(textArgs, "pane", "pane-id");
+            if (pane == null)
+            {
+                error = "Usage: cmux pane text --pane <id> [--last N]";
+                return null;
+            }
+            var request = new CliRequest("PANE.TEXT", new() { ["paneId"] = pane });
+            if (Option(textArgs, "last", "n") is { } last)
+                request.Args["last"] = last;
+            return request;
+        }
         if (sub is not ("list" or "ls"))
         {
-            error = "Usage: cmux pane list [--workspace <name|index>]";
+            error = "Usage: cmux pane list [--workspace <name|index>] | cmux pane text --pane <id> [--last N]";
             return null;
         }
         var parsed = ParseArgs(args[1..]);
@@ -617,8 +669,17 @@ public static class Program
               pane list             Panes of a workspace's tab, with their agent state
                 --workspace <w>     Workspace name or index (default: the selected one)
                 --workspace-id <id> Workspace id (from "workspace create")
+              pane text             A pane's last lines, command blocks (exit codes) and
+                                    whether its shell is at a prompt (JSON)
+                --pane <id>         Pane id
+                --last <n>          Lines to return (default 40)
 
               status                Show cmux status
+
+            Global options (before the command):
+              --instance <name>     Talk to a separate cmux instance (pipe "cmux-<name>",
+                                    started with "cmuxw --instance <name>"). Default:
+                                    CMUX_PIPE_TAG, then CMUX_INSTANCE (set in its panes).
 
             Keyboard Shortcuts (in the app):
               Ctrl+N                New workspace

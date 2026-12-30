@@ -1,0 +1,7 @@
+{
+  "name": "shop-api",
+  "version": "1.4.0",
+  "private": true,
+  "scripts": { "build": "tsc", "test": "vitest run" },
+  "dependencies": { "express": "^4.19.2", "redis": "^4.6.13" }
+}

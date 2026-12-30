@@ -1,39 +1,42 @@
 {
   "version": 1,
   "name": "cmux demo",
-  "description": "Demo: three scripted fake Claude Code agents (api / frontend / docs) side by side. {repo} is replaced by the recorder.",
+  "description": "Demo: three scripted fake Claude Code agents (api / frontend / docs): two side by side on top, one full width below. Neutral shells (no profile, generic prompt); {demo} is replaced by the recorder (C:\\Users\\Public\\cmux-demo).",
   "surfaces": [
     {
       "name": "Agents",
       "root": {
-        "direction": "Vertical",
-        "ratio": 0.3333,
+        "direction": "Horizontal",
+        "ratio": 0.6,
         "first": {
-          "pane": {
-            "name": "api",
-            "workingDirectory": "{repo}",
-            "startupCommand": "powershell -NoProfile -ExecutionPolicy Bypass -File \"{repo}\\demo\\agents\\fake-agent.ps1\" -Role api",
-            "runOnOpen": true
-          }
-        },
-        "second": {
           "direction": "Vertical",
           "ratio": 0.5,
           "first": {
             "pane": {
-              "name": "frontend",
-              "workingDirectory": "{repo}",
-              "startupCommand": "powershell -NoProfile -ExecutionPolicy Bypass -File \"{repo}\\demo\\agents\\fake-agent.ps1\" -Role frontend",
+              "name": "api",
+              "workingDirectory": "{demo}\\projects\\shop-api",
+              "shell": "powershell.exe -NoLogo -NoProfile -NoExit -ExecutionPolicy Bypass -File \"{demo}\\shell\\demo-prompt.ps1\"",
+              "startupCommand": "claude",
               "runOnOpen": true
             }
           },
           "second": {
             "pane": {
-              "name": "docs",
-              "workingDirectory": "{repo}",
-              "startupCommand": "powershell -NoProfile -ExecutionPolicy Bypass -File \"{repo}\\demo\\agents\\fake-agent.ps1\" -Role docs",
+              "name": "frontend",
+              "workingDirectory": "{demo}\\projects\\web-client",
+              "shell": "powershell.exe -NoLogo -NoProfile -NoExit -ExecutionPolicy Bypass -File \"{demo}\\shell\\demo-prompt.ps1\"",
+              "startupCommand": "claude",
               "runOnOpen": true
             }
+          }
+        },
+        "second": {
+          "pane": {
+            "name": "docs",
+            "workingDirectory": "{demo}\\projects\\docs",
+            "shell": "powershell.exe -NoLogo -NoProfile -NoExit -ExecutionPolicy Bypass -File \"{demo}\\shell\\demo-prompt.ps1\"",
+            "startupCommand": "claude",
+            "runOnOpen": true
           }
         }
       },

@@ -15,6 +15,15 @@ public sealed record AutomationWorkspace(string Id, string Name, IReadOnlyList<A
 /// <summary>What <c>cmux focus</c> selected.</summary>
 public sealed record AutomationFocusResult(string WorkspaceId, string WorkspaceName, string? SurfaceId = null, string? PaneId = null);
 
+/// <summary>One command block of a pane, as reported by <c>cmux pane text</c>.</summary>
+public sealed record AutomationBlock(string Command, bool Finished, int? ExitCode);
+
+/// <summary>
+/// A pane's text (one string per line, one char per cell, scrollback first; copied under the
+/// buffer lock) and its recent command blocks, for <c>cmux pane text</c>.
+/// </summary>
+public sealed record AutomationPaneText(IReadOnlyList<string> Lines, IReadOnlyList<AutomationBlock> Blocks, bool AtPrompt);
+
 /// <summary>
 /// The app side of the automation commands. The app implementation marshals every call onto the
 /// UI thread; tests use a fake.
@@ -34,6 +43,8 @@ public interface IAutomationHost
     AutomationFocusResult? FocusWorkspace(string nameOrIndex);
     /// <summary>Writes already-sanitized text to the pane's terminal. False when no pane has that id.</summary>
     bool WriteToPane(string paneId, string text);
+    /// <summary>A copy of the pane's text and recent command blocks; null when no pane has that id.</summary>
+    AutomationPaneText? ReadPane(string paneId);
 }
 
 /// <summary>Result of <see cref="PaletteCommandMatcher.Match"/>: the title to run, or the candidates to show.</summary>
@@ -86,6 +97,7 @@ public sealed class AutomationCommandHandler
     public const string SearchAllOpen = "SEARCHALL.OPEN";
     public const string Focus = "FOCUS";
     public const string PaneSend = "PANE.SEND";
+    public const string PaneText = "PANE.TEXT";
 
     /// <summary>Enter is a separate write after this delay (agents treat text+CR in one chunk as a paste), like Teams answers.</summary>
     public static readonly TimeSpan DefaultEnterDelay = TimeSpan.FromMilliseconds(150);
@@ -93,9 +105,16 @@ public sealed class AutomationCommandHandler
     /// <summary>Longest text <c>cmux send</c> types.</summary>
     public const int MaxSendLength = 4000;
 
+    /// <summary>Lines <c>cmux pane text</c> returns by default / at most.</summary>
+    public const int DefaultTextLines = 40;
+    public const int MaxTextLines = 2000;
+
+    /// <summary>Command blocks <c>cmux pane text</c> reports (the most recent ones).</summary>
+    public const int MaxTextBlocks = 20;
+
     private static readonly HashSet<string> Commands = new(StringComparer.Ordinal)
     {
-        WorkspaceCreate, PaletteList, PaletteRun, SearchAllOpen, Focus, PaneSend,
+        WorkspaceCreate, PaletteList, PaletteRun, SearchAllOpen, Focus, PaneSend, PaneText,
     };
 
     private readonly IAutomationHost _host;
@@ -125,6 +144,7 @@ public sealed class AutomationCommandHandler
                 SearchAllOpen => HandleSearchAll(args),
                 Focus => HandleFocus(args),
                 PaneSend => await HandleSendAsync(args).ConfigureAwait(false),
+                PaneText => HandlePaneText(args),
                 _ => Error($"Unknown command: {command}"),
             };
         }
@@ -247,6 +267,53 @@ public sealed class AutomationCommandHandler
                 return Error($"Pane id not found: {paneId}");
         }
         return JsonSerializer.Serialize(new { ok = true, paneId, chars = text.Length, enter });
+    }
+
+    /// <summary>
+    /// <c>cmux pane text --pane &lt;id&gt; [--last N]</c>: the last N non-blank-trailing lines of the
+    /// pane (trailing spaces trimmed, wide-character placeholders dropped), its recent command blocks
+    /// and whether the shell is at a prompt. Read-only; lets scripts wait for output or a finished
+    /// command instead of sleeping.
+    /// </summary>
+    private string HandlePaneText(IReadOnlyDictionary<string, string> args)
+    {
+        var paneId = Value(args, "paneId");
+        if (paneId == null)
+            return Error("Usage: cmux pane text --pane <id> [--last N]");
+        var last = DefaultTextLines;
+        if (Value(args, "last") is { } lastRaw)
+        {
+            if (!int.TryParse(lastRaw, out last) || last < 1)
+                return Error("--last must be a positive number of lines.");
+            last = Math.Min(last, MaxTextLines);
+        }
+
+        var pane = _host.ReadPane(paneId);
+        if (pane == null)
+            return Error($"Pane id not found: {paneId}");
+        return JsonSerializer.Serialize(new
+        {
+            ok = true,
+            paneId,
+            atPrompt = pane.AtPrompt,
+            lines = TailLines(pane.Lines, last),
+            blocks = pane.Blocks.TakeLast(MaxTextBlocks)
+                .Select(b => new { command = b.Command, finished = b.Finished, exitCode = b.ExitCode })
+                .ToList(),
+        });
+    }
+
+    /// <summary>The last <paramref name="count"/> lines after dropping trailing blank lines; each line's trailing spaces trimmed.</summary>
+    public static IReadOnlyList<string> TailLines(IReadOnlyList<string> lines, int count)
+    {
+        var end = lines.Count;
+        while (end > 0 && string.IsNullOrWhiteSpace(lines[end - 1]))
+            end--;
+        var start = Math.Max(0, end - count);
+        var result = new List<string>(end - start);
+        for (var i = start; i < end; i++)
+            result.Add(lines[i].Replace(Cmux.Core.Terminal.UrlDetector.WideContinuation.ToString(), "", StringComparison.Ordinal).TrimEnd());
+        return result;
     }
 
     /// <summary>

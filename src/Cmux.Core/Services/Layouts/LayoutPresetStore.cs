@@ -30,8 +30,7 @@ public sealed class LayoutPresetStore
         Directory = directory ?? DefaultDirectory;
     }
 
-    public static string DefaultDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux", "layouts");
+    public static string DefaultDirectory => Cmux.Core.Config.CmuxPaths.Combine("layouts");
 
     public string Directory { get; }
 

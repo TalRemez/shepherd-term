@@ -222,7 +222,9 @@ function Read-Answer {
 
 function Banner([string]$Task) {
     Line "$Accent✻$Reset ${Bold}Welcome to Claude Code$Reset ${Dim}(demo · $Role)$Reset" 80
-    Line "${Dim}  cwd: ~/src/shop$Reset" 400
+    # A made-up project path (never the real working directory).
+    $cwd = @{ api = '~/shop-api'; frontend = '~/web-client'; docs = '~/docs' }[$Role]
+    Line "${Dim}  cwd: $cwd$Reset" 400
     Line ''
     Say "${Dim}>$Reset $Task" 600
 }

@@ -38,6 +38,8 @@ public partial class CmuxSettings
     // ── Behavior ────────────────────────────────────────────────
 
     public bool RestoreSessionOnStartup { get; set; } = true;
+    /// <summary>Open the Agent Chat panel when cmux starts (Ctrl+Shift+A toggles it at any time).</summary>
+    public bool AgentChatVisibleOnStartup { get; set; } = true;
     public bool ConfirmOnClose { get; set; } = true;
     public bool AutoCopyOnSelect { get; set; } = false;
     public bool CtrlClickOpensUrls { get; set; } = true;

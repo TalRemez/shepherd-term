@@ -43,8 +43,7 @@ public sealed class AgentTimelineLog
         _zone = zone ?? TimeZoneInfo.Local;
     }
 
-    public static string DefaultDirectory { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux", "logs", "agent-timeline");
+    public static string DefaultDirectory { get; } = Cmux.Core.Config.CmuxPaths.Combine("logs", "agent-timeline");
 
     public string Directory { get; }
 

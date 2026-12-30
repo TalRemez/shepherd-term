@@ -41,7 +41,7 @@ public sealed class TeamsWebhookUrlResolver
     public const string VariableName = "CMUX_TEAMS_WEBHOOK_URL";
 
     public static string DefaultEnvFilePath { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux", "cmux.env");
+        Cmux.Core.Config.CmuxPaths.Combine("cmux.env");
 
     private readonly string? _envFilePath;
     private readonly Func<string, string?> _userEnvironment;

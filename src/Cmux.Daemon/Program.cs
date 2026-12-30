@@ -1,8 +1,12 @@
+using Cmux.Core.Config;
 using Cmux.Core.IPC;
 using Cmux.Daemon;
 
-// Arguments: [--pipe <name>] [--idle-minutes <n>]
-var pipeName = DaemonProtocol.DefaultPipeName;
+// Arguments: [--instance <name>] [--home <dir>] [--pipe <name>] [--idle-minutes <n>]
+// --instance / CMUX_INSTANCE picks the pipe "cmux-daemon-<name>" (and its mutex), --home /
+// CMUX_HOME the folder of daemon-debug.log (both read by CmuxInstance.Current). An explicit
+// --pipe still wins (tests).
+var pipeName = CmuxInstance.Current.DaemonPipeName;
 var idleTimeout = DaemonIdlePolicy.DefaultIdleTimeout;
 for (int i = 0; i < args.Length - 1; i++)
 {
@@ -15,7 +19,7 @@ for (int i = 0; i < args.Length - 1; i++)
 }
 
 // Single-instance check via named mutex (one daemon per pipe name).
-var mutexName = pipeName == DaemonProtocol.DefaultPipeName ? "Global\\CmuxDaemon" : $"Global\\CmuxDaemon-{pipeName}";
+var mutexName = CmuxInstance.DaemonMutexNameFor(pipeName);
 using var mutex = new Mutex(false, mutexName);
 bool acquired;
 try

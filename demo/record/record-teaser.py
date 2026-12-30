@@ -1,15 +1,22 @@
 """Record and compose a real-footage teaser video of cmux for Windows.
 
-    python demo/record/record-teaser.py                 # record the live app, then compose
+    python demo/record/record-teaser.py                 # record (separate demo instance), then compose
     python demo/record/record-teaser.py --dry-run       # title cards only (no app needed)
     python demo/record/record-teaser.py --frames-dir demo/out/frames-20261230-140000   # re-compose
 
-Recording drives the running cmux (cmuxw.exe) only through its CLI (cmux.exe): it creates the
-"cmux demo" / "cmux demo 2" workspaces from layout presets (copied into
-%LOCALAPPDATA%\\cmux\\layouts), runs palette commands, opens Search all panes, and answers the
-fake agents' questions with `cmux send`. It never sends keystrokes or input to any window. The
-window is captured with PrintWindow at ~8 fps (optionally resized to 1920x1080 first, then put
-back).
+Recording never touches your own cmux. It launches a separate, isolated instance from a build
+(`cmuxw --instance demo --home %TEMP%\\cmux-demo-home` plus its own `cmux-daemon --instance demo`):
+other pipes (`cmux-demo`, `cmux-daemon-demo`), a fresh settings folder (Teams off, Agent Chat
+closed, demo font size), and only the demo workspaces. The demo scripts and neutral project
+folders are copied to C:\\Users\\Public\\cmux-demo (no user name in any path), every pane runs a
+profile-less PowerShell with a generic prompt (`PS ~/shop-api> `), and the generated files are
+checked for your user name and profile path before anything starts (pane texts again while
+recording). The window is found by the PID the recorder started, resized to 1920x1080 and
+captured with PrintWindow at ~8 fps; chapters start on state (pane text, agent states, finished
+command blocks), not fixed delays. At the end only the processes the recorder started (by PID,
+with their children) are stopped. It drives the app only through cmux.exe (pointed at the demo
+instance; read-only state polls go straight to the demo pipe in the CLI's wire format) and never
+sends keystrokes or input to any window.
 
 Output: demo/out/cmux-teaser.mp4 (H.264, yuv420p, 30 fps) and demo/out/cmux-teaser-short.gif
 (15 s). Needs Python 3.12 with Pillow, numpy, imageio and imageio-ffmpeg.
@@ -20,12 +27,16 @@ from __future__ import annotations
 import argparse
 import bisect
 import ctypes
+import getpass
 import json
+import math
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -53,6 +64,28 @@ GIF_WIDTH = 640
 DEMO_WORKSPACE = "cmux demo"
 DEMO_WORKSPACE_2 = "cmux demo 2"
 SEARCH_QUERY = "redis"
+
+# Product names in one place (the project may be renamed): executables, build projects, the
+# install folder, pipe prefixes and environment variables.
+APP_EXE, CLI_EXE, DAEMON_EXE = "cmuxw.exe", "cmux.exe", "cmux-daemon.exe"
+BUILD_PROJECTS = {"app": ("Cmux", APP_EXE), "cli": ("Cmux.Cli", CLI_EXE), "daemon": ("Cmux.Daemon", DAEMON_EXE)}
+CORE_DLL = "Cmux.Core.dll"
+SOLUTION = "Cmux.sln"
+INSTALL_DIR = "cmux"                       # %LOCALAPPDATA%\Programs\<name>, %LOCALAPPDATA%\<name>
+APP_PIPE, DAEMON_PIPE = "cmux", "cmux-daemon"   # + "-<instance>"
+ENV = "CMUX_"                              # CMUX_INSTANCE, CMUX_HOME, CMUX_PIPE_TAG, ...
+PIPE_ROOT = "\\\\.\\pipe\\"
+
+# Where the demo kit runs from: a shared folder whose path has no user name in it.
+DEMO_ROOT = Path(r"C:\Users\Public\cmux-demo")
+DEMO_INSTANCE = "demo"
+# Marker files: the recorder only ever deletes folders it created itself.
+ROOT_MARKER = ".cmux-demo-root"
+HOME_MARKER = ".cmux-demo-home"
+# Sidebar width in the app (MainWindow.xaml SidebarColumn), in DIPs.
+SIDEBAR_DIP = 280
+# Cascadia's advance width per em (1200/2048): cell width = font size x this.
+CELL_EM = 0.586
 
 
 def log(msg: str) -> None:
@@ -698,6 +731,8 @@ if sys.platform == "win32":
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.WaitNamedPipeW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
+    kernel32.WaitNamedPipeW.restype = wintypes.BOOL
     dwmapi.DwmGetWindowAttribute.argtypes = [HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
 
     class BITMAPINFOHEADER(ctypes.Structure):
@@ -715,34 +750,17 @@ if sys.platform == "win32":
     user32.SetWindowPlacement.argtypes = [HWND, ctypes.POINTER(WINDOWPLACEMENT)]
 
 
-def process_name(pid: int) -> str:
-    h = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-    if not h:
-        return ""
-    try:
-        buf = ctypes.create_unicode_buffer(1024)
-        size = wintypes.DWORD(len(buf))
-        if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
-            return Path(buf.value).name.lower()
-        return ""
-    finally:
-        kernel32.CloseHandle(h)
-
-
-def find_cmux_window() -> int | None:
-    """The largest visible top-level window of a cmuxw.exe process."""
+def find_window_of_pid(pid: int) -> int | None:
+    """The largest visible, titled top-level window of process `pid` (never any other process)."""
     found: list[tuple[int, int]] = []
-    names: dict[int, str] = {}
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, HWND, wintypes.LPARAM)
     def callback(hwnd, _lparam):
         if not user32.IsWindowVisible(hwnd) or user32.GetWindow(hwnd, 4):  # GW_OWNER
             return True
-        pid = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        if pid.value not in names:
-            names[pid.value] = process_name(pid.value)
-        if names[pid.value] == "cmuxw.exe" and user32.GetWindowTextLengthW(hwnd) > 0:
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and user32.GetWindowTextLengthW(hwnd) > 0:
             r = wintypes.RECT()
             user32.GetWindowRect(hwnd, ctypes.byref(r))
             found.append(((r.right - r.left) * (r.bottom - r.top), hwnd))
@@ -750,6 +768,27 @@ def find_cmux_window() -> int | None:
 
     user32.EnumWindows(callback, 0)
     return max(found)[1] if found else None
+
+
+def window_pid(hwnd) -> int:
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return pid.value
+
+
+def pipe_exists(name: str) -> bool:
+    """Is a server listening on \\\\.\\pipe\\<name>? (WaitNamedPipe with 1 ms: no connection is made.)"""
+    if kernel32.WaitNamedPipeW(PIPE_ROOT + name, 1):
+        return True
+    return ctypes.get_last_error() != 2  # ERROR_FILE_NOT_FOUND = no such pipe; busy = exists
+
+
+def system_scale() -> float:
+    try:
+        user32.SetProcessDPIAware()  # a DPI-unaware process is always told 96
+        return user32.GetDpiForSystem() / 96.0
+    except Exception:
+        return 1.0
 
 
 def window_rect(hwnd) -> tuple[int, int, int, int]:
@@ -796,7 +835,7 @@ def grab(hwnd) -> Image.Image | None:
 
 
 class WindowSizer:
-    """Resizes the window so its visible part is 1920x1080, and puts it back afterwards."""
+    """Resizes the window (the demo instance's own) so its visible part is 1920x1080."""
 
     def __init__(self, hwnd):
         self.hwnd = hwnd
@@ -874,16 +913,181 @@ class Capturer(threading.Thread):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# cmux CLI
+# The isolated demo instance: binaries, environment, neutral files, privacy check
+# ─────────────────────────────────────────────────────────────────────────────
+
+class PrivacyError(RuntimeError):
+    pass
+
+
+class PrivacyGuard:
+    """Fails loudly when text that ends up on screen contains the user's name or profile path."""
+
+    def __init__(self):
+        names = {getpass.getuser(), os.environ.get("USERNAME", "")}
+        profile = os.environ.get("USERPROFILE") or str(Path.home())
+        self.needles = {n.lower() for n in names if len(n) >= 3}
+        for p in {profile, str(Path.home())}:
+            if p:
+                self.needles.add(p.lower())
+                self.needles.add(p.lower().replace("\\", "/"))
+        self.findings: list[str] = []
+
+    def hits(self, text: str) -> list[str]:
+        low = text.lower()
+        return sorted(n for n in self.needles if n in low)
+
+    def check(self, what: str, text: str, fatal: bool = True) -> None:
+        found = self.hits(text)
+        if not found:
+            return
+        # Never print the matching text itself (it is the personal data); say where it is.
+        msg = f"PRIVACY: {what} contains the user name or profile path ({len(found)} kind(s) of match)"
+        self.findings.append(msg)
+        if fatal:
+            raise PrivacyError(msg)
+        log(msg)
+
+    def check_tree(self, root: Path) -> None:
+        for path in sorted(root.rglob("*")):
+            if path.is_file():
+                self.check(f"{path}", path.read_text(encoding="utf-8-sig", errors="replace"))
+
+
+def _has_instance_support(directory: Path) -> bool:
+    """The build in `directory` knows <ENV>INSTANCE (older builds would use the default pipes!)."""
+    core = directory / CORE_DLL
+    return core.exists() and f"{ENV}INSTANCE".encode("utf-16-le") in core.read_bytes()
+
+
+def find_binaries(args) -> dict[str, Path]:
+    """App, CLI and daemon executables: --bin, else this checkout's build (Release, then Debug), else the install."""
+    candidates: list[dict[str, Path]] = []
+    if args.bin:
+        b = Path(args.bin)
+        candidates.append({key: b / exe for key, (_, exe) in BUILD_PROJECTS.items()})
+    else:
+        for config in ("Release", "Debug"):
+            found = {}
+            for key, (project, exe) in BUILD_PROJECTS.items():
+                hits = sorted((REPO / "src" / project / "bin" / config).glob(f"*/{exe}"))
+                if hits:
+                    found[key] = hits[0]
+            if len(found) == 3:
+                candidates.append(found)
+        installed = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / INSTALL_DIR
+        candidates.append({key: installed / exe for key, (_, exe) in BUILD_PROJECTS.items()})
+    for bins in candidates:
+        if all(p.exists() for p in bins.values()):
+            unsupported = [str(p.parent) for p in bins.values() if not _has_instance_support(p.parent)]
+            if unsupported:
+                log(f"skipping {bins['app'].parent}: build without --instance support")
+                continue
+            return bins
+    sys.exit(f"No build with --instance support found. Build it (dotnet build {SOLUTION} -c Release) or pass --bin <dir>.")
+
+
+def demo_environment(home: Path, bins: dict[str, Path], agent_speed: float) -> dict[str, str]:
+    """Environment for every process the recorder starts (app, daemon, CLI; the shells inherit it)."""
+    env = dict(os.environ)
+    # Never inherit a webhook or a parent agent session into the demo (the demo has Teams off anyway).
+    for name in list(env):
+        if name.upper() in {ENV + n for n in ("TEAMS_WEBHOOK_URL", "PANE_ID", "SURFACE_ID", "WORKSPACE_ID")}:
+            env.pop(name)
+    env[ENV + "INSTANCE"] = DEMO_INSTANCE
+    env[ENV + "PIPE_TAG"] = DEMO_INSTANCE
+    env[ENV + "HOME"] = str(home)
+    # Read by demo/shell/demo-prompt.ps1 (`claude` -> fake agent -CmuxPath).
+    env["CMUX_DEMO_CLI"] = str(bins["cli"])
+    if agent_speed != 1.0:
+        env["CMUX_DEMO_SPEED"] = f"{agent_speed:g}"
+    env["PATH"] = str(bins["cli"].parent) + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def _wipe_owned(folder: Path, marker: str) -> None:
+    if not folder.exists():
+        return
+    if not (folder / marker).exists() and any(folder.iterdir()):
+        sys.exit(f"{folder} exists and wasn't created by the recorder (no {marker}); move it away and retry.")
+    shutil.rmtree(folder)
+
+
+def prepare_demo_root() -> Path:
+    """Copies agents/, shell/ and projects/ to C:\\Users\\Public\\cmux-demo (fresh each run)."""
+    _wipe_owned(DEMO_ROOT, ROOT_MARKER)
+    DEMO_ROOT.mkdir(parents=True)
+    (DEMO_ROOT / ROOT_MARKER).write_text("created by demo/record/record-teaser.py\n", encoding="utf-8")
+    for sub in ("agents", "shell", "projects"):
+        shutil.copytree(DEMO / sub, DEMO_ROOT / sub)
+    return DEMO_ROOT
+
+
+def neutral_shell() -> str:
+    return f'powershell.exe -NoLogo -NoProfile -NoExit -ExecutionPolicy Bypass -File "{DEMO_ROOT}\\shell\\demo-prompt.ps1"'
+
+
+def demo_font_size(cols: int) -> int:
+    """Font size (DIPs) so each top pane (half the width next to the sidebar) has about `cols` columns."""
+    scale = system_scale()
+    pane_px = (W - SIDEBAR_DIP * scale - 16) / 2
+    size = math.floor(pane_px / (cols * CELL_EM * scale))
+    return max(8, min(16, size))
+
+
+def prepare_home(home: Path, font_size: int) -> list[Path]:
+    """A fresh data folder for the demo instance: settings + the two presets. Returns written files."""
+    resolved = home.resolve()
+    default_home = (Path(os.environ.get("LOCALAPPDATA", "")) / INSTALL_DIR).resolve()
+    if resolved == default_home or default_home in resolved.parents:
+        sys.exit(f"--home {home} is the real data folder (or inside it); use a separate folder.")
+    _wipe_owned(home, HOME_MARKER)
+    (home / "layouts").mkdir(parents=True)
+    (home / HOME_MARKER).write_text("created by demo/record/record-teaser.py\n", encoding="utf-8")
+
+    settings = {
+        "teamsNotificationsEnabled": False,          # nothing ever leaves the machine
+        "teamsMessageCardEnabled": False,
+        "agentChatVisibleOnStartup": False,          # all width for the panes
+        "restoreSessionOnStartup": False,
+        "confirmOnClose": False,
+        "checkForUpdatesAutomatically": False,       # no update banner in the footage
+        "fontSize": font_size,
+        "defaultShell": neutral_shell(),             # also the first workspace's shell
+        "attentionPlaySound": False,
+        "agentStatusPopWindow": False,
+    }
+    written = [home / "settings.json"]
+    written[0].write_text(json.dumps(settings, indent=2), encoding="utf-8")
+
+    def subst(value):
+        if isinstance(value, str):
+            return value.replace("{demo}", str(DEMO_ROOT))
+        if isinstance(value, list):
+            return [subst(v) for v in value]
+        if isinstance(value, dict):
+            return {k: subst(v) for k, v in value.items()}
+        return value
+
+    for src in sorted((DEMO / "layouts").glob("*.json")):
+        dst = home / "layouts" / src.name
+        dst.write_text(json.dumps(subst(json.loads(src.read_text(encoding="utf-8"))), indent=2), encoding="utf-8")
+        written.append(dst)
+    return written
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# cmux CLI (always pointed at the demo instance)
 # ─────────────────────────────────────────────────────────────────────────────
 
 class Cmux:
-    def __init__(self, exe: str):
-        self.exe = exe
+    def __init__(self, exe: Path, env: dict[str, str]):
+        self.exe, self.env = str(exe), env
 
     def run(self, *args: str, check: bool = True, timeout: float = 15) -> dict:
-        p = subprocess.run([self.exe, *args], capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=timeout,
+        # --instance first: even a CLI that ignored the environment can't reach the default pipe.
+        p = subprocess.run([self.exe, "--instance", DEMO_INSTANCE, *args], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=timeout, env=self.env,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         out = (p.stdout or "").strip()
         try:
@@ -894,41 +1098,120 @@ class Cmux:
             raise RuntimeError(f"cmux {' '.join(args)} failed ({p.returncode}): {out or p.stderr.strip()}")
         return data if isinstance(data, dict) else {"value": data}
 
+    def query(self, command: str, args: dict[str, str], timeout: float = 6.0) -> dict:
+        """
+        A request sent straight to the demo instance's pipe in the CLI's wire format (one JSON line
+        each way): the state polls (PANE.LIST / PANE.TEXT) and typing (PANE.SEND, same handler and
+        sanitizing as `cmux send`). Starting cmux.exe takes 1-2 s, too slow for those; everything
+        else goes through cmux.exe (`run`). Only ever the demo pipe.
+        """
+        path = PIPE_ROOT + f"{APP_PIPE}-{DEMO_INSTANCE}"
+        result: dict = {}
 
-def find_cmux_exe(explicit: str | None) -> str | None:
-    if explicit:
-        return explicit if Path(explicit).exists() else None
-    on_path = shutil.which("cmux.exe") or shutil.which("cmux")
-    if on_path:
-        return on_path
-    installed = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "cmux" / "cmux.exe"
-    return str(installed) if installed.exists() else None
+        def exchange():
+            deadline = time.monotonic() + timeout
+            while True:
+                try:
+                    pipe = open(path, "r+b", buffering=0)
+                    break
+                except OSError:
+                    if time.monotonic() > deadline:
+                        return
+                    kernel32.WaitNamedPipeW(path, 200)  # all instances busy: wait for one
+            with pipe:
+                pipe.write((json.dumps({"command": command, "args": args}) + "\n").encode("utf-8"))
+                data = b""
+                while not data.endswith(b"\n"):
+                    chunk = pipe.read(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+            reply = json.loads(data.decode("utf-8-sig") or "{}")
+            result.update(reply if isinstance(reply, dict) else {"value": reply})
+
+        worker = threading.Thread(target=exchange, daemon=True)
+        worker.start()
+        worker.join(timeout)
+        return result
+
+    def send(self, pane_id: str, text: str) -> dict:
+        """`cmux send --pane <id> --text <text> --enter`, as the same request on the demo pipe (no 1-2 s CLI start)."""
+        try:
+            return self.query("PANE.SEND", {"paneId": pane_id, "text": text, "enter": "true"})
+        except Exception:
+            return {}
+
+    def panes(self, workspace_id: str) -> list[dict]:
+        try:
+            return self.query("PANE.LIST", {"workspaceId": workspace_id}).get("panes") or []
+        except Exception:
+            return []
+
+    def text(self, pane_id: str, last: int = 60) -> dict:
+        try:
+            return self.query("PANE.TEXT", {"paneId": pane_id, "last": str(last)})
+        except Exception:
+            return {}
 
 
-def install_presets(agent_speed: float) -> list[Path]:
-    """Copies demo/layouts/*.json into %LOCALAPPDATA%\\cmux\\layouts with {repo} substituted."""
-    target = Path(os.environ["LOCALAPPDATA"]) / "cmux" / "layouts"
-    target.mkdir(parents=True, exist_ok=True)
-    written = []
+class DemoInstance:
+    """The app + daemon the recorder started; stopped (with their children) by PID only."""
 
-    def subst(value):
-        if isinstance(value, str):
-            value = value.replace("{repo}", str(REPO))
-            if agent_speed != 1.0 and "fake-agent.ps1" in value and "-Speed" not in value:
-                value += f" -Speed {agent_speed:g}"
-            return value
-        if isinstance(value, list):
-            return [subst(v) for v in value]
-        if isinstance(value, dict):
-            return {k: subst(v) for k, v in value.items()}
-        return value
+    def __init__(self, bins: dict[str, Path], home: Path, env: dict[str, str]):
+        self.bins, self.home, self.env = bins, home, env
+        self.daemon: subprocess.Popen | None = None
+        self.app: subprocess.Popen | None = None
 
-    for src in sorted((DEMO / "layouts").glob("*.json")):
-        data = subst(json.loads(src.read_text(encoding="utf-8")))
-        dst = target / src.name
-        dst.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        written.append(dst)
-    return written
+    def start(self, timeout: float = 40) -> None:
+        app_pipe, daemon_pipe = f"{APP_PIPE}-{DEMO_INSTANCE}", f"{DAEMON_PIPE}-{DEMO_INSTANCE}"
+        for pipe in (app_pipe, daemon_pipe):
+            if pipe_exists(pipe):
+                sys.exit(f"{PIPE_ROOT}{pipe} already exists: another demo instance is running. Close it first.")
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        opts = ["--instance", DEMO_INSTANCE, "--home", str(self.home)]
+        self.daemon = subprocess.Popen([str(self.bins["daemon"]), *opts], env=self.env, creationflags=flags,
+                                       cwd=str(DEMO_ROOT / "projects"),
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        log(f"daemon started: pid {self.daemon.pid} ({self.bins['daemon']})")
+        self._wait(lambda: pipe_exists(daemon_pipe), 15, f"daemon pipe {daemon_pipe}")
+        self.app = subprocess.Popen([str(self.bins["app"]), *opts], env=self.env, cwd=str(DEMO_ROOT / "projects"),
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        log(f"app started: pid {self.app.pid} ({self.bins['app']})")
+        self._wait(lambda: pipe_exists(app_pipe), timeout, f"app pipe {app_pipe}")
+
+    def _wait(self, cond, timeout: float, what: str) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if cond():
+                return
+            for proc in (self.daemon, self.app):
+                if proc is not None and proc.poll() is not None:
+                    raise RuntimeError(f"{what}: process {proc.pid} exited with code {proc.returncode}")
+            time.sleep(0.2)
+        raise RuntimeError(f"timed out waiting for {what}")
+
+    def window(self, timeout: float = 30) -> int:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            hwnd = find_window_of_pid(self.app.pid)
+            if hwnd:
+                return hwnd
+            time.sleep(0.3)
+        raise RuntimeError(f"no window of pid {self.app.pid} after {timeout:.0f} s")
+
+    def stop(self) -> None:
+        # Our own Popen handles: the PIDs can't have been reused while we hold them. /T also ends
+        # the shells the daemon started (and anything they started); nothing else is touched.
+        for name, proc in (("app", self.app), ("daemon", self.daemon)):
+            if proc is None or proc.poll() is not None:
+                continue
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+            log(f"{name} (pid {proc.pid}) stopped")
 
 
 class Answerer(threading.Thread):
@@ -941,6 +1224,7 @@ class Answerer(threading.Thread):
         self.first_seen: dict[str, float] = {}
         self.answered_at: dict[str, float] = {}
         self.stop_flag = threading.Event()
+        self.paused = threading.Event()  # set = let questions wait (dashboard with 2+ waiting panes)
         self.lock = threading.Lock()
         self.answers = 0
 
@@ -953,73 +1237,78 @@ class Answerer(threading.Thread):
             with self.lock:
                 workspaces = list(self.workspaces)
             for ws in workspaces:
-                try:
-                    panes = self.cmux.run("pane", "list", "--workspace-id", ws, check=False).get("panes") or []
-                except Exception:
-                    continue
                 now = time.monotonic()
-                for pane in panes:
+                for pane in self.cmux.panes(ws):
                     pid = pane.get("id")
                     if pane.get("activity") != "NeedsInput":
                         self.first_seen.pop(pid, None)
                         continue
                     seen = self.first_seen.setdefault(pid, now)
-                    if now - seen >= self.wait and now - self.answered_at.get(pid, -99) > 6:
-                        try:
-                            self.cmux.run("send", "--pane", pid, "--text", "1", "--enter", check=False)
-                            self.answered_at[pid] = now
-                            self.answers += 1
-                            log(f"answered {pane.get('name') or pid}")
-                        except Exception as ex:  # keep recording
-                            log(f"answer failed: {ex}")
+                    if self.paused.is_set():
+                        continue
+                    # The state turns "working" only once the agent's own `cmux state` call
+                    # arrived (cmux.exe takes 1-2 s to start): don't answer the same question twice.
+                    if now - seen >= self.wait and now - self.answered_at.get(pid, -99) > 15:
+                        self.cmux.send(pid, "1")
+                        self.answered_at[pid] = now
+                        self.answers += 1
+                        log(f"answered {pane.get('name') or pid}")
 
     def stop(self) -> None:
         self.stop_flag.set()
         self.join(timeout=5)
 
 
-def wait_for_state(cmux: Cmux, workspace_id: str, state: str, timeout: float) -> str | None:
-    """Pane id of the first pane in `state` (e.g. NeedsInput), or None after the timeout."""
+def wait_until(cond, timeout: float, interval: float = 0.4):
+    """Polls `cond()` until it returns something truthy; returns it, or None after the timeout."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            for pane in cmux.run("pane", "list", "--workspace-id", workspace_id, check=False).get("panes") or []:
-                if pane.get("activity") == state:
-                    return pane.get("id")
+            value = cond()
         except Exception:
-            pass
-        time.sleep(0.4)
+            value = None
+        if value:
+            return value
+        time.sleep(interval)
     return None
+
+
+TOOL_LINE = re.compile(r"⏺ \w+\(")
 
 
 def record(args, frames_dir: Path) -> list[Segment]:
     if sys.platform != "win32":
         sys.exit("Recording needs Windows (the cmux window is captured with PrintWindow).")
     user32.SetProcessDPIAware()
-    hwnd = find_cmux_window()
-    if not hwnd:
-        sys.exit("cmux isn't running: no visible cmuxw.exe window found. Start cmux (the installed build) and run this again.")
-    exe = find_cmux_exe(args.cmux)
-    if not exe:
-        sys.exit("cmux.exe not found on PATH or in %LOCALAPPDATA%\\Programs\\cmux. Install the build or pass --cmux <path>.")
-    cmux = Cmux(exe)
-    try:
-        status = cmux.run("status")
-    except Exception as ex:
-        sys.exit(f"cmux.exe can't reach the app: {ex}")
-    log(f"cmux {status.get('version', '?')} found; window 0x{int(hwnd):x}; cli {exe}")
+    bins = find_binaries(args)
+    home = Path(os.path.expandvars(args.home))
+    guard = PrivacyGuard()
 
-    for p in install_presets(args.agent_speed):
-        log(f"preset installed: {p}")
+    # 1. Neutral files, checked before anything starts.
+    prepare_demo_root()
+    font_size = args.font_size or demo_font_size(args.cols)
+    written = prepare_home(home, font_size)
+    guard.check_tree(DEMO_ROOT)
+    for path in written:
+        guard.check(str(path), path.read_text(encoding="utf-8"))
+    commands = [c for c in (DEMO / "shell" / "commands.txt").read_text(encoding="utf-8").splitlines()
+                if c.strip() and not c.startswith("#")]
+    guard.check("shell/commands.txt", "\n".join(commands))
+    log(f"demo kit in {DEMO_ROOT}; home {home}; font size {font_size} (scale {system_scale():.2f}); privacy check passed")
 
-    frames_dir.mkdir(parents=True, exist_ok=True)
-    sizer = WindowSizer(hwnd) if not args.no_resize else None
-    if sizer:
-        sizer.apply()
-
-    cap = Capturer(hwnd, frames_dir, args.capture_fps)
+    env = demo_environment(home, bins, args.agent_speed)
+    instance = DemoInstance(bins, home, env)
+    cmux = Cmux(bins["cli"], env)
+    cap: Capturer | None = None
     answerer = Answerer(cmux, args.answer_after)
     segs: list[Segment] = []
+    pane_ids: dict[str, list[str]] = {}
+
+    def scan_panes(what: str) -> None:
+        for ws_panes in pane_ids.values():
+            for pid in ws_panes:
+                text = "\n".join(cmux.text(pid, last=400).get("lines") or [])
+                guard.check(f"pane text ({what})", text, fatal=False)
 
     def live(caption: str, start: float, end: float, max_d: float, kb=None) -> Segment:
         s = Segment("live", caption=caption, start=start, end=end, max_duration=max_d,
@@ -1027,83 +1316,162 @@ def record(args, frames_dir: Path) -> list[Segment]:
         log(f"chapter '{caption}': {start:.1f}-{end:.1f} s")
         return s
 
-    def hold(seconds: float) -> None:
-        time.sleep(seconds)
+    def needs_input(ws_id: str) -> list[str]:
+        return [p.get("id") for p in cmux.panes(ws_id) if p.get("activity") == "NeedsInput"]
 
-    cap.start()
-    answerer.start()
     try:
-        hold(1.0)
-        # 2. Run many agents side by side.
+        instance.start()
+        status = cmux.run("status")
+        if status.get("instance") != DEMO_INSTANCE or status.get("pid") != instance.app.pid:
+            raise RuntimeError(f"{CLI_EXE} reached the wrong app (instance={status.get('instance')!r}, "
+                               f"pid={status.get('pid')!r}, expected {DEMO_INSTANCE!r}/{instance.app.pid}); stopping.")
+        hwnd = instance.window()
+        if window_pid(hwnd) != instance.app.pid:
+            raise RuntimeError("window/pid mismatch")
+        log(f"demo instance up: cmux {status.get('version', '?')}, pid {instance.app.pid}, window 0x{int(hwnd):x}")
+        initial = [w.get("id") for w in (cmux.run("workspace", "list", check=False).get("value") or [])]
+
+        # Pre-flight, before a single frame is captured: the instance's first pane must run the
+        # neutral shell (generic prompt with OSC 133 marks) and show nothing personal.
+        first_panes = [p.get("id") for p in cmux.panes(initial[0])] if initial else []
+        if not first_panes:
+            raise RuntimeError("the demo instance has no pane to check the shell with")
+        probe = wait_until(lambda: (lambda t: t if t.get("atPrompt") else None)(cmux.text(first_panes[0], 20)), 30)
+        if not probe or not any(line.startswith("PS ~") for line in probe.get("lines") or []):
+            raise RuntimeError("the first pane doesn't show the neutral demo prompt (PS ~>); is the shell setting applied?")
+        guard.check("first pane (pre-flight)", "\n".join(probe.get("lines") or []))
+
+        frames_dir.mkdir(parents=True, exist_ok=True)
+        WindowSizer(hwnd).apply()
+        time.sleep(1.0)
+
+        # 2. Run many agents side by side. Created just before the capture starts: the app keeps at
+        #    least one workspace, so its initial plain one can only be closed once the demo exists,
+        #    and that switch shouldn't be in the footage.
         ws = cmux.run("workspace", "create", "--name", DEMO_WORKSPACE, "--preset", DEMO_WORKSPACE)
-        ws_id, pane_ids = ws["id"], ws.get("paneIds") or []
+        ws_id, ids = ws["id"], ws.get("paneIds") or []
+        pane_ids[ws_id] = ids
+        for old in initial:
+            if old and old != ws_id and cmux.run("focus", "--workspace", old, check=False).get("ok"):
+                cmux.run("palette", "run", "Close Workspace", check=False)
+        cmux.run("focus", "--workspace", ws_id, check=False)
+
+        cap = Capturer(hwnd, frames_dir, args.capture_fps)
+        cap.start()
+        # Questions wait until the dashboard has shown two of them (chapters 4-5).
+        answerer.paused.set()
         answerer.watch(ws_id)
+        answerer.start()
         t_created = cap.now()
-        hold(9.0)
-        segs.append(live("Run many agents side by side", t_created + 0.5, cap.now(), 8.0,
+
+        # 3. Agent output, highlighted: once a pane printed its first tool line, zoom it while output flows.
+        def first_tool_pane():
+            for pid in ids:
+                if any(TOOL_LINE.search(line) for line in cmux.text(pid, 30).get("lines") or []):
+                    return pid
+            return None
+        tool_pane = wait_until(first_tool_pane, 30)
+        if not tool_pane:
+            log("no ⏺ tool line within 30 s; continuing with the first pane")
+            tool_pane = ids[0] if ids else None
+        while cap.now() - t_created < 9.0:
+            time.sleep(0.1)
+        segs.append(live("Run many agents side by side", t_created + 0.8, t_created + 9.0, 8.0,
                          kb=[[0, 0, 1, 1], [0.03, 0.03, 0.94, 0.94]]))
-
-        # 3. Agent output, highlighted: zoom the api pane (the app's own Zoom Pane).
-        t0 = cap.now()
-        if pane_ids:
-            cmux.run("focus", "--pane", pane_ids[0], check=False)
+        if tool_pane:
+            cmux.run("focus", "--pane", tool_pane, check=False)
             cmux.run("palette", "run", "Zoom Pane", check=False)
-        hold(8.5)
-        segs.append(live("Agent output, highlighted", t0 + 0.3, cap.now(), 8.0,
-                         kb=[[0, 0, 1, 1], [0.0, 0.06, 0.82, 0.82]]))
-        if pane_ids:
-            cmux.run("palette", "run", "Zoom Pane", check=False)
-
-        # 4. Know who needs you: the first permission question (answered by the Answerer later).
-        needs = wait_for_state(cmux, ws_id, "NeedsInput", timeout=40)
         t0 = cap.now()
-        if not needs:
+        time.sleep(6.5)
+        segs.append(live("Agent output, highlighted", t0 + 0.4, cap.now(), 6.5,
+                         kb=[[0, 0, 1, 1], [0.0, 0.04, 0.85, 0.85]]))
+        if tool_pane:
+            cmux.run("palette", "run", "Zoom Pane", check=False)
+        scan_panes("agents")
+
+        # 4. Know who needs you: the first permission question (not answered yet).
+        first = wait_until(lambda: needs_input(ws_id), 45)
+        if not first:
             log("no pane turned 'needs you' in time (is `cmux state` reaching the app?); recording anyway")
-        hold(min(6.5, max(2.5, args.answer_after - 0.5)))
-        segs.append(live("Know who needs you", t0 - 0.5, cap.now(), 7.0))
-
-        # 5. Agent dashboard.
-        hold(1.0)
-        cmux.run("palette", "run", "Agent dashboard")
         t0 = cap.now()
-        hold(10.0)
-        segs.append(live("Agent dashboard", t0, cap.now(), 9.0,
-                         kb=[[0, 0, 1, 1], [0.18, 0.0, 0.82, 0.82]]))
+        time.sleep(6.0)
+        segs.append(live("Know who needs you", t0 - 0.5, cap.now(), 6.5))
+
+        # 5. Agent dashboard, captured when two or more panes need input. The sidebar steps aside
+        #    meanwhile, so the panes next to the dashboard column stay wide enough not to wrap.
+        cmux.run("palette", "run", "Toggle Sidebar", check=False)
         cmux.run("palette", "run", "Agent dashboard", check=False)
+        t_open = cap.now()
+        two = wait_until(lambda: len(needs_input(ws_id)) >= 2, 40)
+        t_two = cap.now()
+        if not two:
+            log("fewer than 2 panes needed input within 40 s; dashboard captured anyway")
+        time.sleep(6.0)
+        segs.append(live("Agent dashboard", max(t_open, t_two - 2.0), cap.now(), 8.0,
+                         kb=[[0, 0, 1, 1], [0.15, 0.0, 0.85, 0.85]]))
+        cmux.run("palette", "run", "Agent dashboard", check=False)
+        cmux.run("palette", "run", "Toggle Sidebar", check=False)
+        answerer.paused.clear()
         segs.append(Segment("card", card="teams", duration=6.0))
 
-        # 7. Command blocks: a real PowerShell prompt with OSC 133 marks.
+        # 7. Command blocks: commands really run at a prompt with OSC 133 marks; wait for each to finish.
         ws2 = cmux.run("workspace", "create", "--name", DEMO_WORKSPACE_2, "--preset", DEMO_WORKSPACE_2)
+        ids2 = ws2.get("paneIds") or []
+        pane_ids[ws2["id"]] = ids2
         answerer.watch(ws2["id"])
-        shell_pane = (ws2.get("paneIds") or [None])[0]
-        hold(6.5)  # profile + the demo prompt + Clear-Host
+        shell_pane = ids2[0] if ids2 else None
         t0 = cap.now()
         if shell_pane:
             cmux.run("focus", "--pane", shell_pane, check=False)
-            commands = [c for c in (DEMO / "shell" / "commands.txt").read_text(encoding="utf-8").splitlines()
-                        if c.strip() and not c.startswith("#")]
+            if not wait_until(lambda: cmux.text(shell_pane, 5).get("atPrompt"), 30):
+                log("the shell pane never reported a prompt (OSC 133); typing anyway")
+            time.sleep(0.8)
+            t0 = cap.now()
             for command in commands:
-                cmux.run("send", "--pane", shell_pane, "--text", command, "--enter", check=False)
-                hold(3.0)
-        hold(1.5)
+                done = len([b for b in cmux.text(shell_pane, 5).get("blocks") or [] if b.get("finished")])
+                cmux.send(shell_pane, command)
+
+                def finished(before=done):
+                    info = cmux.text(shell_pane, 5)
+                    blocks = [b for b in info.get("blocks") or [] if b.get("finished")]
+                    return info if len(blocks) > before and info.get("atPrompt") else None
+                info = wait_until(finished, 20, 0.25)
+                if not info:
+                    log(f"command didn't finish in 20 s: {command}")
+                time.sleep(1.2)  # let the viewer read the output
+            blocks = cmux.text(shell_pane, 5).get("blocks") or []
+            codes = [b.get("exitCode") for b in blocks if b.get("finished")]
+            log(f"command blocks: exit codes {codes}")
+            if not any(c not in (0, None) for c in codes):
+                log("WARNING: no failed (✗) block recorded")
+        time.sleep(2.0)
         segs.append(live("Command blocks", t0 - 0.5, cap.now(), 13.0,
-                         kb=[[0, 0, 1, 1], [0.08, 0.06, 0.62, 0.62]]))
+                         kb=[[0, 0, 1, 1], [0.12, 0.05, 0.62, 0.62]]))
+        scan_panes("command blocks")
 
         # 8. Search every pane.
         cmux.run("search-all", SEARCH_QUERY)
         t0 = cap.now()
-        hold(7.5)
+        time.sleep(7.0)
         segs.append(live("Search every pane", t0, cap.now(), 7.0,
                          kb=[[0, 0, 1, 1], [0.1, 0.0, 0.8, 0.8]]))
         cmux.run("palette", "run", "Search all panes", check=False)
-        cmux.run("focus", "--workspace", ws_id, check=False)  # back to the agents
-        hold(1.0)
+        cmux.run("focus", "--workspace", ws_id, check=False)
+        time.sleep(1.0)
+        scan_panes("end")
     finally:
         answerer.stop()
-        cap.stop()
-        if sizer:
-            sizer.restore()
-        log(f"captured {cap.count} frames into {frames_dir}; answered {answerer.answers} question(s)")
+        if cap is not None:
+            cap.stop()
+        instance.stop()
+        if cap is not None:
+            log(f"captured {cap.count} frames into {frames_dir}; answered {answerer.answers} question(s)")
+
+    if guard.findings:
+        for f in guard.findings:
+            log(f)
+        raise PrivacyError("personal data showed up in a pane while recording; frames kept in "
+                           f"{frames_dir} for inspection, nothing composed")
 
     segments = [Segment("card", card="title", duration=4.5)] + segs + [
         Segment("card", card="restore", duration=5.0),
@@ -1126,6 +1494,7 @@ def load_timeline(frames_dir: Path) -> list[Segment]:
     return [Segment(**s) for s in data["segments"]]
 
 
+
 # ─────────────────────────────────────────────────────────────────────────────
 
 def main() -> None:
@@ -1133,12 +1502,18 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true", help="compose from title cards and placeholders only (no app needed)")
     ap.add_argument("--frames-dir", type=Path, help="re-compose from a recording's saved frames (no recording)")
     ap.add_argument("--out", type=Path, default=OUT_DEFAULT, help="output folder (default demo/out)")
-    ap.add_argument("--cmux", help="path to cmux.exe (default: PATH, then %%LOCALAPPDATA%%\\Programs\\cmux)")
-    ap.add_argument("--no-resize", action="store_true", help="capture the window at its current size")
+    ap.add_argument("--bin", help="folder with cmuxw.exe, cmux.exe and cmux-daemon.exe (default: this checkout's "
+                                  "Release, then Debug build, then %%LOCALAPPDATA%%\\Programs\\cmux)")
+    ap.add_argument("--home", default=str(Path(tempfile.gettempdir()) / "cmux-demo-home"),
+                    help="data folder of the demo instance, recreated each run (default %%TEMP%%\\cmux-demo-home)")
+    ap.add_argument("--cols", type=int, default=92, help="columns per top pane the font size is chosen for (default 92)")
+    ap.add_argument("--font-size", type=int, default=0, help="terminal font size in the demo settings (default: from --cols)")
     ap.add_argument("--capture-fps", type=float, default=8.0, help="window grabs per second (default 8)")
     ap.add_argument("--answer-after", type=float, default=7.0, help="seconds a question waits before the recorder answers it")
-    ap.add_argument("--agent-speed", type=float, default=1.0, help="-Speed for the fake agents in the installed presets")
+    ap.add_argument("--agent-speed", type=float, default=1.0, help="-Speed for the fake agents (CMUX_DEMO_SPEED)")
     args = ap.parse_args()
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     if args.dry_run:
         segments, source = dry_run_segments(), None
@@ -1146,7 +1521,10 @@ def main() -> None:
         segments, source = load_timeline(args.frames_dir), FrameSource(args.frames_dir)
     else:
         frames_dir = args.out / time.strftime("frames-%Y%m%d-%H%M%S")
-        segments = record(args, frames_dir)
+        try:
+            segments = record(args, frames_dir)
+        except PrivacyError as ex:
+            sys.exit(f"STOPPED: {ex}")
         source = FrameSource(frames_dir)
         log(f"re-compose later with: python demo/record/record-teaser.py --frames-dir \"{frames_dir}\"")
 

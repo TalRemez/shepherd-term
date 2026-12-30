@@ -7,8 +7,7 @@ namespace Cmux.Core.Services.Resume;
 /// </summary>
 public sealed class RestoreLog(string? path = null)
 {
-    public static string DefaultPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux", "logs", "restore.log");
+    public static string DefaultPath => Cmux.Core.Config.CmuxPaths.Combine("logs", "restore.log");
 
     private const long MaxBytes = 1024 * 1024;
     private readonly object _lock = new();

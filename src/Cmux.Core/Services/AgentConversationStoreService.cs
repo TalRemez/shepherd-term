@@ -6,8 +6,7 @@ namespace Cmux.Core.Services;
 
 public sealed class AgentConversationStoreService
 {
-    private static readonly string DefaultRootDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux", "agent");
+    private static readonly string DefaultRootDir = Cmux.Core.Config.CmuxPaths.Combine("agent");
 
     private readonly string RootDir;
     private readonly string ThreadsDir;

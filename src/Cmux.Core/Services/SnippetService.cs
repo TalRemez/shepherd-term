@@ -10,8 +10,7 @@ namespace Cmux.Core.Services;
 /// </summary>
 public class SnippetService
 {
-    private static readonly string DefaultDataDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux");
+    private static readonly string DefaultDataDir = Cmux.Core.Config.CmuxPaths.Home;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

@@ -8,8 +8,7 @@ namespace Cmux.Core.Services;
 /// </summary>
 public static class SecretStoreService
 {
-    private static readonly string SecretsDir =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cmux");
+    private static readonly string SecretsDir = Cmux.Core.Config.CmuxPaths.Home;
 
     private static readonly string SecretsPath =
         Path.Combine(SecretsDir, "secrets.json");
