@@ -90,6 +90,33 @@ public class TerminalBuffer
     public int ScrollbackCount => _scrollback.Count;
     public int TotalLines => Rows + _scrollback.Count;
 
+    // Main-screen lines dropped from the top of the scrollback so far (capacity trimming, ED 3,
+    // clear). Absolute line numbers (see LinesEvicted) stay stable while lines scroll and age out.
+    private long _linesEvicted;
+
+    /// <summary>
+    /// Absolute line number of main-screen scrollback line 0: lines are numbered once, when they
+    /// first exist, and keep their number while they scroll into history (scrollback index
+    /// <c>i</c> = absolute <c>LinesEvicted + i</c>, screen row <c>r</c> = <c>LinesEvicted +
+    /// ScrollbackCount + r</c>). Lines below it were evicted. Only meaningful on the main screen.
+    /// Read under <see cref="SyncRoot"/>.
+    /// </summary>
+    public long LinesEvicted => _linesEvicted;
+
+    private void AddScrollbackLine(TerminalCell[] line)
+    {
+        if (_scrollback.Count == _scrollback.Capacity)
+            _linesEvicted++;
+        _scrollback.Add(line);
+    }
+
+    private void EvictAllScrollback()
+    {
+        if (!IsAlternateScreen)
+            _linesEvicted += _scrollback.Count;
+        _scrollback.Clear();
+    }
+
     public event Action? ContentChanged;
 
     public TerminalBuffer(int cols, int rows, int maxScrollback = 10_000)
@@ -119,7 +146,7 @@ public class TerminalBuffer
     public void ClearScreenAndScrollback()
     {
         Clear();
-        _scrollback.Clear();
+        EvictAllScrollback();
         RaiseContentChanged();
     }
 
@@ -537,7 +564,7 @@ public class TerminalBuffer
                 for (int c = 0; c < Cols; c++)
                     scrolledLine[c] = _cells[0, c];
 
-                _scrollback.Add(scrolledLine);
+                AddScrollbackLine(scrolledLine);
             }
 
             for (int r = ScrollTop; r < ScrollBottom; r++)
@@ -599,7 +626,7 @@ public class TerminalBuffer
                     FillRow(r);
                 break;
             case 3: // Scrollback only (xterm)
-                _scrollback.Clear();
+                EvictAllScrollback();
                 break;
         }
 
@@ -1070,7 +1097,7 @@ public class TerminalBuffer
 
         int shift = Math.Max(0, CursorRow - (newRows - 1));
         if (!IsAlternateScreen)
-            PushRowsToScrollback(_cells, shift, line => _scrollback.Add(line));
+            PushRowsToScrollback(_cells, shift, AddScrollbackLine);
         _cells = ResizeGrid(_cells, newCols, newRows, shift);
         CursorRow -= shift;
 
@@ -1080,7 +1107,10 @@ public class TerminalBuffer
             var list = _savedMainScrollbackList ??= [];
             PushRowsToScrollback(_savedMainCells, mainShift, list.Add);
             if (list.Count > _maxScrollback)
+            {
+                _linesEvicted += list.Count - _maxScrollback;
                 list.RemoveRange(0, list.Count - _maxScrollback);
+            }
             _savedMainCells = ResizeGrid(_savedMainCells, newCols, newRows, mainShift);
             _savedMainCursorRow -= mainShift;
         }

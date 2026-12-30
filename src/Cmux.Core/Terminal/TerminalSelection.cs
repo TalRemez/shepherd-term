@@ -91,16 +91,28 @@ public class TerminalSelection
     /// </summary>
     public string GetSelectedText(TerminalBuffer buffer, int scrollOffset = 0)
     {
+        int viewStartLine = buffer.ScrollbackCount + scrollOffset;
+        return GetSelectedText(buffer, visRow => viewStartLine + visRow);
+    }
+
+    /// <summary>
+    /// Extracts selected text when view rows are not contiguous buffer lines (collapsed command
+    /// blocks): <paramref name="visualRowToLine"/> maps a view row to its virtual line (scrollback
+    /// first, then the screen), or a negative value for rows that show no buffer line (placeholders).
+    /// </summary>
+    public string GetSelectedText(TerminalBuffer buffer, Func<int, int> visualRowToLine)
+    {
         var range = GetNormalizedRange();
         if (!range.HasValue) return "";
 
         var (s, e) = range.Value;
         var sb = new StringBuilder();
-        int viewStartLine = buffer.ScrollbackCount + scrollOffset;
 
         for (int visRow = s.Row; visRow <= e.Row; visRow++)
         {
-            int virtualLine = viewStartLine + visRow;
+            int virtualLine = visualRowToLine(visRow);
+            if (virtualLine < 0)
+                continue;
 
             int startCol = visRow == s.Row ? s.Col : 0;
             int endCol = visRow == e.Row ? e.Col : buffer.Cols - 1;

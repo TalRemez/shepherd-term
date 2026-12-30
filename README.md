@@ -20,6 +20,7 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 - [Microsoft Teams notifications](#microsoft-teams-notifications)
 - [Restart & resume](#restart--resume)
 - [Highlighting](#highlighting)
+- [Command blocks and file links](#command-blocks-and-file-links)
 - [Configuration and where files live](#configuration-and-where-files-live)
 - [Troubleshooting](#troubleshooting)
 - [Development](#development)
@@ -40,6 +41,8 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 | Finding what you ran | **Command logs + history picker**, transcripts, Session Vault | `Ctrl+Shift+L`, `Ctrl+Alt+H`, `Ctrl+Shift+V` |
 | Fancy prompts render as boxes | **Nerd Font / emoji / CJK aware** rendering with automatic font fallback | Automatic |
 | Scripting the UI | **Named-pipe CLI** (`cmux`) | `cmux workspace create`, `cmux split right`, … |
+| Where did that command start, did it fail? | **Command blocks** (Warp-style, from OSC 133): ✓ / ✗ + exit code per command, copy output, collapse, re-run, sticky command header | Automatic with shell integration; `Ctrl+Shift+↑/↓` jump |
+| Jumping from an error to the file | **Clickable file paths**: `C:\…`, `/c/…`, `src/foo.cs:12:5`, `Foo.cs(12,5)` open in VS Code / Cursor / your editor | `Ctrl+click` |
 | Agent output is a wall of one color | **Highlight rules**: tool calls, diffs, errors, paths, durations colored (color-blind-safe palette) | On by default; Settings → Highlighting |
 | Personal taste | Themes, fonts, cursor, Ghostty config import | `Ctrl+,` |
 
@@ -108,6 +111,8 @@ Close the window whenever you like: your shells keep running in the daemon and r
 **Surfaces (tabs)**: `Ctrl+T` new · `Ctrl+W` close · `Ctrl+Shift+]` / `Ctrl+Shift+[` next/previous · `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle
 
 **Panes**: `Ctrl+D` split right · `Ctrl+Shift+D` split down · `Ctrl+Alt+Arrow` focus neighbour · `Ctrl+Shift+Z` zoom
+
+**Command blocks**: `Ctrl+Shift+↑` / `Ctrl+Shift+↓` previous/next command · `Ctrl+click` a file path to open it · palette: *Copy Last Command Output*
 
 **Productivity**: `Ctrl+Shift+P` command palette · `Ctrl+Shift+F` search · `Ctrl+Shift+L` command logs · `Ctrl+Shift+V` session vault · `Ctrl+Alt+H` history picker · `Ctrl+I` notifications · `Ctrl+Shift+U` latest unread · `Ctrl+Shift+Y` away from cmux (Teams) · `Ctrl+,` settings
 
@@ -344,6 +349,29 @@ The palette avoids telling things apart by red vs green (added/removed are blue/
 - On light themes the colors are darkened automatically to stay readable.
 - **Custom rules:** add a .NET regular expression, a color (`#RRGGBB`) and optional bold in Settings → Highlighting. Custom rules win over the built-ins; invalid patterns are rejected with a message.
 - Stored in `settings.json` as `highlightRulesEnabled`, `disabledBuiltInRules` (rule ids: `tool-headers`, `tool-results`, `diff`, `errors`, `paths`, `durations`, `urls`, `success`) and `customHighlightRules` (`[{ "pattern": "\\bTODO\\b", "color": "#F472B6", "bold": true, "enabled": true }]`).
+
+---
+
+## Command blocks and file links
+
+With shell integration (OSC 133 prompt marks, e.g. oh-my-posh, VS Code's/Windows Terminal's PowerShell integration), every command becomes a **block**: its prompt, command line and output. Turn the parts on or off in **Settings → Terminal → Command blocks & file links** (all on by default).
+
+- **Gutter:** a thin bar along each block plus a mark on its prompt line: **✓** in blue when it exited 0, **✗** in orange with the **exit code** below it when it failed, **⋯** while it runs, **•** when the shell didn't report an exit code. Symbols, not just color.
+- **Hover** a block to highlight it and show a toolbar: status and duration (`✗ exit 1 · 2.3 s`), **Cmd** (copy command), **Output** (copy output), **Both**, **Collapse/Expand**, **Re-run** (types the command at the prompt **without Enter**; control characters are stripped, only when the shell is at a prompt).
+- **Collapse** hides a block's output in the view and shows one `▸ 1,234 lines hidden` row (click it to expand). It is **display-only** (copy, search, transcripts and the buffer keep everything) and only offered for output that has **already scrolled into history**, so the live screen (cursor, mouse reporting, ConPTY's absolute positions) is never remapped.
+- **`Ctrl+Shift+↑` / `Ctrl+Shift+↓`** scroll to the previous/next command (`Ctrl+Shift+↓` past the last one returns to the live view). These keys weren't bound before; without blocks they do what they did (nothing reaches the shell).
+- **Sticky header:** while you're scrolled back into a long output, its command stays pinned at the top of the pane; click it to jump to the command.
+- Command palette: **Copy Last Command Output** (focused pane, last finished command).
+- Blocks are recorded for the **main screen only**; full-screen apps on the alternate screen (vim, less, htop) are one block from the outside and their own marks are ignored. Blocks start when the pane is attached: history restored from a saved session or a reattached daemon session has none. Command text is the input line between the B and C marks (or VS Code's `633;E`); a right-aligned prompt segment (oh-my-posh rprompt) after a wide gap is dropped.
+
+**File paths:** hold `Ctrl` and hover a path to underline it and see where it resolves (and whether it exists); `Ctrl+click` opens it.
+
+- Recognized: `C:\a\b.cs`, `C:/a/b.cs`, Git Bash `/c/Users/…`, WSL `/mnt/c/…`, `~/x`, `./x`, `../x`, relative `src/foo.cs` / `src\foo.cs`, bare `foo.py` (known extensions), with `:12`, `:12:5`, `(12,5)` (MSBuild) or `:line 12` (.NET stack traces). Trailing punctuation and quotes are not part of the path; URLs are left to the URL handler.
+- Relative paths resolve against the pane's working directory (OSC 7 / OSC 9;9 / the folder the pane started in).
+- Only existing files open; otherwise a small *File not found: …* message appears in the pane. A folder opens in Explorer.
+- **Open files with** (`fileLinkOpener`): `Auto` (VS Code if `code` is on PATH, else the default app), `VSCode` (`code -g file:line:col`), `Cursor`, `System` (the file's default app; executables and scripts are only *selected* in Explorer, never run), or `Custom` with `fileLinkCustomCommand`, e.g. `"C:\Program Files\Notepad++\notepad++.exe" -n{line} {file}`.
+- Openers are started directly with an argument list, never through a shell: the template is split into arguments first and `{file}`/`{line}`/`{col}` are substituted inside them, so terminal text can't add arguments or commands. A batch-file opener (`.cmd`/`.bat`) is refused for paths containing cmd metacharacters (`& | < > ^ % ! " ( )`).
+- Settings keys: `commandBlocksEnabled`, `commandBlockGutter`, `commandBlockStickyHeader`, `commandBlockCollapse`, `fileLinksEnabled`, `fileLinkOpener`, `fileLinkCustomCommand`.
 
 ---
 

@@ -15,6 +15,14 @@ public class OscHandler
     public event Action<char, string?>? ShellPromptMarker;
 
     /// <summary>
+    /// Command-block marks for <see cref="CommandBlockTracker"/>: OSC 133 / 633 A (prompt start),
+    /// B (command start), C (output start), D[;exit] (command finished) and 633 E;&lt;command line&gt;.
+    /// The payload is the text after "&lt;marker&gt;;" (null when there is none). Raised while the
+    /// parser runs, i.e. with the buffer lock held and the cursor where the mark was printed.
+    /// </summary>
+    public event Action<char, string?>? CommandMark;
+
+    /// <summary>
     /// The shell drew a prompt: OSC 133;A / 633;A (FinalTerm / VS Code prompt start), OSC 9;12
     /// (ConEmu/Windows Terminal prompt mark) or OSC 9;9 (cwd, which oh-my-posh with
     /// <c>"pwd": "osc99"</c> and Windows Terminal's PowerShell integration emit on every prompt).
@@ -96,6 +104,8 @@ public class OscHandler
 
                     if (marker == 'A')
                         PromptDrawn?.Invoke();
+                    if (marker is >= 'A' and <= 'D' || (code == 633 && marker == 'E'))
+                        CommandMark?.Invoke(marker, markerPayload);
                     if (code == 133 || marker is >= 'A' and <= 'D')
                         ShellPromptMarker?.Invoke(marker, string.IsNullOrWhiteSpace(markerPayload) ? null : markerPayload);
                 }

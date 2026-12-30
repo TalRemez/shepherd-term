@@ -145,6 +145,7 @@ public partial class TerminalControl : FrameworkElement
         _cursorStyle = settings.CursorStyle;
         _cursorBlink = settings.CursorBlink;
         RefreshHighlightRules();
+        RefreshBlockOptions();
 
         CalculateCellSize();
 
@@ -338,7 +339,8 @@ public partial class TerminalControl : FrameworkElement
     {
         if (ActualWidth <= 0 || ActualHeight <= 0 || _cellWidth <= 0 || _cellHeight <= 0) return;
 
-        int cols = Math.Max(1, (int)(ActualWidth / _cellWidth));
+        UpdateGridLeft();
+        int cols = Math.Max(1, (int)((ActualWidth - _gridLeft) / _cellWidth));
         int rows = Math.Max(1, (int)(ActualHeight / _cellHeight));
 
         if (cols != _cols || rows != _rows)
@@ -508,7 +510,9 @@ public partial class TerminalControl : FrameworkElement
             lock (_session.SyncRoot)
             {
                 UpdateScrollFollow(_session.Buffer.ScrollbackCount);
-                _session.Buffer.CopyViewport(view, _scrollOffset, _rows, _cols);
+                // Copies the viewport (remapping rows when collapsed command blocks are in view)
+                // and snapshots the visible command blocks.
+                PrepareViewport(view);
             }
 
             using var dc = _visual.RenderOpen();
@@ -532,6 +536,11 @@ public partial class TerminalControl : FrameworkElement
                 _rowFg = new Color[_cols];
                 _rowBg = new Color?[_cols];
             }
+
+            // The cell grid starts right of the command-block gutter.
+            bool gridShifted = _gridLeft > 0;
+            if (gridShifted)
+                dc.PushTransform(new TranslateTransform(_gridLeft, 0));
 
             for (int visRow = 0; visRow < _rows; visRow++)
             {
@@ -670,6 +679,15 @@ public partial class TerminalControl : FrameworkElement
             if (!isScrolledBack && view.CursorVisible)
                 DrawCursor(dc, view, dpi);
 
+            DrawPlaceholderRows(dc, dpi);
+            DrawFileLinkHover(dc);
+            if (gridShifted)
+                dc.Pop();
+
+            // Command blocks: gutter marks, hover highlight + toolbar, sticky header (control coordinates).
+            DrawBlockDecorations(dc, dpi, isScrolledBack);
+            DrawOverlayTexts(dc, dpi);
+
             // Visual bell flash
             if (DateTime.UtcNow < _bellFlashUntil)
             {
@@ -756,7 +774,9 @@ public partial class TerminalControl : FrameworkElement
 
             int row = Math.Clamp(buffer.CursorRow, 0, buffer.Rows - 1);
             int col = Math.Clamp(buffer.CursorCol, 0, buffer.Cols - 1);
-            return CursorRect(row, col, buffer.Cols, (r, c) => buffer.CellAt(r, c));
+            var rect = CursorRect(row, col, buffer.Cols, (r, c) => buffer.CellAt(r, c));
+            rect.X += _gridLeft;
+            return rect;
         }
     }
 
@@ -773,6 +793,11 @@ public partial class TerminalControl : FrameworkElement
         int span = cell.Width == 2 && col + 1 < cols ? 2 : 1;
         return new Rect(col * _cellWidth, row * _cellHeight, span * _cellWidth, _cellHeight);
     }
+
+    /// <summary>Cell under a point in control coordinates (the gutter maps to column 0).</summary>
+    private (int Row, int Col) CellFromPoint(Point pos) => (
+        Math.Clamp((int)(pos.Y / _cellHeight), 0, Math.Max(0, _rows - 1)),
+        Math.Clamp((int)((pos.X - _gridLeft) / _cellWidth), 0, Math.Max(0, _cols - 1)));
 
     private void DrawCursor(DrawingContext dc, TerminalViewport view, double dpi)
     {
@@ -1036,9 +1061,7 @@ public partial class TerminalControl : FrameworkElement
         if (_session == null || !_selection.HasSelection)
             return false;
 
-        string text;
-        lock (_session.SyncRoot)
-            text = _selection.GetSelectedText(_session.Buffer, _scrollOffset);
+        string text = GetSelectedTextLocked();
         if (string.IsNullOrEmpty(text))
             return false;
 
@@ -1080,6 +1103,8 @@ public partial class TerminalControl : FrameworkElement
         // Ctrl+Alt combos (pane focus, and AltGr characters which arrive via TextInput),
         // Ctrl+Tab (surface cycling), Ctrl+Shift combos (split, zoom, search, etc.) and Alt+F4.
         if (ctrl && alt) return false;
+        // Ctrl+Shift+Up/Down: previous/next command block (unbound before; falls through without blocks).
+        if (ctrl && shift && (key is Key.Up or Key.Down) && NavigateBlocks(key == Key.Up ? -1 : 1)) return true;
         if (ctrl && shift) return false;
         if (ctrl && key == Key.Tab) return false;
         if (alt && key == Key.F4) return false;
@@ -1204,6 +1229,7 @@ public partial class TerminalControl : FrameworkElement
     private void WriteUserInput(string data)
     {
         if (_session == null) return;
+        _navBlock = null;
         _session.Write(data);
         UserInputWritten?.Invoke();
     }
@@ -1473,24 +1499,35 @@ public partial class TerminalControl : FrameworkElement
         base.OnMouseLeftButtonDown(e);
         Focus();
         FocusRequested?.Invoke();
+        HandleLeftButtonDown(e.GetPosition(this), Keyboard.Modifiers, e.ClickCount);
+        e.Handled = true;
+    }
 
+    /// <summary>Left click at a point (control coordinates); also driven directly by UI tests.</summary>
+    internal void HandleLeftButtonDown(Point pos, ModifierKeys modifiers, int clickCount)
+    {
         if (_cols <= 0 || _rows <= 0) return;
 
-        var pos = e.GetPosition(this);
-        int col = Math.Clamp((int)(pos.X / _cellWidth), 0, _cols - 1);
-        int row = Math.Clamp((int)(pos.Y / _cellHeight), 0, _rows - 1);
+        var (row, col) = CellFromPoint(pos);
+
+        // Block toolbar, collapsed-output placeholder, sticky header.
+        if (TryHandleBlockClick(pos, row))
+            return;
 
         // Ctrl+Click for URL opening
-        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && _hoveredUrl.HasValue)
+        if (modifiers.HasFlag(ModifierKeys.Control) && _hoveredUrl.HasValue)
         {
             try
             {
                 Process.Start(new ProcessStartInfo(_hoveredUrl.Value.url) { UseShellExecute = true });
             }
             catch { }
-            e.Handled = true;
             return;
         }
+
+        // Ctrl+Click on a file path
+        if (modifiers.HasFlag(ModifierKeys.Control) && TryOpenHoveredFileLink())
+            return;
 
         // Mouse reporting (bypass selection when app requests mouse)
         if (IsMouseTrackingActive)
@@ -1498,16 +1535,15 @@ public partial class TerminalControl : FrameworkElement
             SendMouseReport(0, col, row, true);
             _mouseDown = true;
             CaptureMouse();
-            e.Handled = true;
             return;
         }
 
-        if (e.ClickCount == 2 && _session != null)
+        if (clickCount == 2 && _session != null)
         {
             lock (_session.SyncRoot)
-                _selection.SelectWord(_session.Buffer, row, col, _scrollOffset);
+                _selection.SelectWord(_session.Buffer, row, col, ScrollOffsetForRow(row));
         }
-        else if (e.ClickCount == 3 && _session != null)
+        else if (clickCount == 3 && _session != null)
         {
             _selection.SelectLine(row, _session.Buffer.Cols);
         }
@@ -1517,31 +1553,43 @@ public partial class TerminalControl : FrameworkElement
             _mouseDown = true;
             CaptureMouse();
         }
-
-        e.Handled = true;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        HandleMouseMoveAt(e.GetPosition(this), Keyboard.Modifiers);
+    }
 
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        ClearBlockHover();
+    }
+
+    /// <summary>Pointer moved to a point (control coordinates); also driven directly by UI tests.</summary>
+    internal void HandleMouseMoveAt(Point pos, ModifierKeys modifiers)
+    {
         if (_cols <= 0 || _rows <= 0) return;
 
-        var pos = e.GetPosition(this);
-        int col = Math.Clamp((int)(pos.X / _cellWidth), 0, _cols - 1);
-        int row = Math.Clamp((int)(pos.Y / _cellHeight), 0, _rows - 1);
+        var (row, col) = CellFromPoint(pos);
 
-        // URL detection (Ctrl held) — cache scanned URLs per row
-        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && _session != null && row < _session.Buffer.Rows)
+        if (!_mouseDown)
+            UpdateBlockHover(pos, row);
+
+        // URL / file path detection (Ctrl held) — cache scanned links per row of the rendered view
+        // (what is on screen, also when scrolled back or with collapsed blocks).
+        if (modifiers.HasFlag(ModifierKeys.Control) && _session != null && row < _viewport.ViewRows)
         {
-            // Only re-scan when the row changes
-            if (row != _lastUrlRow)
+            // Only re-scan when the row (or the frame) changes
+            if (row != _lastUrlRow || _linkScanFrame != _frameNumber)
             {
                 _lastUrlRow = row;
-                string lineText;
-                lock (_session.SyncRoot)
-                    lineText = UrlDetector.GetRowText(_session.Buffer, row);
+                _linkScanFrame = _frameNumber;
+                var rowCells = _viewport.Lines[row];
+                string lineText = UrlDetector.GetRowText(rowCells.AsSpan(0, Math.Min(_viewport.ViewCols, rowCells.Length)));
                 _cachedRowUrls = UrlDetector.FindUrls(lineText);
+                _cachedRowText = lineText;
             }
 
             // Check cached URLs for hit at current column
@@ -1559,13 +1607,15 @@ public partial class TerminalControl : FrameworkElement
                 }
             }
 
-            Cursor = _hoveredUrl.HasValue ? Cursors.Hand : Cursors.Arrow;
-            if (_hoveredUrl != oldHover)
+            bool pathChanged = UpdateFileLinkHover(_hoveredUrl.HasValue ? null : _cachedRowText, row, col);
+            Cursor = _hoveredUrl.HasValue || _hoveredPath != null ? Cursors.Hand : Cursors.Arrow;
+            if (_hoveredUrl != oldHover || pathChanged)
                 RequestRender(System.Windows.Threading.DispatcherPriority.Render);
         }
-        else if (_hoveredUrl.HasValue)
+        else if (_hoveredUrl.HasValue || _hoveredPath != null)
         {
             _hoveredUrl = null;
+            _hoveredPath = null;
             _lastUrlRow = -1;
             _cachedRowUrls = null;
             Cursor = Cursors.Arrow;
@@ -1601,9 +1651,7 @@ public partial class TerminalControl : FrameworkElement
 
         if (IsMouseTrackingActive && _mouseDown && _cols > 0 && _rows > 0)
         {
-            var pos = e.GetPosition(this);
-            int col = Math.Clamp((int)(pos.X / _cellWidth), 0, _cols - 1);
-            int row = Math.Clamp((int)(pos.Y / _cellHeight), 0, _rows - 1);
+            var (row, col) = CellFromPoint(e.GetPosition(this));
             SendMouseReport(0, col, row, false);
         }
 
@@ -1622,9 +1670,7 @@ public partial class TerminalControl : FrameworkElement
         {
             if (_cols <= 0 || _rows <= 0) return;
 
-            var pos = e.GetPosition(this);
-            int col = Math.Clamp((int)(pos.X / _cellWidth), 0, _cols - 1);
-            int row = Math.Clamp((int)(pos.Y / _cellHeight), 0, _rows - 1);
+            var (row, col) = CellFromPoint(e.GetPosition(this));
             SendMouseReport(2, col, row, true);
             return;
         }
@@ -1658,9 +1704,7 @@ public partial class TerminalControl : FrameworkElement
         {
             if (_session != null)
             {
-                string text;
-                lock (_session.SyncRoot)
-                    text = _selection.GetSelectedText(_session.Buffer, _scrollOffset);
+                string text = GetSelectedTextLocked();
                 if (!string.IsNullOrEmpty(text)) Clipboard.SetText(text);
                 _selection.ClearSelection();
             }
@@ -1753,6 +1797,7 @@ public partial class TerminalControl : FrameworkElement
         {
             _session.Buffer.ClearScreenAndScrollback();
             _session.Buffer.MoveCursorTo(0, 0);
+            _session.Blocks.Clear();
             _lastScrollbackCount = _session.Buffer.ScrollbackCount;
         }
         _scrollOffset = 0;
@@ -1780,19 +1825,31 @@ public partial class TerminalControl : FrameworkElement
         {
             if (_cols <= 0 || _rows <= 0) return;
 
-            var pos = e.GetPosition(this);
-            int col = Math.Clamp((int)(pos.X / _cellWidth), 0, _cols - 1);
-            int row = Math.Clamp((int)(pos.Y / _cellHeight), 0, _rows - 1);
+            var (row, col) = CellFromPoint(e.GetPosition(this));
             int button = lines < 0 ? 64 : 65; // 64 = scroll up, 65 = scroll down
             for (int i = 0; i < Math.Min(Math.Abs(lines), 10); i++)
                 SendMouseReport(button, col, row, true);
             return;
         }
 
-        // Scrollback navigation
-        _scrollOffset = Math.Clamp(_scrollOffset + lines, -_session.Buffer.ScrollbackCount, 0);
-        _followOutput = _scrollOffset == 0;
-        _lastScrollbackCount = _session.Buffer.ScrollbackCount;
+        ScrollByLines(lines);
+    }
+
+    /// <summary>Scrolls the view by view rows (negative = up); a collapsed block's placeholder counts as one row.</summary>
+    internal void ScrollByLines(int lines)
+    {
+        if (_session == null) return;
+        lock (_session.SyncRoot)
+        {
+            int scrollback = _session.Buffer.ScrollbackCount;
+            _scratchHidden.Clear();
+            CollectHiddenRanges(_scratchHidden);
+            _scrollOffset = _scratchHidden.Count > 0
+                ? BlockViewMap.Step(scrollback + Math.Clamp(_scrollOffset, -scrollback, 0), lines, scrollback, _scratchHidden) - scrollback
+                : Math.Clamp(_scrollOffset + lines, -scrollback, 0);
+            _followOutput = _scrollOffset == 0;
+            _lastScrollbackCount = scrollback;
+        }
         RequestRender(System.Windows.Threading.DispatcherPriority.Render);
     }
 
@@ -1974,6 +2031,7 @@ public partial class TerminalControl : FrameworkElement
         _cursorStyle = settings.CursorStyle;
         _cursorBlink = settings.CursorBlink;
         RefreshHighlightRules();
+        RefreshBlockOptions();
 
         _typeface = new Typeface(TerminalFontResolver.Resolve(fontFamily), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         InvalidateRenderCaches();

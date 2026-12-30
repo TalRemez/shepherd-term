@@ -85,6 +85,35 @@ public static partial class UrlDetector
     /// Wide-char continuation cells become <see cref="WideContinuation"/> (or the low surrogate
     /// of a preceding wide supplementary character); empty cells become spaces.
     /// </summary>
+    /// <summary>
+    /// Same as <see cref="GetRowText(TerminalBuffer,int)"/> for a row of cells already copied
+    /// (e.g. the renderer's viewport copy, which is what is on screen, also when scrolled back).
+    /// </summary>
+    public static string GetRowText(ReadOnlySpan<TerminalCell> cells)
+    {
+        var chars = new char[cells.Length];
+        for (int c = 0; c < cells.Length; c++)
+        {
+            var cell = cells[c];
+            var ch = cell.Character;
+            if (ch == '\0')
+            {
+                chars[c] = ' ';
+                if (cell.Width == 0 && c > 0)
+                {
+                    var prev = cells[c - 1];
+                    if (prev.Width == 2 && prev.Character != '\0')
+                        chars[c] = prev.LowSurrogate != '\0' ? prev.LowSurrogate : WideContinuation;
+                }
+            }
+            else
+            {
+                chars[c] = ch;
+            }
+        }
+        return new string(chars);
+    }
+
     public static string GetRowText(TerminalBuffer buffer, int row)
     {
         if (row < 0 || row >= buffer.Rows)
