@@ -1379,6 +1379,155 @@
                         <TextBlock Text="Notifications" FontSize="18" FontWeight="SemiBold"
                                    Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,20" />
 
+                        <!-- Agent status colors -->
+                        <Border Background="#FF1A1A1A" CornerRadius="6" Padding="14,12" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Agent status" FontWeight="SemiBold" FontSize="14"
+                                           Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,4" />
+                                <TextBlock Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"
+                                           Text="Panes, tabs and workspaces show what their agent is doing: working (spinner), idle, or needs you (&quot;!&quot; and a pulse). For exact states, add the cmux hook to your agent's hooks (see README, Agent status colors)." />
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Status colors" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AgentStatusEnabledCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Color agent panes, tabs and workspaces by status" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Symbols" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AgentStatusGlyphsCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Show symbols too: spinner = working, ! = needs you" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Pulse" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AgentStatusPulseCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Pulse panes and badges that need you" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Workspaces" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AgentStatusFlashWorkspacesCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Flash workspaces that need me" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Taskbar" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AgentStatusFlashTaskbarCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Flash the taskbar button when a pane needs me and cmux isn't focused" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Bell" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AgentStatusBellCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="A bell from a pane I'm not looking at means it needs me" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Tabs" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AgentStatusTabDotsCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Status dot on each tab" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Status bar" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AgentStatusBarCountsCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Show counts in the status bar (2 need you · 1 working)" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Working window (s)" Style="{StaticResource SectionLabel}" />
+                                    <TextBox x:Name="AgentStatusWorkingWindowBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
+                                             HorizontalAlignment="Left"
+                                             ToolTip="Output within this many seconds counts as working (default 3)." />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Status colors" Style="{StaticResource SectionLabel}" />
+                                    <ComboBox x:Name="AgentStatusPresetCombo" Grid.Column="1" Style="{StaticResource SettingsCombo}"
+                                              Background="#FF1A1A1A" Foreground="{StaticResource ForegroundBrush}"
+                                              Width="320" HorizontalAlignment="Left"
+                                              DisplayMemberPath="Label" SelectedValuePath="Name"
+                                              SelectionChanged="AgentStatusPresetCombo_SelectionChanged" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Working" Style="{StaticResource SectionLabel}" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                        <Border x:Name="AgentStatusWorkingPreview" Width="30" Height="20" CornerRadius="3"
+                                                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Margin="0,0,8,0" />
+                                        <TextBox x:Name="AgentStatusWorkingHexBox" Style="{StaticResource SettingsTextBox}" Width="110" Margin="0,0,8,0"
+                                                 TextChanged="AgentStatusColorHexBox_TextChanged" />
+                                        <Button Content="Pick" Style="{StaticResource CmuxButton}" Padding="10,5"
+                                                Tag="AgentStatusWorking" Click="PickAgentStatusColor_Click" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Idle" Style="{StaticResource SectionLabel}" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                        <Border x:Name="AgentStatusIdlePreview" Width="30" Height="20" CornerRadius="3"
+                                                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Margin="0,0,8,0" />
+                                        <TextBox x:Name="AgentStatusIdleHexBox" Style="{StaticResource SettingsTextBox}" Width="110" Margin="0,0,8,0"
+                                                 TextChanged="AgentStatusColorHexBox_TextChanged" />
+                                        <Button Content="Pick" Style="{StaticResource CmuxButton}" Padding="10,5"
+                                                Tag="AgentStatusIdle" Click="PickAgentStatusColor_Click" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Needs you" Style="{StaticResource SectionLabel}" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                        <Border x:Name="AgentStatusNeedsInputPreview" Width="30" Height="20" CornerRadius="3"
+                                                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Margin="0,0,8,0" />
+                                        <TextBox x:Name="AgentStatusNeedsInputHexBox" Style="{StaticResource SettingsTextBox}" Width="110" Margin="0,0,8,0"
+                                                 TextChanged="AgentStatusColorHexBox_TextChanged" />
+                                        <Button Content="Pick" Style="{StaticResource CmuxButton}" Padding="10,5"
+                                                Tag="AgentStatusNeedsInput" Click="PickAgentStatusColor_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
                         <Border Background="#FF1A1A1A" CornerRadius="6" Padding="14,12" Margin="0,0,0,10">
                             <StackPanel>
                                 <TextBlock Text="Microsoft Teams" FontWeight="SemiBold" FontSize="14"

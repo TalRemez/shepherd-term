@@ -47,6 +47,33 @@ public class CmuxSettings
     // 0 = keep captures forever (no cleanup)
     public int TranscriptRetentionDays { get; set; } = 90;
 
+    // ── Agent status colors ─────────────────────────────────────
+    // Everything is on by default; missing keys in an older settings.json keep these defaults.
+
+    /// <summary>Color panes, tabs and workspaces by what their agent is doing (working / idle / needs you).</summary>
+    public bool AgentStatusEnabled { get; set; } = true;
+    /// <summary>Non-color cues next to the colors: spinner (working), "!" (needs you), hollow ring (idle).</summary>
+    public bool AgentStatusGlyphs { get; set; } = true;
+    /// <summary>Pulse panes / badges that need you.</summary>
+    public bool AgentStatusPulse { get; set; } = true;
+    /// <summary>Flash a workspace in the sidebar while one of its panes needs you.</summary>
+    public bool AgentStatusFlashWorkspaces { get; set; } = true;
+    /// <summary>Flash the taskbar button when a pane starts needing you while cmux isn't focused.</summary>
+    public bool AgentStatusFlashTaskbar { get; set; } = true;
+    /// <summary>BEL from a pane that isn't focused means it needs you.</summary>
+    public bool AgentStatusBellMeansAttention { get; set; } = true;
+    /// <summary>Status dot on each tab.</summary>
+    public bool AgentStatusTabDots { get; set; } = true;
+    /// <summary>"2 need you · 1 working" in the status bar.</summary>
+    public bool AgentStatusBarCounts { get; set; } = true;
+    /// <summary>Output within this many seconds means "working".</summary>
+    public int AgentStatusWorkingWindowSeconds { get; set; } = 3;
+    /// <summary>Color preset: "Default" (blue / black / red), "ColorBlind" (blue / grey / yellow) or "Custom".</summary>
+    public string AgentStatusPreset { get; set; } = AgentStatusColors.DefaultPreset;
+    public string AgentStatusWorkingColor { get; set; } = AgentStatusColors.Default.Working;
+    public string AgentStatusIdleColor { get; set; } = AgentStatusColors.Default.Idle;
+    public string AgentStatusNeedsInputColor { get; set; } = AgentStatusColors.Default.NeedsInput;
+
     // ── Microsoft Teams notifications ───────────────────────────
     // The webhook URL itself is a bearer-capability secret and is stored in
     // the DPAPI secret store (see TeamsNotificationService.WebhookSecretName),

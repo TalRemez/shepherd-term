@@ -69,6 +69,60 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private string _teamsInboundLabel = TeamsIdleLabel;
 
+    /// <summary>Status bar: "2 need you · 1 working" (agent status counts over all workspaces).</summary>
+    [ObservableProperty]
+    private string _activityStatusText = "";
+
+    [ObservableProperty]
+    private string _activityStatusTooltip = "";
+
+    [ObservableProperty]
+    private bool _activityStatusVisible;
+
+    /// <summary>Panes that need the user and haven't been looked at (drives the taskbar flash).</summary>
+    public int ActivityNeedsAttentionCount { get; private set; }
+
+    /// <summary>Recomputes every tab and workspace aggregate (after a settings change).</summary>
+    public void RefreshActivity()
+    {
+        foreach (var workspace in Workspaces)
+        {
+            foreach (var surface in workspace.Surfaces)
+                surface.RefreshActivity();
+            workspace.RefreshActivity();
+        }
+        RefreshActivityCounts();
+    }
+
+    /// <summary>Recomputes the status bar counts from the workspace aggregates.</summary>
+    public void RefreshActivityCounts()
+    {
+        int needs = 0, unseen = 0, working = 0, idle = 0;
+        foreach (var workspace in Workspaces)
+        {
+            needs += workspace.NeedsInputCount;
+            unseen += workspace.UnseenNeedsInputCount;
+            working += workspace.WorkingCount;
+            idle += workspace.IdleCount;
+        }
+        ActivityNeedsAttentionCount = unseen;
+        var settings = SettingsService.Current;
+        ActivityStatusText = StatusBarActivityText(needs, working);
+        ActivityStatusTooltip = PaneActivityTracker.Describe(needs, working, idle);
+        ActivityStatusVisible = settings.AgentStatusEnabled && settings.AgentStatusBarCounts && ActivityStatusText.Length > 0;
+    }
+
+    /// <summary>"● 2 need you · 1 working" (empty when no pane needs you or works).</summary>
+    public static string StatusBarActivityText(int needsInput, int working)
+    {
+        var parts = new List<string>(2);
+        if (needsInput > 0)
+            parts.Add($"{needsInput} need{(needsInput == 1 ? "s" : "")} you");
+        if (working > 0)
+            parts.Add($"{working} working");
+        return parts.Count == 0 ? "" : "● " + string.Join(" · ", parts);
+    }
+
     private readonly NotificationService _notificationService;
 
     public NotificationService NotificationService => _notificationService;
@@ -86,6 +140,7 @@ public partial class MainViewModel : ObservableObject
             s => SettingsService.Save(s),
             Cmux.Services.TeamsNotificationBridge.IsTeamsConfigured);
         Cmux.Services.TeamsNotificationBridge.Attach(this);
+        Cmux.Services.PaneActivityHub.Attach(this);
 
         // Wire up the named pipe command handler
         if (App.PipeServer != null)
@@ -204,6 +259,7 @@ public partial class MainViewModel : ObservableObject
 
         int index = Workspaces.IndexOf(workspace);
         workspace.CaptureAllSurfaceTranscripts("workspace-close");
+        workspace.ForgetPanes();
         workspace.Dispose();
         Workspaces.Remove(workspace);
 
@@ -211,6 +267,7 @@ public partial class MainViewModel : ObservableObject
         {
             SelectedWorkspace = Workspaces[Math.Min(index, Workspaces.Count - 1)];
         }
+        RefreshActivityCounts();
     }
 
     [RelayCommand]
@@ -355,6 +412,7 @@ public partial class MainViewModel : ObservableObject
                             CapturedAt = kvp.Value.CapturedAt,
                             WorkingDirectory = kvp.Value.WorkingDirectory,
                             Shell = kvp.Value.Shell,
+                            AgentSession = kvp.Value.AgentSession,
                             CommandHistory = kvp.Value.CommandHistory.ToList(),
                             BufferSnapshot = kvp.Value.BufferSnapshot == null
                                 ? null
@@ -446,6 +504,8 @@ public partial class MainViewModel : ObservableObject
             return command switch
             {
                 "NOTIFY" => HandleNotifyCommand(args),
+                "PANE.STATE" => Cmux.Services.PaneActivityHub.HandleStateCommand(args),
+                AgentHook.PipeCommand => Cmux.Services.PaneActivityHub.HandleHookCommand(args),
                 "WORKSPACE.LIST" => HandleWorkspaceList(),
                 "WORKSPACE.CREATE" => HandleWorkspaceCreate(args),
                 "WORKSPACE.SELECT" => HandleWorkspaceSelect(args),
@@ -617,6 +677,8 @@ public partial class MainViewModel : ObservableObject
                     customName = customName ?? "",
                     focused = string.Equals(surface.FocusedPaneId, paneId, StringComparison.Ordinal),
                     workingDirectory = surface.GetSession(paneId)?.WorkingDirectory ?? "",
+                    activity = surface.GetPaneActivity(paneId).State.ToString(),
+                    agentSession = surface.GetAgentSession(paneId),
                 };
             })
             .ToList();

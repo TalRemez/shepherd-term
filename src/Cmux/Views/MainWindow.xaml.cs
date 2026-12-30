@@ -170,6 +170,7 @@ public partial class MainWindow : Window
         StateChanged += (_, _) => UpdateWindowChrome();
         UpdateWindowClip();
         Cmux.Services.TeamsNotificationBridge.AttachWindow(this);
+        Cmux.Services.PaneActivityHub.AttachWindow(this);
         // "Turn off Away when I return": any key or click in cmux (except on the Away pill itself).
         PreviewKeyDown += (_, _) => ViewModel.TeamsAway.UserReturned();
         PreviewMouseDown += (_, e) =>

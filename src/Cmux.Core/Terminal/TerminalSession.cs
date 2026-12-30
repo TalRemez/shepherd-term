@@ -73,6 +73,10 @@ public sealed class TerminalSession : IDisposable
     public event Action? Redraw;
     public event Action? BellReceived;
     public event Action<byte[]>? RawOutputReceived;
+    /// <summary>The shell drew a prompt (<see cref="OscHandler.PromptDrawn"/>), raised after the lock.</summary>
+    public event Action? PromptDrawn;
+    /// <summary>OSC 9;4 progress (state, percent), raised after the lock.</summary>
+    public event Action<int, int>? ProgressChanged;
 
     public TerminalSession(string paneId, int cols = 120, int rows = 30)
     {
@@ -152,7 +156,14 @@ public sealed class TerminalSession : IDisposable
             QueueEvent(() => ShellPromptMarker?.Invoke(marker, payload));
         };
 
-        _oscHandler.PromptDrawn += () => Interlocked.Increment(ref _promptCount);
+        _oscHandler.PromptDrawn += () =>
+        {
+            Interlocked.Increment(ref _promptCount);
+            QueueEvent(() => PromptDrawn?.Invoke());
+        };
+
+        _oscHandler.ProgressChanged += (state, progress) =>
+            QueueEvent(() => ProgressChanged?.Invoke(state, progress));
     }
 
     /// <summary>

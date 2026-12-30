@@ -16,6 +16,7 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [The `cmux` CLI](#the-cmux-cli)
 - [Notifications from AI agents](#notifications-from-ai-agents)
+- [Agent status colors](#agent-status-colors)
 - [Microsoft Teams notifications](#microsoft-teams-notifications)
 - [Configuration and where files live](#configuration-and-where-files-live)
 - [Troubleshooting](#troubleshooting)
@@ -31,6 +32,7 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 |---|---|---|
 | Too many projects and shells | **Workspaces + surfaces (tabs)** | `Ctrl+N` workspace, `Ctrl+T` tab, `Ctrl+1..9` to switch |
 | One terminal is never enough | **Split panes** | `Ctrl+D` split right, `Ctrl+Shift+D` split down |
+| Which agent needs me? | **Agent status colors**: panes, tabs and workspaces turn red (needs you, flashing), blue (working) or dark (idle), with symbols for color-blind users | Automatic; exact with `cmux hook` |
 | Missing an agent waiting for input | **Agent notifications** (OSC 9/99/777, `cmux notify`), unread tracking, **Teams cards you can answer** (`cmux ask`) | `Ctrl+I` notifications, `Ctrl+Shift+U` jump to latest unread |
 | Losing sessions on restart/crash | **Session daemon + persistence**: shells keep running when the window closes | Automatic |
 | Finding what you ran | **Command logs + history picker**, transcripts, Session Vault | `Ctrl+Shift+L`, `Ctrl+Alt+H`, `Ctrl+Shift+V` |
@@ -118,6 +120,8 @@ The CLI talks to the running app over a named pipe (`\\.\pipe\cmux`).
 cmux notify --title "Claude Code" --body "Waiting for input"
 cmux ask --title "Claude Code" --body "Deploy now?" --options "Yes,No"   # answerable from Teams; card hint: "Reply with one of: Yes · No"
 cmux ask --title "Claude Code" --body "Allow edit?" --menu "Yes,Yes always,No"   # card hint: "Reply with the number: 1) Yes  2) Yes always  3) No"
+cmux state needs-input                     # this pane's agent status: working | idle | needs-input | clear
+cmux hook --agent claude < payload.json    # for agent hooks: event -> status, records the session id (silent)
 cmux workspace list
 cmux workspace create --name "My Project"
 cmux workspace select --index 0
@@ -143,22 +147,26 @@ Inside a cmux pane, `cmux notify`/`cmux ask` are attributed to that pane (cmux s
 
 ### Claude Code
 
-Add hooks to `~/.claude/settings.json` so Claude Code pings you when it's waiting or done:
+Add one hook command for all events to `~/.claude/settings.json`. `cmux hook` reads the event Claude Code passes on stdin, colors the pane (see [Agent status colors](#agent-status-colors)), raises a notification when Claude needs you, and remembers which Claude session runs in the pane:
 
 ```json
 {
   "hooks": {
-    "Notification": [
-      { "hooks": [ { "type": "command", "command": "cmux notify --title \"Claude Code\" --body \"Needs your input\"" } ] }
-    ],
-    "Stop": [
-      { "hooks": [ { "type": "command", "command": "cmux notify --title \"Claude Code\" --body \"Finished\"" } ] }
-    ]
+    "SessionStart":     [ { "hooks": [ { "type": "command", "command": "cmux hook --agent claude" } ] } ],
+    "UserPromptSubmit": [ { "hooks": [ { "type": "command", "command": "cmux hook --agent claude" } ] } ],
+    "PreToolUse":       [ { "matcher": "*", "hooks": [ { "type": "command", "command": "cmux hook --agent claude" } ] } ],
+    "PostToolUse":      [ { "matcher": "*", "hooks": [ { "type": "command", "command": "cmux hook --agent claude" } ] } ],
+    "Notification":     [ { "hooks": [ { "type": "command", "command": "cmux hook --agent claude" } ] } ],
+    "Stop":             [ { "hooks": [ { "type": "command", "command": "cmux hook --agent claude" } ] } ],
+    "SubagentStop":     [ { "hooks": [ { "type": "command", "command": "cmux hook --agent claude" } ] } ],
+    "SessionEnd":       [ { "hooks": [ { "type": "command", "command": "cmux hook --agent claude" } ] } ]
   }
 }
 ```
 
-Hooks run inside the pane's shell, so `CMUX_PANE_ID` ties them to the right pane and, with Teams set up, you can answer from Teams. Claude Code's permission prompt is a single-key numbered menu, so list its choices with `--menu`: you reply with the digit and cmux types just the digit, no Enter:
+`cmux hook` is silent (prints nothing), takes a few milliseconds, and always exits 0, also when cmux isn't running or the hook runs outside cmux, so it never gets in Claude's way. It never stores or forwards the prompt, tool input or transcript: only the event name, the session id, the working directory and, for `Notification`, the message Claude shows you.
+
+Hooks run inside the pane's shell, so `CMUX_PANE_ID` ties them to the right pane and, with Teams set up, you can answer from Teams. Claude Code's permission prompt is a single-key numbered menu; to answer it from Teams with just the digit (no Enter), use `cmux ask --menu` for `Notification` instead of `cmux hook` (the pane still turns red, because `cmux ask` raises a question from it):
 
 ```json
 "Notification": [
@@ -166,7 +174,26 @@ Hooks run inside the pane's shell, so `CMUX_PANE_ID` ties them to the right pane
 ]
 ```
 
-Any other tool works the same way: call `cmux notify` / `cmux ask` from its hook or completion command. **Agents and scripts with a single-key menu** (`[Console]::ReadKey`, `getch`, a TUI that selects on the digit) **should ask with `cmux ask --menu`**. Otherwise the Enter typed after the answer stays in the input buffer and answers the next prompt.
+Any other tool works the same way: call `cmux notify` / `cmux ask` / `cmux state` from its hook or completion command (Codex: `notify = ["cmux", "hook", "--agent", "codex"]` in `~/.codex/config.toml`; the JSON it passes as an argument is read like stdin). **Agents and scripts with a single-key menu** (`[Console]::ReadKey`, `getch`, a TUI that selects on the digit) **should ask with `cmux ask --menu`**. Otherwise the Enter typed after the answer stays in the input buffer and answers the next prompt.
+
+---
+
+## Agent status colors
+
+Every agent pane, tab and workspace shows what its agent is doing, so you can see at a glance which one needs you:
+
+| State | Pane | Tab / sidebar | Means |
+|---|---|---|---|
+| **Needs you** | red header line and border, pulsing | red dot with **!**, pulsing; the workspace flashes | the agent asked something (notification, `cmux ask`, Teams question, a bell from a pane you're not looking at, or the hook said so) |
+| **Working** | blue header line and border | blue dot with a spinner (a still ⟳ when Windows animations are off) | the agent printed output in the last 3 s, reported progress (`OSC 9;4`), or the hook said so |
+| **Idle** | dark line under the header | dark dot with an outline | an agent runs in the pane but is quiet |
+| *(nothing)* | today's look | no dot | a plain shell, or the agent exited (the shell drew its prompt again) |
+
+Colors are never the only cue: working has a spinner, needs-you has a **!** and pulses in brightness (40 % → 100 %), and tooltips and screen readers say the state. The sidebar tooltip counts the panes ("2 panes need you · 1 working · 1 idle"), the status bar shows "● 2 need you · 1 working", and when a pane starts needing you while cmux isn't focused the taskbar button flashes. A workspace stops flashing once you focus the pane that needs you; the pane stays red until you type into it, answer from Teams, or the agent moves on.
+
+**Exact states come from hooks.** Without hooks cmux guesses from output, notifications and the agent process; with the [`cmux hook`](#claude-code) setup above it knows exactly (prompt or tool use = working, `Notification` = needs you, `Stop` = idle, `SessionEnd` = back to guessing). A hook report wins over the guesses until the next report or 10 minutes without output. From any script: `cmux state working|idle|needs-input|clear`.
+
+**Settings → Notifications → Agent status:** turn the colors, symbols, pulse, workspace flash, taskbar flash, bell-means-needs-you, tab dots and status-bar counts on or off (all on by default), set the "working" window, and pick the colors: *Default (blue / black / red)*, *Color-blind friendly (blue / grey / yellow)*, or your own three colors.
 
 ---
 
@@ -248,6 +275,7 @@ Other settings: **Only when cmux isn't focused** (default on: plain notification
 | Teams questions (outstanding/answered) / decision log | `%LOCALAPPDATA%\cmux\teams-ask-state.json` / `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` |
 | Teams answers (written by the flow, synced by OneDrive) | `%OneDriveCommercial%\cmux\answers` (configurable) |
 | Saved sessions / layout | `%LOCALAPPDATA%\cmux\session.json` |
+| Agent session per pane (from `cmux hook`: agent, session id, cwd) | `%LOCALAPPDATA%\cmux\pane-agents.json` (also in `session.json` as `agentSession`) |
 | Snippets | `%LOCALAPPDATA%\cmux\snippets.json` |
 | Command logs, transcripts | `%LOCALAPPDATA%\cmux\logs\` |
 | Agent chat threads | `%LOCALAPPDATA%\cmux\agent\` |

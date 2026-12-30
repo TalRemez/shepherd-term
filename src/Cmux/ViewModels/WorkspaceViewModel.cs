@@ -46,6 +46,44 @@ public partial class WorkspaceViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private AgentType _detectedAgent;
 
+    /// <summary>Worst agent status over all tabs and panes.</summary>
+    [ObservableProperty]
+    private PaneActivity _activity;
+
+    /// <summary>A pane needs the user and they haven't looked at it yet: the sidebar item flashes.</summary>
+    [ObservableProperty]
+    private bool _needsAttention;
+
+    /// <summary>"2 panes need you · 1 working · 1 idle".</summary>
+    [ObservableProperty]
+    private string _activityTooltip = "";
+
+    public int NeedsInputCount { get; private set; }
+    public int UnseenNeedsInputCount { get; private set; }
+    public int WorkingCount { get; private set; }
+    public int IdleCount { get; private set; }
+
+    /// <summary>Recomputes the aggregate from the panes (UI thread).</summary>
+    public void RefreshActivity()
+    {
+        int needs = 0, unseen = 0, working = 0, idle = 0;
+        foreach (var surface in Surfaces)
+        {
+            var c = surface.ActivityCounts();
+            needs += c.NeedsInput;
+            unseen += c.Unseen;
+            working += c.Working;
+            idle += c.Idle;
+        }
+        (NeedsInputCount, UnseenNeedsInputCount, WorkingCount, IdleCount) = (needs, unseen, working, idle);
+        Activity = needs > 0 ? PaneActivity.NeedsInput
+            : working > 0 ? PaneActivity.Working
+            : idle > 0 ? PaneActivity.Idle
+            : PaneActivity.None;
+        NeedsAttention = unseen > 0;
+        ActivityTooltip = PaneActivityTracker.Describe(needs, working, idle);
+    }
+
     public string AgentLabel => AgentDetector.GetLabel(DetectedAgent);
     public string AgentIcon => AgentDetector.GetIcon(DetectedAgent);
     public string IconFontFamily => IsPrivateUseGlyph(IconGlyph) ? "Segoe MDL2 Assets" : "Segoe UI Emoji";
@@ -102,6 +140,7 @@ public partial class WorkspaceViewModel : ObservableObject, IDisposable
 
         int index = Surfaces.IndexOf(surface);
         surface.CaptureAllPaneTranscripts("surface-close");
+        surface.ForgetPanes();
         surface.Dispose();
         Surfaces.Remove(surface);
         Workspace.Surfaces.Remove(surface.Surface);
@@ -110,6 +149,7 @@ public partial class WorkspaceViewModel : ObservableObject, IDisposable
         {
             SelectedSurface = Surfaces[Math.Min(index, Surfaces.Count - 1)];
         }
+        RefreshActivity();
     }
 
     [RelayCommand]
@@ -211,6 +251,13 @@ public partial class WorkspaceViewModel : ObservableObject, IDisposable
             captured += surface.CaptureAllPaneTranscripts(reason);
 
         return captured;
+    }
+
+    /// <summary>The workspace is being closed by the user: forget its panes' status and agent sessions.</summary>
+    public void ForgetPanes()
+    {
+        foreach (var surface in Surfaces)
+            surface.ForgetPanes();
     }
 
     public void Dispose()

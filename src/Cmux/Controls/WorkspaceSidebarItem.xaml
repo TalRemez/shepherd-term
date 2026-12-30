@@ -1,8 +1,12 @@
 <UserControl x:Class="Cmux.Controls.WorkspaceSidebarItem"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:vm="clr-namespace:Cmux.ViewModels">
+             xmlns:vm="clr-namespace:Cmux.ViewModels"
+             xmlns:controls="clr-namespace:Cmux.Controls">
 
+    <!-- Flashes while a pane in this workspace needs the user (covers the list item's padding). -->
+    <controls:AttentionFlash x:Name="AttentionHighlight" NeedsAttention="{Binding NeedsAttention}"
+                             Margin="-10,-8" Padding="9,7">
     <Grid>
         <Grid.ContextMenu>
             <ContextMenu>
@@ -108,6 +112,7 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
             <Grid Grid.Column="0">
@@ -139,8 +144,13 @@
                 </Grid>
             </Grid>
 
+            <!-- Agent status over all tabs and panes -->
+            <controls:ActivityBadge x:Name="ActivityIndicator" Grid.Column="1" Kind="Workspace" Margin="4,0,0,0"
+                                    State="{Binding Activity}"
+                                    Description="{Binding ActivityTooltip}" />
+
             <!-- Notification badge -->
-            <Border Grid.Column="1" CornerRadius="8"
+            <Border Grid.Column="2" CornerRadius="8"
                     Background="{StaticResource NotificationBrush}"
                     Padding="5,1" Margin="4,0,0,0"
                     Visibility="{Binding HasNotification, Converter={StaticResource BoolToVisibility}}">
@@ -193,4 +203,5 @@
                    TextTrimming="CharacterEllipsis" FontStyle="Italic"
                    Visibility="{Binding LatestNotificationText, Converter={StaticResource NullToCollapsed}}" />
     </Grid>
+    </controls:AttentionFlash>
 </UserControl>
