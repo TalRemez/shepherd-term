@@ -4,6 +4,8 @@
 
 A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF + ConPTY, and designed for working alongside AI coding agents (Claude Code, Codex, …): workspaces, tabs, split panes, sessions that survive restarts, and notifications when an agent needs you, including in **Microsoft Teams**.
 
+**Website:** https://talremez.github.io/cmux_windows/ (live once GitHub Pages is enabled for this repo; source in [`site/`](site/README.md))
+
 > This repository is a fork of [mkurman/cmux-windows](https://github.com/mkurman/cmux-windows) with many fixes and additions (terminal emulation fixes, Unicode/Nerd Font support, a large test suite, Teams notifications). `main` is the current version; `upstream-main` mirrors the original project.
 
 > 🤖 **Are you an AI agent?** Read [`AGENTS.md`](AGENTS.md) instead. It has the architecture map, exact commands, and the rules for working in this repo.
