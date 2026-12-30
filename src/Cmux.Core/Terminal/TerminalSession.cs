@@ -46,6 +46,19 @@ public sealed class TerminalSession : IDisposable
     public bool IsRunning => _process != null && !_process.HasExited;
     public int? ProcessId => _process?.ProcessId;
 
+    /// <summary>The shell's process id when the daemon owns it (reported by newer daemons; null otherwise).</summary>
+    public int? RemoteProcessId { get; set; }
+
+    /// <summary>The shell's process id, local or daemon-owned (null when unknown).</summary>
+    public int? ShellProcessId => _process?.ProcessId ?? RemoteProcessId;
+
+    /// <summary>
+    /// How many prompts the shell has drawn (see <see cref="OscHandler.PromptDrawn"/>). Stays 0
+    /// without shell integration. Increases on the read thread as the output is parsed.
+    /// </summary>
+    public long PromptCount => Interlocked.Read(ref _promptCount);
+    private long _promptCount;
+
     // Daemon-mode delegates: when set, Write/Resize route through these instead of local ConPTY
     public Func<byte[], Task>? DaemonWrite { get; set; }
     public Func<int, int, Task>? DaemonResize { get; set; }
@@ -138,6 +151,8 @@ public sealed class TerminalSession : IDisposable
         {
             QueueEvent(() => ShellPromptMarker?.Invoke(marker, payload));
         };
+
+        _oscHandler.PromptDrawn += () => Interlocked.Increment(ref _promptCount);
     }
 
     /// <summary>

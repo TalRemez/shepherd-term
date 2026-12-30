@@ -13,6 +13,7 @@ public sealed class TeamsAskService : IDisposable
 {
     private readonly Func<TeamsAskOptions> _options;
     private readonly Func<DateTimeOffset> _utcNow;
+    private readonly ITeamsPaneHost _host;
     private readonly object _lock = new();
     private TeamsAnswerWatcher? _watcher;
 
@@ -26,6 +27,7 @@ public sealed class TeamsAskService : IDisposable
         Func<TimeSpan, CancellationToken, Task>? followUpDelay = null)
     {
         _options = options;
+        _host = host;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         Store = new TeamsQuestionStore(statePath, _utcNow);
         Log = new TeamsAskLog(logPath, _utcNow);
@@ -96,9 +98,13 @@ public sealed class TeamsAskService : IDisposable
 
     /// <summary>
     /// A new question for <paramref name="pane"/>, or null when answers can't come back (Teams off,
-    /// no answers folder) or the notification isn't tied to a pane.
+    /// no answers folder) or the notification isn't tied to a pane. Records the pane's state
+    /// (<paramref name="issuedState"/>, else a fresh snapshot) so an answer arriving after the agent
+    /// exited is not typed into the shell.
     /// </summary>
-    public TeamsQuestion? IssueQuestion(TeamsPaneRef? pane, string? workspaceName, string? paneTitle)
+    public TeamsQuestion? IssueQuestion(
+        TeamsPaneRef? pane, string? workspaceName, string? paneTitle,
+        TeamsPaneSnapshot? issuedState = null, int? menuCount = null)
     {
         var options = _options();
         if (pane == null || string.IsNullOrEmpty(pane.PaneId) || !options.Enabled || options.AnswersFolder == null)
@@ -109,7 +115,8 @@ public sealed class TeamsAskService : IDisposable
             Log.Write($"NOT ISSUED ({reason}) pane={(string.IsNullOrEmpty(pane?.PaneId) ? "-" : pane.PaneId)}");
             return null;
         }
-        var question = Store.Issue(pane, workspaceName, paneTitle, options.QuestionLifetime);
+        issuedState ??= Snapshot(pane);
+        var question = Store.Issue(pane, workspaceName, paneTitle, options.QuestionLifetime, issuedState: issuedState, menuCount: menuCount);
         Log.Write($"ISSUED q={question.Id[..6]}… pane={pane.PaneId}");
         return question;
     }
@@ -122,13 +129,28 @@ public sealed class TeamsAskService : IDisposable
     {
         if (string.IsNullOrEmpty(notification.PaneId))
             return null;
+        // A follow-up keeps the original question's baseline: if the agent exited since then, an
+        // answer to the follow-up must not reach the shell either.
         var question = IssueQuestion(
             new TeamsPaneRef(notification.WorkspaceId, notification.SurfaceId, notification.PaneId),
             context.WorkspaceName,
-            context.PaneTitle);
+            context.PaneTitle,
+            FollowUps.BaselineFor(notification.Id),
+            TeamsCardBuilder.MenuCount(notification));
         if (question != null)
             FollowUps.Remember(question.Id, notification);
         return question?.Id;
+    }
+
+    /// <summary>The pane's state now (null if unknown). Never throws.</summary>
+    public TeamsPaneSnapshot? Snapshot(TeamsPaneRef pane)
+    {
+        try { return _host.Snapshot(pane); }
+        catch (Exception ex)
+        {
+            Log.Write($"ERROR pane snapshot pane={pane.PaneId}: {TeamsNotificationService.DescribeError(ex)}");
+            return null;
+        }
     }
 
     /// <summary>A pane-less question for Settings → "Test round trip" (answering it types nothing).</summary>

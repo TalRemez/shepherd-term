@@ -14,6 +14,14 @@ public class OscHandler
     public event Action<string, string?, string>? NotificationReceived; // title, subtitle, body
     public event Action<char, string?>? ShellPromptMarker;
 
+    /// <summary>
+    /// The shell drew a prompt: OSC 133;A / 633;A (FinalTerm / VS Code prompt start), OSC 9;12
+    /// (ConEmu/Windows Terminal prompt mark) or OSC 9;9 (cwd, which oh-my-posh with
+    /// <c>"pwd": "osc99"</c> and Windows Terminal's PowerShell integration emit on every prompt).
+    /// Used to tell that the program a Teams question came from has exited.
+    /// </summary>
+    public event Action? PromptDrawn;
+
     // Pending OSC 99 (kitty) chunks keyed by notification id, for d=0 (not done) sequences.
     private readonly Dictionary<string, (string? Title, string? Body)> _pendingKitty = new();
 
@@ -67,6 +75,7 @@ public class OscHandler
                 break;
 
             case 133: // Shell integration (prompt markers)
+            case 633: // VS Code shell integration (same A/B/C/D markers, plus E/P properties)
                 if (payload.Length > 0)
                 {
                     var marker = payload[0];
@@ -79,7 +88,10 @@ public class OscHandler
                             : payload[1..];
                     }
 
-                    ShellPromptMarker?.Invoke(marker, string.IsNullOrWhiteSpace(markerPayload) ? null : markerPayload);
+                    if (marker == 'A')
+                        PromptDrawn?.Invoke();
+                    if (code == 133 || marker is >= 'A' and <= 'D')
+                        ShellPromptMarker?.Invoke(marker, string.IsNullOrWhiteSpace(markerPayload) ? null : markerPayload);
                 }
                 break;
         }
@@ -100,6 +112,11 @@ public class OscHandler
                 var dir = Unquote(args.Trim());
                 if (dir.Length > 0)
                     WorkingDirectoryChanged?.Invoke(dir);
+                PromptDrawn?.Invoke();
+            }
+            else if (sub == 12)
+            {
+                PromptDrawn?.Invoke();
             }
             return;
         }

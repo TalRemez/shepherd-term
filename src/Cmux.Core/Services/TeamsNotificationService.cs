@@ -379,6 +379,48 @@ public sealed partial class TeamsNotificationService
     }
 
     /// <summary>
+    /// Sends a plain notify card about an answer the user just gave from Teams (e.g. "the agent had
+    /// already finished"). Not rate limited and not dropped for focus or the agent filter: the user
+    /// is on Teams waiting for the result. Logs a DISPATCH line like any notification. Never throws.
+    /// </summary>
+    public async Task<TeamsDispatchResult> SendNoticeAsync(
+        TerminalNotification notification,
+        TeamsNotificationContext context,
+        CancellationToken cancellationToken = default)
+    {
+        TeamsDispatchResult result;
+        try
+        {
+            var options = _optionsProvider();
+            if (!options.Enabled)
+            {
+                result = new(TeamsDispatchOutcome.Disabled);
+            }
+            else if (!ValidateWebhookUrl(options.WebhookUrl, out var urlError))
+            {
+                SetStatus($"Last error: {urlError}");
+                result = new(string.IsNullOrWhiteSpace(options.WebhookUrl)
+                    ? TeamsDispatchOutcome.NoWebhookUrl
+                    : TeamsDispatchOutcome.InvalidWebhookUrl);
+            }
+            else
+            {
+                var json = TeamsCardBuilder.BuildJson(notification, context, options.IncludeWorkingDirectory, 0, options.Recipient);
+                var sent = await PostWithRetryAsync(options.WebhookUrl!.Trim(), json, cancellationToken).ConfigureAwait(false);
+                result = new(sent.Success ? TeamsDispatchOutcome.Sent : TeamsDispatchOutcome.Failed, sent);
+            }
+        }
+        catch (Exception ex)
+        {
+            var message = $"Last error: {ex.GetType().Name}";
+            SetStatus(message);
+            result = new(TeamsDispatchOutcome.Failed, new TeamsSendResult(false, null, message, 0)) { Error = DescribeError(ex) };
+        }
+        LogDispatch(notification, result);
+        return result;
+    }
+
+    /// <summary>
     /// Sends a test card to <paramref name="webhookUrl"/> (ignores enable/filters/rate limit). Never throws.
     /// </summary>
     public async Task<TeamsSendResult> SendTestAsync(

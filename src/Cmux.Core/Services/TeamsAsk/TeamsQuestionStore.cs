@@ -21,6 +21,18 @@ public sealed record TeamsQuestion
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? AnsweredAt { get; set; }
+    /// <summary>
+    /// Items of a <c>--menu</c> question (null otherwise): a single digit 1..n answer is typed
+    /// without Enter, since single-key menus (ReadKey) would pass the Enter on to the next prompt.
+    /// </summary>
+    public int? MenuCount { get; set; }
+
+    /// <summary>
+    /// The pane when the question was issued, to detect that the agent has exited by the time the
+    /// answer arrives. In memory only: after a restart prompt counters start over.
+    /// </summary>
+    [JsonIgnore]
+    public TeamsPaneSnapshot? IssuedState { get; set; }
 
     [JsonIgnore]
     public TeamsPaneRef Pane => new(WorkspaceId, SurfaceId, PaneId);
@@ -110,7 +122,9 @@ public sealed class TeamsQuestionStore
     }
 
     /// <summary>Issues a question for <paramref name="pane"/> (or a pane-less test question).</summary>
-    public TeamsQuestion Issue(TeamsPaneRef? pane, string? workspaceName, string? paneTitle, TimeSpan lifetime, bool isTest = false)
+    public TeamsQuestion Issue(
+        TeamsPaneRef? pane, string? workspaceName, string? paneTitle, TimeSpan lifetime, bool isTest = false,
+        TeamsPaneSnapshot? issuedState = null, int? menuCount = null)
     {
         var now = _utcNow();
         lock (_lock)
@@ -130,6 +144,8 @@ public sealed class TeamsQuestionStore
                 IsTest = isTest,
                 CreatedAt = now,
                 ExpiresAt = now + lifetime,
+                IssuedState = issuedState,
+                MenuCount = menuCount is > 0 ? menuCount : null,
             };
             _state.Questions.Add(question);
             Prune(now);

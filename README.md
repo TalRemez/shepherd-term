@@ -159,7 +159,7 @@ Add hooks to `~/.claude/settings.json` so Claude Code pings you when it's waitin
 }
 ```
 
-Hooks run inside the pane's shell, so `CMUX_PANE_ID` ties them to the right pane and, with Teams set up, you can answer from Teams. Claude Code's permission prompt is a numbered menu, so list its choices with `--menu`; you reply with the digit:
+Hooks run inside the pane's shell, so `CMUX_PANE_ID` ties them to the right pane and, with Teams set up, you can answer from Teams. Claude Code's permission prompt is a single-key numbered menu, so list its choices with `--menu`: you reply with the digit and cmux types just the digit, no Enter:
 
 ```json
 "Notification": [
@@ -167,7 +167,7 @@ Hooks run inside the pane's shell, so `CMUX_PANE_ID` ties them to the right pane
 ]
 ```
 
-Any other tool works the same way: call `cmux notify` / `cmux ask` from its hook or completion command.
+Any other tool works the same way: call `cmux notify` / `cmux ask` from its hook or completion command. **Agents and scripts with a single-key menu** (`[Console]::ReadKey`, `getch`, a TUI that selects on the digit) **should ask with `cmux ask --menu`**. Otherwise the Enter typed after the answer stays in the input buffer and answers the next prompt.
 
 ---
 
@@ -210,9 +210,16 @@ Every question card has the question, a text box (*Type your answer…*) and one
 |---|---|---|
 | default | the question | any text (`Read-Host`, `input()`, a chat agent) |
 | `--options "a,b,c"` | *Reply with one of: a · b · c* | one of the answers |
-| `--menu "Yes,Yes always,No"` | *Reply with the number: 1) Yes  2) Yes always  3) No* | the digit. Claude Code / Codex menus select on the digit; the Enter after it is harmless |
+| `--menu "Yes,Yes always,No"` | *Reply with the number: 1) Yes  2) Yes always  3) No* | the digit. A single digit 1…n is typed **without Enter** (single-key menus select on it; an extra Enter would answer the agent's next question). Anything else is typed with Enter |
 
-If the pane prints no new line within **Still waiting after** seconds (default 8) of your answer being typed, the agent probably didn't accept it, so cmux sends a new card *"<pane> is still waiting"* with the same question and what was typed. At most 3 per question; none if you typed into the pane at the PC or closed it.
+**An answer that arrives after the agent finished is not typed.** If the pane is back at a shell prompt by the time your answer comes in, cmux drops it (the shell would run it as a command) and sends *"<pane> had already finished; your answer '…' was not typed."* cmux tells by:
+
+1. **Shell-integration prompt marks** the shell prints on every prompt: OSC 133;A / 633;A / 9;12, or OSC 9;9 (current directory). For oh-my-posh add `"shell_integration": true` (OSC 133) or `"pwd": "osc99"` to your theme's top level; Windows Terminal's PowerShell integration snippet works too. This also catches a script running inside the shell itself.
+2. Otherwise, the **shell's child process**: the shell ran a program (e.g. `claude`) when the question was asked and runs none now.
+
+Without either signal (no shell integration, and the asking script runs inside the shell process), answers are typed as before.
+
+If the pane prints no new line within **Still waiting after** seconds (default 8) of your answer being typed, the agent probably didn't accept it, so cmux sends a new card *"<pane> is still waiting"* with the same question and what was typed. At most 3 per question; none if you typed into the pane at the PC, closed it, or it went back to a shell prompt.
 
 ### What becomes a question
 
@@ -226,7 +233,7 @@ Other settings: **Only when cmux isn't focused** (default on: plain notification
 
 - **The question id is the capability.** Each question card carries a random 128-bit id. An answer file is acted on only if its name and its `data.questionId` match an **outstanding** question this cmux issued, it is the **first** answer to it (at most once, also across restarts), it hasn't **expired**, and the **pane still exists**.
 - **Responder check (soft):** if the answer names a responder (`userPrincipalName`) and cmux knows your account (the **Recipient** setting, or learned from your first valid answer), they must match. It is skipped when either side is unknown.
-- Answers are only ever **typed** into the pane as input: control characters are removed, line breaks become spaces, and Enter is sent separately. Key buttons can only press whitelisted keys; option buttons type their (sanitized) label like a typed answer. cmux never runs anything itself, but whatever you send reaches the agent or shell in that pane exactly as if you typed it.
+- Answers are only ever **typed** into the pane as input: control characters are removed, line breaks become spaces, and Enter is sent separately. An answer arriving after the pane went back to a shell prompt is not typed (rejected as `agent finished`, see above). Key buttons can only press whitelisted keys; option buttons type their (sanitized) label like a typed answer. cmux never runs anything itself, but whatever you send reaches the agent or shell in that pane exactly as if you typed it.
 - Rejected answers move to `answers\rejected` with a `.reason.txt`; handled ones to `answers\processed` (the newest 200 of each are kept). Every decision is logged to `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` without the answer text, the URL or full question ids.
 - Anyone who can write files into your synced answers folder *and* knows an open question id could answer it, so keep that folder private (by default it's in your own OneDrive).
 

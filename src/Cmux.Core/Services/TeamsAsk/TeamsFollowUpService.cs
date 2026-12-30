@@ -41,7 +41,8 @@ public sealed class TeamsFollowUpService
     /// <param name="Root">The original question (body, options, menu are repeated on every follow-up).</param>
     /// <param name="Depth">0 for the original question, 1… for follow-ups.</param>
     /// <param name="After">For follow-ups: the question id it follows.</param>
-    private sealed record Chain(TerminalNotification Root, int Depth, string? After);
+    /// <param name="Baseline">For follow-ups: the pane state when the original question was issued.</param>
+    private sealed record Chain(TerminalNotification Root, int Depth, string? After, TeamsPaneSnapshot? Baseline = null);
 
     private sealed class Watch(TeamsFollowUpService owner, TeamsQuestion question, Chain chain) : IDisposable
     {
@@ -108,6 +109,16 @@ public sealed class TeamsFollowUpService
         }
         if (isFollowUp)
             _log.Write($"FOLLOWUP sent q={Prefix(questionId)} after={Prefix(chain.After)} pane={notification.PaneId}");
+    }
+
+    /// <summary>
+    /// For a follow-up notification about to be issued: the pane state when the original question
+    /// was issued (answers to the follow-up are checked against it). Null for anything else.
+    /// </summary>
+    public TeamsPaneSnapshot? BaselineFor(string notificationId)
+    {
+        lock (_lock)
+            return _outgoing.TryGetValue(notificationId, out var chain) ? chain.Baseline : null;
     }
 
     /// <summary>
@@ -210,6 +221,7 @@ public sealed class TeamsFollowUpService
             var info = watch.PaneClosed ? null : _host.FindPane(watch.Question.Pane);
             string? skip = info == null ? "pane closed"
                 : watch.LocalInput ? "local input"
+                : AgentFinished(watch.Question) ? "agent finished"
                 : watch.MovedOn ? "moved on"
                 : watch.Chain.Depth >= MaxFollowUps ? "cap"
                 : Send == null ? "not configured"
@@ -222,13 +234,20 @@ public sealed class TeamsFollowUpService
 
             var notification = BuildFollowUp(watch.Chain.Root, watch.Question, info!, summary);
             lock (_lock)
-                Add(_outgoing, _outgoingOrder, notification.Id, new Chain(watch.Chain.Root, watch.Chain.Depth + 1, watch.Question.Id));
+                Add(_outgoing, _outgoingOrder, notification.Id, new Chain(watch.Chain.Root, watch.Chain.Depth + 1, watch.Question.Id, watch.Question.IssuedState));
             await Send!(notification).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             _log.Write($"ERROR follow-up pane={watch.Question.PaneId}: {TeamsNotificationService.DescribeError(ex)}");
         }
+    }
+
+    /// <summary>The pane went back to a shell prompt since the question was issued: nobody is waiting.</summary>
+    private bool AgentFinished(TeamsQuestion question)
+    {
+        try { return TeamsPaneSnapshot.IsStale(question.IssuedState, _host.Snapshot(question.Pane)); }
+        catch { return false; }
     }
 
     /// <summary>"&lt;pane&gt; is still waiting": the original question again, the same options/menu, and what was typed.</summary>

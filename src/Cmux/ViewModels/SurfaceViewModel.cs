@@ -448,6 +448,9 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
 
                 DaemonLog($"[DaemonSession:{paneId}] CreateSessionAsync OK: IsExisting={result.IsExisting}, IsRunning={result.IsRunning}, Cwd={result.WorkingDirectory}");
 
+                // Lets Teams answers tell whether the agent the shell was running has exited.
+                session.RemoteProcessId = result.ProcessId;
+
                 // Set working directory from daemon response
                 if (!string.IsNullOrEmpty(result.WorkingDirectory))
                     session.WorkingDirectory = result.WorkingDirectory;

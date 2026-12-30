@@ -52,6 +52,21 @@ public sealed class TeamsPaneHost : ITeamsPaneHost
         return new Unsubscribe(() => session.RawOutputReceived -= Handler);
     }
 
+    /// <summary>
+    /// Prompt count (read on the UI thread, like every lookup) and whether the shell has a child
+    /// process (Toolhelp snapshot, off the UI thread).
+    /// </summary>
+    public TeamsPaneSnapshot? Snapshot(TeamsPaneRef pane)
+    {
+        var state = OnUi(() => Resolve(pane).Session is { } s ? new SessionState(s.PromptCount, s.ShellProcessId) : null);
+        if (state == null)
+            return null;
+        var hasChild = state.ShellPid is int pid ? ShellChildProcesses.HasChild(pid) : null;
+        return new TeamsPaneSnapshot(state.PromptCount, hasChild);
+    }
+
+    private sealed record SessionState(long PromptCount, int? ShellPid);
+
     private sealed class Unsubscribe(Action action) : IDisposable
     {
         private Action? _action = action;
