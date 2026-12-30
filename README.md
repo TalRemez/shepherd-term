@@ -19,6 +19,8 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 - [Agent status colors](#agent-status-colors)
 - [Microsoft Teams notifications](#microsoft-teams-notifications)
 - [Restart & resume](#restart--resume)
+- [Search all panes](#search-all-panes)
+- [Layout presets](#layout-presets)
 - [Highlighting](#highlighting)
 - [Configuration and where files live](#configuration-and-where-files-live)
 - [Troubleshooting](#troubleshooting)
@@ -38,6 +40,8 @@ A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF
 | Missing an agent waiting for input | **Agent notifications** (OSC 9/99/777, `cmux notify`), unread tracking, **Teams cards you can answer** (`cmux ask`) | `Ctrl+I` notifications, `Ctrl+Shift+U` jump to latest unread |
 | Losing sessions on restart/crash | **Session daemon + persistence**: shells keep running when the window closes | Automatic |
 | Finding what you ran | **Command logs + history picker**, transcripts, Session Vault | `Ctrl+Shift+L`, `Ctrl+Alt+H`, `Ctrl+Shift+V` |
+| "Which agent printed that error?" | **Search all panes**: scrollback of every pane in every workspace, regex optional | `Ctrl+Alt+F` |
+| Setting up the same agents every day | **Layout presets**: save a workspace's splits, folders, shells and startup commands (`claude`) and recreate it | Workspace menu → *Save layout as preset…* / *New workspace from preset…* |
 | Fancy prompts render as boxes | **Nerd Font / emoji / CJK aware** rendering with automatic font fallback | Automatic |
 | Scripting the UI | **Named-pipe CLI** (`cmux`) | `cmux workspace create`, `cmux split right`, … |
 | Agent output is a wall of one color | **Highlight rules**: tool calls, diffs, errors, paths, durations colored (color-blind-safe palette) | On by default; Settings → Highlighting |
@@ -109,7 +113,7 @@ Close the window whenever you like: your shells keep running in the daemon and r
 
 **Panes**: `Ctrl+D` split right · `Ctrl+Shift+D` split down · `Ctrl+Alt+Arrow` focus neighbour · `Ctrl+Shift+Z` zoom
 
-**Productivity**: `Ctrl+Shift+P` command palette · `Ctrl+Shift+F` search · `Ctrl+Shift+L` command logs · `Ctrl+Shift+V` session vault · `Ctrl+Alt+H` history picker · `Ctrl+I` notifications · `Ctrl+Shift+U` latest unread · `Ctrl+Shift+Y` away from cmux (Teams) · `Ctrl+,` settings
+**Productivity**: `Ctrl+Shift+P` command palette · `Ctrl+Shift+F` search · `Ctrl+Alt+F` search all panes · `Ctrl+Shift+L` command logs · `Ctrl+Shift+V` session vault · `Ctrl+Alt+H` history picker · `Ctrl+I` notifications · `Ctrl+Shift+U` latest unread · `Ctrl+Shift+Y` away from cmux (Teams) · `Ctrl+,` settings
 
 **In the terminal**: `Ctrl+C` copies when text is selected, otherwise interrupts · `Ctrl+V` / `Shift+Insert` paste · `Ctrl+Backspace` delete word · `Ctrl+←/→` word movement · `Alt+<key>` is sent as Meta to the shell
 
@@ -322,6 +326,26 @@ In the second case each pane enters **resume mode**:
 
 One line per restored pane goes to `%LOCALAPPDATA%\cmux\logs\restore.log`: `REATTACHED`, `RESUME-PREPARED agent=claude session=3f2a91c0… flags=skip pretype=on`, `RESTORED-SHELL-ONLY` or `ERROR`.
 
+**Colors survive restarts.** Restored scrollback (from `session.json` after a restart, or from the daemon when cmux reattaches) keeps its colors and attributes: palette colors (still recolored by the theme), truecolor, bold/italic/underline/inverse/dim, wide characters and combining marks. The snapshot stores them as compact style runs next to the text, so it stays small (a few kB more per pane) and older cmux versions still read the text.
+
+## Search all panes
+
+`Ctrl+Alt+F` (or *Search all panes* in the command palette) searches the scrollback and screen of every pane in every workspace and tab. `Ctrl+Shift+F` still searches the focused pane only.
+
+- Type to search (results appear ~0.2 s after you stop typing and stream in pane by pane). **Aa** matches case, **.*** switches to a .NET regular expression (a pattern that takes too long on a line is stopped and the pane is marked *regex timed out*).
+- Results are grouped by workspace and pane with the line and a match count; each pane shows at most its 200 newest matches (`200+`).
+- Click a result (or press Enter for the first one) to switch to that workspace, tab and pane, scroll to the line and highlight the match. Esc closes the panel.
+- The search runs in the background on a copy of each pane's text, so busy agents aren't slowed down.
+
+## Layout presets
+
+Save a workspace's layout and recreate it with one click: right-click a workspace → **Save Layout as Preset…** (or the command palette). A preset stores every tab, the split tree with its sizes, and per pane its name, working directory, shell and an optional **startup command**. The startup command defaults to the agent cmux detected in that pane (e.g. `claude`); edit or clear it in the save dialog.
+
+**New Workspace from Preset…** (workspace menu or palette) opens the preset list: open one as a new workspace, rename or delete your presets, or **Set as default** so `Ctrl+N` new workspaces start from it.
+
+- Startup commands are typed once the new shell shows its prompt, like resume commands after a restart. They are only **pre-typed** (you press Enter) unless you ticked **Run on open** for that pane, which presses Enter for you. Commands are sanitized: no control characters or line breaks get through.
+- Built-in presets: **3 Claude agents** (three panes side by side, each with `claude` pre-typed) and **2×2 grid**. A preset of yours with the same name replaces a built-in.
+- Presets are files in `%LOCALAPPDATA%\cmux\layouts\` (one `<name>.json` each, written atomically). Invalid files are skipped and listed in the preset window, never deleted.
 ## Highlighting
 
 Agent CLIs print most of their output in the default color. cmux adds color while drawing, so tool calls, diffs and problems stand out. It's on by default; turn it (or single rules) off in **Settings → Highlighting**.
@@ -356,7 +380,8 @@ The palette avoids telling things apart by red vs green (added/removed are blue/
 | Local secrets (Teams webhook) | `%LOCALAPPDATA%\cmux\cmux.env` (not in any repo) |
 | Teams questions (outstanding/answered) / decision log | `%LOCALAPPDATA%\cmux\teams-ask-state.json` / `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` |
 | Teams answers (written by the flow, synced by OneDrive) | `%OneDriveCommercial%\cmux\answers` (configurable) |
-| Saved sessions / layout (saved continuously, incl. each pane's agent) | `%LOCALAPPDATA%\cmux\session.json` |
+| Saved sessions / layout (saved continuously, incl. each pane's agent and scrollback colors) | `%LOCALAPPDATA%\cmux\session.json` |
+| Layout presets (one JSON file each) | `%LOCALAPPDATA%\cmux\layouts\*.json` |
 | Agent session per pane (from `cmux hook`: agent, session id, cwd) | `%LOCALAPPDATA%\cmux\pane-agents.json` (also in `session.json` as `agentSession`) |
 | Restore decisions after a restart | `%LOCALAPPDATA%\cmux\logs\restore.log` |
 | Snippets | `%LOCALAPPDATA%\cmux\snippets.json` |

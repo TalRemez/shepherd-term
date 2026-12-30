@@ -210,17 +210,7 @@ public class SessionPersistenceService
             WorkingDirectory = source.WorkingDirectory,
             Shell = source.Shell,
             CommandHistory = source.CommandHistory.ToList(),
-            BufferSnapshot = source.BufferSnapshot == null
-                ? null
-                : new Cmux.Core.Terminal.TerminalBufferSnapshot
-                {
-                    Cols = source.BufferSnapshot.Cols,
-                    Rows = source.BufferSnapshot.Rows,
-                    CursorRow = source.BufferSnapshot.CursorRow,
-                    CursorCol = source.BufferSnapshot.CursorCol,
-                    ScrollbackLines = source.BufferSnapshot.ScrollbackLines.ToList(),
-                    ScreenLines = source.BufferSnapshot.ScreenLines.ToList(),
-                },
+            BufferSnapshot = source.BufferSnapshot?.Clone(),
             AgentSession = source.AgentSession?.Copy(),
         };
     }

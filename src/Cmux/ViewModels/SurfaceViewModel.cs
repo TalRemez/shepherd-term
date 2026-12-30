@@ -545,7 +545,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
                     {
                         try
                         {
-                            var snapshot = System.Text.Json.JsonSerializer.Deserialize<TerminalBufferSnapshot>(snapshotJson);
+                            var snapshot = TerminalBufferSnapshot.FromJson(snapshotJson);
                             if (snapshot != null)
                             {
                                 session.RestoreBufferSnapshot(snapshot);

@@ -375,6 +375,10 @@ public partial class MainWindow : Window
                     ViewModel.SelectedWorkspace?.SelectedSurface?.FocusPreviousPane();
                     e.Handled = true;
                     return;
+                case Key.F: // Search all panes (Ctrl+Alt+F)
+                    ToggleSearchAll();
+                    e.Handled = true;
+                    return;
                 case Key.H: // Open command history picker (Ctrl+Alt+H)
                     OpenCommandHistoryPicker();
                     e.Handled = true;
@@ -1138,6 +1142,7 @@ public partial class MainWindow : Window
             new() { Id = "layout-3col", Label = "Layout: 3 Columns", Icon = "\uE745", Category = "Layout", Execute = () => ApplyLayout(3, 1) },
             new() { Id = "layout-grid", Label = "Layout: Grid 2x2", Icon = "\uF0E2", Category = "Layout", Execute = () => ApplyLayout(2, 2) },
             new() { Id = "layout-main-stack", Label = "Layout: Main + Stack", Icon = "\uE745", Category = "Layout", Execute = () => ApplyMainStackLayout() },
+            .. SessionFeaturePaletteItems(),
         ];
     }
 

@@ -61,6 +61,9 @@ internal sealed class FakeSessionHost : IDaemonSessionHost
     /// <summary>When set, SESSION_SNAPSHOT blocks until it is signalled.</summary>
     public ManualResetEventSlim? SnapshotGate { get; set; }
 
+    /// <summary>When set, SESSION_SNAPSHOT returns this JSON (e.g. a real <c>TerminalBufferSnapshot.ToJson()</c>).</summary>
+    public Func<string, string?>? SnapshotJson { get; set; }
+
     /// <summary>Overrides LiveSessionCount when &gt;= 0.</summary>
     public int LiveOverride { get; set; } = -1;
 
@@ -105,6 +108,7 @@ internal sealed class FakeSessionHost : IDaemonSessionHost
     public string? GetSnapshot(string paneId)
     {
         SnapshotGate?.Wait(TimeSpan.FromSeconds(30));
+        if (SnapshotJson != null) return _sessions.ContainsKey(paneId) ? SnapshotJson(paneId) : null;
         return _sessions.ContainsKey(paneId) ? "{\"snapshot\":\"" + paneId + "\"}" : null;
     }
 
