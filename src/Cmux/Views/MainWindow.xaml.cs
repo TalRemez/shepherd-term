@@ -76,19 +76,10 @@ public partial class MainWindow : Window
 
         Opacity = Math.Clamp(settings.Opacity, 0.5, 1.0);
 
-        // Update all visible terminal controls
-        foreach (var workspace in ViewModel.Workspaces)
-        {
-            foreach (var surface in workspace.Surfaces)
-            {
-                // Find the SplitPaneContainer for this surface and update terminals
-                var container = FindVisualChild<SplitPaneContainer>(ContentArea, null);
-                if (container != null)
-                {
-                    container.UpdateAllTerminals(theme, settings.FontFamily, settings.FontSize);
-                }
-            }
-        }
+        // Update every terminal in the window (previously only the first split container found was
+        // updated, so other surfaces kept their old colors/font).
+        foreach (var container in FindVisualChildren<SplitPaneContainer>(ContentArea))
+            container.UpdateAllTerminals(theme, settings.FontFamily, settings.FontSize);
 
         ApplyAgentChatFont(settings);
         RefreshSurfaceUiState();
@@ -1329,6 +1320,19 @@ public partial class MainWindow : Window
     private TerminalControl? FindTerminalForPane(string paneId)
     {
         return FindVisualChild<TerminalControl>(ContentArea, null);
+    }
+
+    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject
+    {
+        int count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);
+        for (int i = 0; i < count; i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is T match)
+                yield return match;
+            foreach (var nested in FindVisualChildren<T>(child))
+                yield return nested;
+        }
     }
 
     private static T? FindVisualChild<T>(DependencyObject parent, Func<T, bool>? predicate) where T : DependencyObject

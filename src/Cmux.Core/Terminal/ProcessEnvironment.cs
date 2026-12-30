@@ -13,10 +13,22 @@ public static class CmuxPaneEnvironment
     public const string SurfaceIdVariable = "CMUX_SURFACE_ID";
     public const string WorkspaceIdVariable = "CMUX_WORKSPACE_ID";
 
+    /// <summary>
+    /// Terminal identity, so CLIs (Claude Code, git, ripgrep, Python Rich, …) enable full color.
+    /// Without these, many tools assume a basic console and drop to few or no colors.
+    /// Same set as other modern Windows terminals (e.g. WezTerm).
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> TerminalIdentity = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["COLORTERM"] = "truecolor",
+        ["TERM"] = "xterm-256color",
+        ["TERM_PROGRAM"] = "cmux",
+    };
+
     /// <summary>The variables for one pane (empty ids are left out).</summary>
     public static Dictionary<string, string> For(string? workspaceId, string? surfaceId, string? paneId)
     {
-        var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var env = new Dictionary<string, string>(TerminalIdentity, StringComparer.OrdinalIgnoreCase);
         if (!string.IsNullOrEmpty(paneId)) env[PaneIdVariable] = paneId;
         if (!string.IsNullOrEmpty(surfaceId)) env[SurfaceIdVariable] = surfaceId;
         if (!string.IsNullOrEmpty(workspaceId)) env[WorkspaceIdVariable] = workspaceId;

@@ -25,7 +25,20 @@ public class PaneEnvironmentTests
             ["CMUX_WORKSPACE_ID"] = "ws",
             ["CMUX_SURFACE_ID"] = "surface",
             ["CMUX_PANE_ID"] = "pane",
+            ["COLORTERM"] = "truecolor",
+            ["TERM"] = "xterm-256color",
+            ["TERM_PROGRAM"] = "cmux",
         });
+    }
+
+    [Fact]
+    public void For_AdvertisesFullColor_SoClisDontFallBackToFewColors()
+    {
+        var env = CmuxPaneEnvironment.For(null, null, null);
+        env["COLORTERM"].Should().Be("truecolor");
+        env["TERM"].Should().Be("xterm-256color");
+        env["TERM_PROGRAM"].Should().Be("cmux");
+        env.Should().NotContainKey("CMUX_PANE_ID", "empty ids are left out");
     }
 
     [Fact]
@@ -39,7 +52,8 @@ public class PaneEnvironmentTests
         parsed["CMUX_WORKSPACE_ID"].Should().Be("ws-1");
         parsed["Path"].Should().Be(@"C:\Windows\system32");
         parsed["USERPROFILE"].Should().Be(@"C:\Users\me");
-        parsed.Should().HaveCount(6);
+        parsed["COLORTERM"].Should().Be("truecolor");
+        parsed.Should().HaveCount(6 + CmuxPaneEnvironment.TerminalIdentity.Count);
     }
 
     [Fact]

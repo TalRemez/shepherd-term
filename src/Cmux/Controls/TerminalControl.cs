@@ -128,7 +128,12 @@ public class TerminalControl : FrameworkElement
 
     public TerminalControl()
     {
-        _theme = GhosttyConfigReader.ReadConfig();
+        // A Ghostty config file is an explicit user choice; otherwise start with the cmux theme from
+        // Settings. (Before, terminals started with GhosttyTheme's muted fallback palette and only
+        // picked up the cmux theme after a settings change.)
+        _theme = GhosttyConfigReader.HasConfigFile()
+            ? GhosttyConfigReader.ReadConfig()
+            : ToGhosttyTheme(TerminalThemes.GetEffective(SettingsService.Current), SettingsService.Current.FontFamily, SettingsService.Current.FontSize);
         _visual = new DrawingVisual();
         AddVisualChild(_visual);
         AddLogicalChild(_visual);
@@ -1910,19 +1915,22 @@ public class TerminalControl : FrameworkElement
 
     public void UpdateSettings(TerminalTheme theme, string fontFamily, int fontSize)
     {
-        // Convert TerminalTheme to GhosttyTheme
-        var ghosttyTheme = new GhosttyTheme
-        {
-            Background = theme.Background,
-            Foreground = theme.Foreground,
-            Palette = theme.Palette,
-            SelectionBackground = theme.SelectionBg,
-            CursorColor = theme.CursorColor,
-            FontFamily = fontFamily,
-            FontSize = fontSize
-        };
-        UpdateSettings(ghosttyTheme, fontFamily, fontSize);
+        UpdateSettings(ToGhosttyTheme(theme, fontFamily, fontSize), fontFamily, fontSize);
     }
+
+    /// <summary>The theme currently used for drawing (for tests).</summary>
+    internal GhosttyTheme CurrentTheme => _theme;
+
+    internal static GhosttyTheme ToGhosttyTheme(TerminalTheme theme, string fontFamily, int fontSize) => new()
+    {
+        Background = theme.Background,
+        Foreground = theme.Foreground,
+        Palette = theme.Palette,
+        SelectionBackground = theme.SelectionBg,
+        CursorColor = theme.CursorColor,
+        FontFamily = fontFamily,
+        FontSize = fontSize,
+    };
 
     public void UpdateSettings(GhosttyTheme theme, string fontFamily, int fontSize)
     {

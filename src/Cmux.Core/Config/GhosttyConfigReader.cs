@@ -17,6 +17,9 @@ public class GhosttyConfigReader
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ghostty", "config"),
     ];
 
+    /// <summary>True when the user has a Ghostty config file (it then takes precedence over the cmux theme).</summary>
+    public static bool HasConfigFile() => ConfigPaths.Any(File.Exists);
+
     /// <summary>
     /// Reads the Ghostty configuration and returns a theme.
     /// Falls back to defaults if no config file is found.
