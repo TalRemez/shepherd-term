@@ -5,7 +5,9 @@
 .DESCRIPTION
     Publishes the desktop app (cmuxw.exe), the CLI (cmux.exe) and the session daemon
     (cmux-daemon.exe) as framework-dependent win-x64 builds, copies them to the install
-    directory, adds that directory to the user PATH and creates a Start Menu shortcut.
+    directory, adds that directory to the user PATH and creates a Start Menu shortcut
+    (the install steps live in install-release.ps1, which installs prebuilt releases without
+    the .NET SDK).
 
     The daemon keeps running after the app closes (it owns your shells), so an update
     must stop it or the old code keeps running. If cmux is running from the install
@@ -49,45 +51,7 @@ foreach ($project in $projects) {
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for $project" }
 }
 
-# 2. Stop cmux processes running from the install directory (only those).
-$installFull = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\') + '\'
-$running = Get-Process cmuxw, cmux-daemon -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -and $_.Path.StartsWith($installFull, [StringComparison]::OrdinalIgnoreCase) }
-if ($running) {
-    if (-not $Force) {
-        $names = ($running | ForEach-Object { "$($_.Name) (pid $($_.Id))" }) -join ', '
-        throw "cmux is running from $InstallDir ($names). Close it, or re-run with -Force to stop it (open cmux shells will be closed)."
-    }
-    Write-Warning 'Stopping running cmux and its daemon (open cmux shells will be closed)...'
-    $running | Stop-Process -Force
-    Start-Sleep -Seconds 1
-}
-
-# 3. Install.
-New-Item -ItemType Directory -Force $InstallDir | Out-Null
-Copy-Item (Join-Path $stage '*') $InstallDir -Recurse -Force
-Write-Host "Installed to $InstallDir"
-
-if (-not $NoPath) {
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $entries = @($userPath -split ';' | Where-Object { $_ })
-    if ($entries -notcontains $InstallDir) {
-        [Environment]::SetEnvironmentVariable('Path', (($entries + $InstallDir) -join ';'), 'User')
-        Write-Host 'Added to user PATH (open a new terminal to use `cmux`).'
-    }
-}
-
-if (-not $NoShortcut) {
-    $shortcutPath = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\cmux.lnk'
-    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
-    $shortcut.TargetPath = Join-Path $InstallDir 'cmuxw.exe'
-    $shortcut.WorkingDirectory = $env:USERPROFILE
-    $shortcut.Save()
-    Write-Host 'Start Menu shortcut: cmux'
-}
-
-if ($Launch) {
-    # Launch through Explorer so cmux (and its daemon and shells) get a clean user environment,
-    # not whatever this script's caller has set (e.g. NO_COLOR from an agent's tool environment).
-    Start-Process explorer.exe -ArgumentList ('"' + (Join-Path $InstallDir 'cmuxw.exe') + '"')
-}
+# 2. Stop a running cmux from the install directory (only with -Force), copy, PATH, shortcut,
+#    launch: shared with the release installer.
+$installArgs = @{ FromDirectory = $stage; InstallDir = $InstallDir; Force = $Force; NoPath = $NoPath; NoShortcut = $NoShortcut; Launch = $Launch }
+& (Join-Path $PSScriptRoot 'install-release.ps1') @installArgs

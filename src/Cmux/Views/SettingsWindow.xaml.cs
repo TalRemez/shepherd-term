@@ -105,6 +105,7 @@ public partial class SettingsWindow : Window
         CtrlClickUrlCheck.IsChecked = s.CtrlClickOpensUrls;
         AutoSaveBox.Text = s.AutoSaveIntervalSeconds.ToString();
         LoadResumeSettings(s);
+        LoadUpdateSettings(s);
         LogRetentionDaysBox.Text = Math.Clamp(s.CommandLogRetentionDays, 0, 3650).ToString();
         CaptureOnCloseCheck.IsChecked = s.CaptureTranscriptsOnClose;
         CaptureOnClearCheck.IsChecked = s.CaptureTranscriptsOnClear;
@@ -219,6 +220,7 @@ public partial class SettingsWindow : Window
         s.CtrlClickOpensUrls = CtrlClickUrlCheck.IsChecked == true;
         if (int.TryParse(AutoSaveBox.Text, out int asv)) s.AutoSaveIntervalSeconds = asv;
         SaveResumeSettings(s);
+        SaveUpdateSettings(s);
         if (int.TryParse(LogRetentionDaysBox.Text, out int retentionDays))
             s.CommandLogRetentionDays = Math.Clamp(retentionDays, 0, 3650);
         s.CaptureTranscriptsOnClose = CaptureOnCloseCheck.IsChecked == true;

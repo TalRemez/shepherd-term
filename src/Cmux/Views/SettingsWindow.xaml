@@ -768,6 +768,9 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- Updates (built in SettingsWindow.Updates.cs) -->
+                        <ContentControl x:Name="UpdatesSettingsHost" Focusable="False" />
+
                         <!-- Log Retention -->
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>

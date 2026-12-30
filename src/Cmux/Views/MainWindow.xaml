@@ -186,6 +186,7 @@
                             </MenuItem>
                             <MenuItem Header="_Help" Style="{StaticResource AppMenuTopItemStyle}" ItemContainerStyle="{StaticResource AppMenuSubItemStyle}">
                                 <MenuItem Header="Keyboard Shortcuts" Click="MenuOpenKeyboardShortcuts_Click" />
+                                <MenuItem Header="Check for _Updates Now" Click="MenuCheckForUpdates_Click" />
                                 <MenuItem Header="About" Click="MenuAbout_Click" />
                             </MenuItem>
                         </Menu>
