@@ -130,11 +130,13 @@ public sealed class TeamsAnswerProcessor
         var text = "";
         if (action.Kind == TeamsAnswerActionKind.Text && !question.IsTest)
         {
-            if ((answer.Text?.Length ?? 0) > options.MaxAnswerLength)
-                return (Reject($"answer too long ({answer.Text!.Length} > {options.MaxAnswerLength})", question), responderCheck);
-            text = TeamsAnswerKeys.SanitizeTypedText(answer.Text);
-            if (text.Length == 0)
-                return (Reject("empty answer", question), responderCheck);
+            // An --options button types its label; Send types the text input.
+            var raw = action.OptionText ?? answer.Text;
+            if ((raw?.Length ?? 0) > options.MaxAnswerLength)
+                return (Reject($"answer too long ({raw!.Length} > {options.MaxAnswerLength})", question), responderCheck);
+            // Empty after sanitizing = Send with an empty box: press Enter alone, so the user can
+            // submit whatever is already typed at the prompt (or accept a default).
+            text = TeamsAnswerKeys.SanitizeTypedText(raw);
         }
 
         TeamsPaneInfo? info = null;
@@ -162,10 +164,13 @@ public sealed class TeamsAnswerProcessor
             }
             else
             {
-                if (!_host.Write(question.Pane, Encoding.UTF8.GetBytes(text)))
-                    return (Reject("write failed (pane gone)", question, described), responderCheck);
-                // Separate Enter: TUIs (Claude Code, Codex) treat text+CR in one chunk as a paste.
-                await _delay(options.EnterDelay, ct).ConfigureAwait(false);
+                if (text.Length > 0)
+                {
+                    if (!_host.Write(question.Pane, Encoding.UTF8.GetBytes(text)))
+                        return (Reject("write failed (pane gone)", question, described), responderCheck);
+                    // Separate Enter: TUIs (Claude Code, Codex) treat text+CR in one chunk as a paste.
+                    await _delay(options.EnterDelay, ct).ConfigureAwait(false);
+                }
                 if (!_host.Write(question.Pane, TeamsAnswerKeys.KeyBytes("enter")))
                     return (Reject("write failed (pane gone)", question, described), responderCheck);
             }

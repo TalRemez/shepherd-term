@@ -46,13 +46,24 @@ When you tap a button, the flow saves the card submission, for example:
 {"responseTime":"…","responder":{"userPrincipalName":"you@company.com","displayName":"…"},"submitActionId":"Send","data":{"answer":"yes, go ahead","action":"text","questionId":"k2m7q4xz5rbd3n6tyw2c4hj7pa"}}
 ```
 
-`data.action` says what to do: `!1`…`!9`, `!y`, `!n`, `!enter`, `!esc` (and `!up`, `!down`, `!tab`, `!ctrl-c`) press that key; `text` types `data.answer`, then presses Enter. If you leave the text box empty, `answer` is missing.
+`data.action` says what to do:
+
+| `data.action` | Card button | cmux types into the pane |
+|---|---|---|
+| `text` | **Send (types + Enter)** (every card) | `data.answer`, then Enter as a separate write. Empty or missing `answer` (empty text box): **Enter alone** |
+| `text:<label>` | an `--options "a,b,c"` button, e.g. `text:Yes` | the label, then Enter. The label travels in `action`, not `answer`, because Teams merges the text box into `answer` |
+| `!1`…`!9` | `--menu "a,b,c"` buttons **1) a**, **2) b** …, and the default **⌨ 1**/**⌨ 2**/**⌨ 3** | that digit only, no Enter |
+| `!y`, `!n`, `!enter`, `!esc` (also `!up`, `!down`, `!tab`, `!ctrl-c`) | default **⌨ y**, **⌨ n**, **⏎ Enter**, **Esc** | that key only |
+
+Anything else is rejected. Typed text is sanitized (no control characters; line breaks become spaces).
 
 ---
 
 ## Build the flow (once)
 
-You start from the Teams template **Send webhook alerts to a chat**, then add one Condition with three actions and change the template's card-posting actions. In the new designer the Code view is read-only, so every value below is entered field by field.
+You start from the Teams template **Send webhook alerts to a chat**, then add one Condition with three actions and change the template's card-posting actions. These steps were verified in a restricted corporate Power Automate environment with standard connectors only. In the new designer the **Code view is read-only**, so every value below is entered field by field.
+
+**Recipient** fields are people pickers: you can't paste an expression into them directly. Click the **⚙** (or the dropdown) next to the *Recipient* label → **Enter custom value**, then **fx** and the expression.
 
 To type an expression, click the field, click **fx** (or type `/` and choose **Insert expression**), paste the expression, then click **Add**.
 
@@ -165,7 +176,8 @@ The exported package contains the flow definition only: no URL, no passwords and
 | Symptom | Check |
 |---|---|
 | No card in Teams | Power Automate → **My flows** → the flow → **Run history**. A failed run shows the failing step. The Settings status line shows the last HTTP result (e.g. `Last error: 404`: wrong or deleted URL). |
-| No card while you're working in cmux | Expected with **Only when cmux isn't focused** (default). Questions wait (status bar: *Teams ⇄ (1 waiting)*) and are sent when you switch away from or minimize cmux, or after **Idle before sending** seconds without input; typing into that pane first cancels them. `teams-inbound.log` shows `QUEUED`, `SENT (deferred, …)` or `CANCELLED (local input)`. Plain notifications raised while cmux is focused are skipped. |
+| A pane's own notification (OSC 9/99/777 from an agent) never reaches Teams | `teams-inbound.log` has a `DISPATCH outcome=<Sent/Deferred/SkippedAppActive/SkippedNotAgent/Suppressed/NoWebhookUrl/Failed/Error> kind=<question/notify> pane=<id> src=<Osc9/Cli>` line for every notification that reaches Teams forwarding, plus `ISSUED`, `NOT ISSUED (reason)`, `NO QUESTION` and `ERROR <where>: <exception>` lines. No `DISPATCH` line means the notification never reached forwarding. |
+| No card while you're working in cmux | Turn on **Away** (title bar pill, `Ctrl+Shift+Y`) to send right away. Otherwise expected with **Only when cmux isn't focused** (default). Questions wait (status bar: *Teams ⇄ (1 waiting)*) and are sent when you switch away from or minimize cmux, or after **Idle before sending** seconds without input; typing into that pane first cancels them. `teams-inbound.log` shows `QUEUED`, `SENT (deferred, …)` or `CANCELLED (local input)`. Plain notifications raised while cmux is focused are skipped. |
 | Card arrives but tapping a button does nothing in cmux | **Run history**: did *Create file* run? Is there a `<questionId>.json` in OneDrive `cmux/answers` online, and on this PC? Then look at `%LOCALAPPDATA%\cmux\logs\teams-inbound.log` (one line per answer: delivered/rejected + reason). |
 | "Waiting for your answer in Teams…" times out | The test waits 5 minutes. Check the flow's **Run history** (the run stays *Running* until you answer) and that OneDrive sync is running. |
 | Cards go to the wrong person | Settings → Notifications shows *Teams messages go to: …*. Enter your Teams sign-in in **Recipient** if the Windows sign-in is different. |

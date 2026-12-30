@@ -14,7 +14,7 @@ public class TeamsAskPayloadTests
     private const string Url = "https://example.invalid/workflows/x/triggers/manual/paths/invoke?sig=SECRET";
     private const string QuestionId = "abcdefghijklmnopqrstuvwxyz";
 
-    private static TerminalNotification Notification(string? paneId = "pane-a", bool ask = false, IReadOnlyList<string>? options = null) => new()
+    private static TerminalNotification Notification(string? paneId = "pane-a", bool ask = false, IReadOnlyList<string>? options = null, IReadOnlyList<string>? menu = null) => new()
     {
         WorkspaceId = "ws-1",
         SurfaceId = "surface-1",
@@ -25,6 +25,7 @@ public class TeamsAskPayloadTests
         Timestamp = new DateTime(2026, 12, 29, 13, 2, 11, DateTimeKind.Utc),
         Ask = ask,
         Options = options,
+        Menu = menu,
     };
 
     private static readonly TeamsNotificationContext Context = new() { WorkspaceName = "Backend", PaneTitle = "Agent pane", WorkingDirectory = @"C:\src" };
@@ -83,15 +84,20 @@ public class TeamsAskPayloadTests
         }
     }
 
+    private static List<(string?, string?)> Buttons(JsonElement card) =>
+        SubmitActions(card).Select(a => (a.GetProperty("title").GetString(), a.GetProperty("data").GetProperty("action").GetString())).ToList();
+
+    private static JsonElement QuestionCard(TerminalNotification n) =>
+        Parse(Parse(TeamsCardBuilder.BuildQuestionJson(n, Context, QuestionId, true)).GetProperty("card").GetString()!);
+
     [Fact]
-    public void Question_DefaultButtons_AreQuickAnswersPlusSend()
+    public void Question_DefaultButtons_AreSendThenLabelledKeyButtons()
     {
-        var card = Parse(Parse(TeamsCardBuilder.BuildQuestionJson(Notification(), Context, QuestionId, true)).GetProperty("card").GetString()!);
-        SubmitActions(card).Select(a => (a.GetProperty("title").GetString(), a.GetProperty("data").GetProperty("action").GetString()))
-            .Should().Equal(
-                ("1", "!1"), ("2", "!2"), ("3", "!3"),
-                ("Yes (y)", "!y"), ("No (n)", "!n"), ("Enter", "!enter"), ("Esc", "!esc"),
-                ("Send", "text"));
+        var card = QuestionCard(Notification());
+        Buttons(card).Should().Equal(
+            ("Send (types + Enter)", "text"),
+            ("⌨ 1", "!1"), ("⌨ 2", "!2"), ("⌨ 3", "!3"),
+            ("⌨ y", "!y"), ("⌨ n", "!n"), ("⏎ Enter", "!enter"), ("Esc", "!esc"));
 
         var input = card.GetProperty("body").EnumerateArray().Single(e => e.GetProperty("type").GetString() == "Input.Text");
         input.GetProperty("id").GetString().Should().Be("answer");
@@ -99,12 +105,55 @@ public class TeamsAskPayloadTests
     }
 
     [Fact]
-    public void Question_ExplicitOptions_ReplaceDefaults_AndSendNumberKeys()
+    public void Question_TextBoxAndSendComeFirst_ThenKeysHeading_ThenKeyRows()
     {
-        var n = Notification(options: TeamsCardBuilder.ParseOptions("Yes,Yes don't ask again,No"));
-        var card = Parse(Parse(TeamsCardBuilder.BuildQuestionJson(n, Context, QuestionId, true)).GetProperty("card").GetString()!);
-        SubmitActions(card).Select(a => (a.GetProperty("title").GetString(), a.GetProperty("data").GetProperty("action").GetString()))
-            .Should().Equal(("Yes", "!1"), ("Yes don't ask again", "!2"), ("No", "!3"), ("Send", "text"));
+        var body = QuestionCard(Notification()).GetProperty("body").EnumerateArray().ToList();
+        var input = body.FindIndex(e => e.GetProperty("type").GetString() == "Input.Text");
+        var firstActionSet = body.FindIndex(e => e.GetProperty("type").GetString() == "ActionSet");
+        var heading = body.FindIndex(e => e.GetProperty("type").GetString() == "TextBlock" && e.GetProperty("text").GetString()!.StartsWith("Keys", StringComparison.Ordinal));
+
+        input.Should().BeLessThan(firstActionSet);
+        body[firstActionSet].GetProperty("actions")[0].GetProperty("data").GetProperty("action").GetString().Should().Be("text");
+        heading.Should().BeGreaterThan(firstActionSet);
+        body.Skip(heading + 1).Should().OnlyContain(e => e.GetProperty("type").GetString() == "ActionSet");
+    }
+
+    [Fact]
+    public void Question_Options_TypeTheirLabelThenEnter()
+    {
+        var card = QuestionCard(Notification(options: TeamsCardBuilder.ParseOptions("Yes,Yes don't ask again,No")));
+        Buttons(card).Should().Equal(
+            ("Send (types + Enter)", "text"),
+            ("Yes", "text:Yes"), ("Yes don't ask again", "text:Yes don't ask again"), ("No", "text:No"));
+        card.GetProperty("body").EnumerateArray().Should().Contain(e => e.GetProperty("type").GetString() == "Input.Text");
+    }
+
+    [Fact]
+    public void Question_Menu_IsNumberedAndPressesDigitKeys()
+    {
+        var card = QuestionCard(Notification(menu: TeamsCardBuilder.ParseOptions("Yes,Yes always,No")));
+        Buttons(card).Should().Equal(
+            ("Send (types + Enter)", "text"),
+            ("1) Yes", "!1"), ("2) Yes always", "!2"), ("3) No", "!3"));
+        card.GetProperty("body").EnumerateArray().Should().Contain(e => e.GetProperty("type").GetString() == "Input.Text");
+    }
+
+    [Fact]
+    public void Question_MenuWinsOverOptions()
+    {
+        var card = QuestionCard(Notification(options: ["a"], menu: ["b"]));
+        Buttons(card).Should().Equal(("Send (types + Enter)", "text"), ("1) b", "!1"));
+    }
+
+    [Fact]
+    public void Question_EveryOptionAction_ParsesBackToItsLabel()
+    {
+        foreach (var (label, action) in TeamsCardBuilder.OptionAnswers(["Yes", "maybe later", "No: stop"]))
+        {
+            var parsed = TeamsAnswerKeys.ParseAction(action);
+            parsed.Kind.Should().Be(TeamsAnswerActionKind.Text);
+            parsed.OptionText.Should().Be(label);
+        }
     }
 
     [Fact]

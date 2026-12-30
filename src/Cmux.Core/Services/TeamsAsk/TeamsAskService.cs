@@ -95,8 +95,14 @@ public sealed class TeamsAskService : IDisposable
     public TeamsQuestion? IssueQuestion(TeamsPaneRef? pane, string? workspaceName, string? paneTitle)
     {
         var options = _options();
-        if (!options.Enabled || options.AnswersFolder == null || pane == null || string.IsNullOrEmpty(pane.PaneId))
+        if (pane == null || string.IsNullOrEmpty(pane.PaneId) || !options.Enabled || options.AnswersFolder == null)
+        {
+            var reason = !options.Enabled ? "answers from Teams off"
+                : options.AnswersFolder == null ? "no answers folder"
+                : "no pane";
+            Log.Write($"NOT ISSUED ({reason}) pane={(string.IsNullOrEmpty(pane?.PaneId) ? "-" : pane.PaneId)}");
             return null;
+        }
         var question = Store.Issue(pane, workspaceName, paneTitle, options.QuestionLifetime);
         Log.Write($"ISSUED q={question.Id[..6]}… pane={pane.PaneId}");
         return question;

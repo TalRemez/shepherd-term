@@ -49,21 +49,20 @@ public static class TeamsNotificationBridge
             () => UrlResolver.Resolve().Url,
             () => Recipient.Resolve().Upn));
 
+    /// <summary>Teams forwarding is on and a webhook URL resolves (Away toggle availability).</summary>
+    public static bool IsTeamsConfigured() =>
+        SettingsService.Current.TeamsNotificationsEnabled && !string.IsNullOrWhiteSpace(UrlResolver.Resolve().Url);
+
     public static void Attach(MainViewModel viewModel)
     {
         _viewModel = viewModel;
+        viewModel.TeamsAway.Changed += OnAwayChanged;
         if (_attached)
             return;
         _attached = true;
         App.NotificationService.NotificationAdded += OnNotificationAdded;
 
-        Service.QuestionProvider = (notification, context) =>
-            string.IsNullOrEmpty(notification.PaneId)
-                ? null
-                : Ask.IssueQuestion(
-                    new TeamsPaneRef(notification.WorkspaceId, notification.SurfaceId, notification.PaneId),
-                    context.WorkspaceName,
-                    context.PaneTitle)?.Id;
+        Service.QuestionProvider = TeamsForwarding.QuestionProvider(Ask);
 
         Service.Log = Ask.Log;
         Service.PaneExists = pane => PaneHost.FindPane(pane) != null;
@@ -72,6 +71,7 @@ public static class TeamsNotificationBridge
         Ask.Processor.StatusChanged += _ => UpdateIndicator();
         Ask.Processor.Answered += OnAnswered;
         SettingsService.SettingsChanged += ApplyAskSettings;
+        SettingsService.SettingsChanged += RefreshAway;
         if (Application.Current != null)
             Application.Current.Exit += (_, _) => Ask.Stop();
         ApplyAskSettings();
@@ -99,6 +99,34 @@ public static class TeamsNotificationBridge
             window.Dispatcher.BeginInvoke(DispatcherPriority.Background, ReportFocus);
     }
 
+    /// <summary>"Away from cmux" switched: log it, and send deferred questions right away when turned on.</summary>
+    private static void OnAwayChanged(bool away)
+    {
+        try
+        {
+            Ask.Log.Write($"AWAY {(away ? "on" : "off")} pending={Service.PendingCount}");
+            _ = Task.Run(() => Service.OnAwayChanged(away));
+            UpdateIndicator();
+        }
+        catch (Exception ex)
+        {
+            TeamsForwarding.LogError(Ask.Log, "away", ex);
+        }
+    }
+
+    /// <summary>Settings changed (Teams on/off, URL): re-evaluate the Away toggle.</summary>
+    private static void RefreshAway()
+    {
+        try
+        {
+            Application.Current?.Dispatcher.BeginInvoke(() => _viewModel?.TeamsAway.Refresh());
+        }
+        catch (Exception ex)
+        {
+            TeamsForwarding.LogError(Ask.Log, "away refresh", ex);
+        }
+    }
+
     /// <summary>The user typed into a pane: cancels its deferred (unsent) questions. Per keystroke; cheap.</summary>
     public static void OnLocalInput(string paneId) => Service.OnLocalInput(paneId);
 
@@ -106,7 +134,7 @@ public static class TeamsNotificationBridge
     public static void OnPaneClosed(string paneId)
     {
         try { Service.OnPaneClosed(paneId); }
-        catch { }
+        catch (Exception ex) { TeamsForwarding.LogError(Ask.Log, "pane closed", ex); }
     }
 
     /// <summary>Is a cmux window active and the main window not minimized? Must run on the UI thread.</summary>
@@ -127,8 +155,9 @@ public static class TeamsNotificationBridge
             _lastFocused = focused;
             _ = Task.Run(() => Service.OnAppFocusChanged(focused));
         }
-        catch
+        catch (Exception ex)
         {
+            TeamsForwarding.LogError(Ask.Log, "focus", ex);
         }
     }
 
@@ -146,7 +175,7 @@ public static class TeamsNotificationBridge
         _ = Task.Run(() =>
         {
             try { Ask.Apply(); }
-            catch { /* answers must never take the app down */ }
+            catch (Exception ex) { TeamsForwarding.LogError(Ask.Log, "apply answer settings", ex); /* answers must never take the app down */ }
             UpdateIndicator();
         });
     }
@@ -157,7 +186,10 @@ public static class TeamsNotificationBridge
         {
             var running = Ask.IsRunning;
             var pending = Service.PendingCount;
+            var away = SettingsService.Current.TeamsAway;
             var tooltip = running ? $"Answers from Teams are on. {Ask.Processor.LastStatus}" : "";
+            if (running && away)
+                tooltip += " Away from cmux is on: questions and notifications go to Teams right away.";
             if (running && pending > 0)
                 tooltip += $" {pending} question{(pending == 1 ? "" : "s")} waiting: sent to Teams when you switch away from cmux or go idle, cancelled if you answer in the pane.";
             Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
@@ -166,11 +198,12 @@ public static class TeamsNotificationBridge
                 _viewModel.TeamsInboundActive = running;
                 _viewModel.TeamsInboundTooltip = tooltip;
                 if (_toastTimer?.IsEnabled != true)
-                    _viewModel.TeamsInboundLabel = MainViewModel.TeamsLabel(pending);
+                    _viewModel.TeamsInboundLabel = MainViewModel.TeamsLabel(pending, away);
             });
         }
-        catch
+        catch (Exception ex)
         {
+            TeamsForwarding.LogError(Ask.Log, "status indicator", ex);
         }
     }
 
@@ -191,13 +224,14 @@ public static class TeamsNotificationBridge
                 {
                     _toastTimer?.Stop();
                     if (_viewModel != null)
-                        _viewModel.TeamsInboundLabel = MainViewModel.TeamsLabel(Service.PendingCount);
+                        _viewModel.TeamsInboundLabel = MainViewModel.TeamsLabel(Service.PendingCount, SettingsService.Current.TeamsAway);
                 };
                 _toastTimer.Start();
             });
         }
-        catch
+        catch (Exception ex)
         {
+            TeamsForwarding.LogError(Ask.Log, "answered toast", ex);
         }
     }
 
@@ -210,30 +244,24 @@ public static class TeamsNotificationBridge
 
             var dispatcher = Application.Current?.Dispatcher;
             if (dispatcher == null)
-                return;
-
-            dispatcher.BeginInvoke(() =>
             {
-                try
-                {
-                    Service.Enqueue(notification, ResolveContext(notification));
-                }
-                catch
-                {
-                    // Never let Teams forwarding affect the notification pipeline.
-                }
-            });
+                Ask.Log.Write($"ERROR notification pane={notification.PaneId ?? "-"}: no UI dispatcher, not forwarded");
+                return;
+            }
+
+            TeamsForwarding.Forward(notification, dispatcher, Service, ResolveContext, Ask.Log);
         }
-        catch
+        catch (Exception ex)
         {
+            // Never let Teams forwarding affect the notification pipeline.
+            TeamsForwarding.LogError(Ask.Log, $"notification pane={notification.PaneId ?? "-"}", ex);
         }
     }
 
     /// <summary>Builds the context for a notification. Must run on the UI thread.</summary>
     public static TeamsNotificationContext ResolveContext(TerminalNotification notification)
     {
-        var app = Application.Current;
-        var isActive = app?.Windows.OfType<Window>().Any(w => w.IsActive) == true;
+        var isActive = TeamsForwarding.IsAnyWindowActive();
 
         var workspace = _viewModel?.Workspaces.FirstOrDefault(w => w.Workspace.Id == notification.WorkspaceId);
         var surface = workspace?.Surfaces.FirstOrDefault(s => s.Surface.Id == notification.SurfaceId);

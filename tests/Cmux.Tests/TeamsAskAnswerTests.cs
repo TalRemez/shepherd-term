@@ -239,15 +239,46 @@ public class TeamsAnswerProcessorTests : IDisposable
         _h.Host.Writes("pane-a").Should().Equal("line one line[31m two end", "\r");
     }
 
-    [Fact]
-    public async Task TextAction_EmptyAfterSanitizing_IsRejected_AndQuestionStaysOpen()
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    [InlineData(" \u001b\u0007 ")]
+    public async Task TextAction_EmptyAnswer_PressesEnterAlone(string? text)
     {
         var q = _h.Ask(_h.PaneA);
-        var d = await _h.Answer(q.Id, "text", " \u001b\u0007 ");
-        d.Delivered.Should().BeFalse();
-        d.Reason.Should().Be("empty answer");
-        _h.Host.TotalWrites.Should().Be(0);
-        (await _h.Answer(q.Id, "!y")).Delivered.Should().BeTrue();
+        var d = await _h.Answer(q.Id, "text", text);
+        d.Delivered.Should().BeTrue();
+        d.Action.Should().Be("text");
+        _h.Host.Writes("pane-a").Should().Equal("\r");
+        _h.Delays.Should().BeEmpty("there is no text to separate the Enter from");
+    }
+
+    [Fact]
+    public async Task OptionAction_TypesItsLabel_ThenEnterAfterDelay_IgnoringTheTextBox()
+    {
+        var q = _h.Ask(_h.PaneA);
+        var d = await _h.Answer(q.Id, "text:Yes don't ask again", "typed in the box");
+        d.Delivered.Should().BeTrue();
+        d.Action.Should().Be("option");
+        _h.Host.Writes("pane-a").Should().Equal("Yes don't ask again", "\r");
+        _h.Delays.Should().Equal(TimeSpan.FromMilliseconds(150));
+    }
+
+    [Fact]
+    public async Task OptionAction_IsSanitizedLikeTypedText()
+    {
+        var q = _h.Ask(_h.PaneA);
+        (await _h.Answer(q.Id, "text:ok\u001b[2J\u0003")).Delivered.Should().BeTrue();
+        _h.Host.Writes("pane-a").Should().Equal("ok[2J", "\r");
+    }
+
+    [Fact]
+    public async Task OptionAction_DeliveredOnce()
+    {
+        var q = _h.Ask(_h.PaneA);
+        (await _h.Answer(q.Id, "text:Yes")).Delivered.Should().BeTrue();
+        (await _h.Answer(q.Id, "text:No")).Delivered.Should().BeFalse();
+        _h.Host.Typed("pane-a").Should().Be("Yes\r");
     }
 
     [Theory]

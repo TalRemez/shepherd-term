@@ -30,7 +30,8 @@ public class NotificationService
         string body,
         NotificationSource source,
         IReadOnlyList<string>? options = null,
-        bool ask = false)
+        bool ask = false,
+        IReadOnlyList<string>? menu = null)
     {
         var notification = new TerminalNotification
         {
@@ -42,6 +43,7 @@ public class NotificationService
             Body = body,
             Source = source,
             Options = options is { Count: > 0 } ? options : null,
+            Menu = menu is { Count: > 0 } ? menu : null,
             Ask = ask,
             IsRead = false,
         };
@@ -55,7 +57,15 @@ public class NotificationService
                 _notifications.RemoveAt(_notifications.Count - 1);
         }
 
-        NotificationAdded?.Invoke(notification);
+        // One failing subscriber (toast, panel, Teams bridge) must not starve the others.
+        if (NotificationAdded is { } added)
+        {
+            foreach (var handler in added.GetInvocationList().Cast<Action<TerminalNotification>>())
+            {
+                try { handler(notification); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[Notifications] NotificationAdded handler failed: {ex}"); }
+            }
+        }
         UnreadCountChanged?.Invoke();
     }
 
