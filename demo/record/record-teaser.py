@@ -1,24 +1,24 @@
-"""Record and compose a real-footage teaser video of cmux for Windows.
+"""Record and compose a real-footage teaser video of Shepherd Term.
 
     python demo/record/record-teaser.py                 # record (separate demo instance), then compose
     python demo/record/record-teaser.py --dry-run       # title cards only (no app needed)
     python demo/record/record-teaser.py --frames-dir demo/out/frames-20261230-140000   # re-compose
 
-Recording never touches your own cmux. It launches a separate, isolated instance from a build
-(`cmuxw --instance demo --home %TEMP%\\cmux-demo-home` plus its own `cmux-daemon --instance demo`):
-other pipes (`cmux-demo`, `cmux-daemon-demo`), a fresh settings folder (Teams off, Agent Chat
+Recording never touches your own Shepherd Term. It launches a separate, isolated instance from a build
+(`ShepherdTerm --instance demo --home %TEMP%\\sterm-demo-home` plus its own `sterm-daemon --instance demo`):
+other pipes (`sterm-demo`, `sterm-daemon-demo`), a fresh settings folder (Teams off, Agent Chat
 closed, demo font size), and only the demo workspaces. The demo scripts and neutral project
-folders are copied to C:\\Users\\Public\\cmux-demo (no user name in any path), every pane runs a
+folders are copied to C:\\Users\\Public\\sterm-demo (no user name in any path), every pane runs a
 profile-less PowerShell with a generic prompt (`PS ~/shop-api> `), and the generated files are
 checked for your user name and profile path before anything starts (pane texts again while
 recording). The window is found by the PID the recorder started, resized to 1920x1080 and
 captured with PrintWindow at ~8 fps; chapters start on state (pane text, agent states, finished
 command blocks), not fixed delays. At the end only the processes the recorder started (by PID,
-with their children) are stopped. It drives the app only through cmux.exe (pointed at the demo
+with their children) are stopped. It drives the app only through sterm.exe (pointed at the demo
 instance; read-only state polls go straight to the demo pipe in the CLI's wire format) and never
 sends keystrokes or input to any window.
 
-Output: demo/out/cmux-teaser.mp4 (H.264, yuv420p, 30 fps) and demo/out/cmux-teaser-short.gif
+Output: demo/out/sterm-teaser.mp4 (H.264, yuv420p, 30 fps) and demo/out/sterm-teaser-short.gif
 (15 s). Needs Python 3.12 with Pillow, numpy, imageio and imageio-ffmpeg.
 """
 
@@ -61,27 +61,27 @@ GIF_SECONDS = 15
 GIF_FPS = 10
 GIF_WIDTH = 640
 
-DEMO_WORKSPACE = "cmux demo"
-DEMO_WORKSPACE_2 = "cmux demo 2"
+DEMO_WORKSPACE = "Shepherd Term demo"
+DEMO_WORKSPACE_2 = "Shepherd Term demo 2"
 SEARCH_QUERY = "redis"
 
 # Product names in one place (the project may be renamed): executables, build projects, the
 # install folder, pipe prefixes and environment variables.
-APP_EXE, CLI_EXE, DAEMON_EXE = "cmuxw.exe", "cmux.exe", "cmux-daemon.exe"
-BUILD_PROJECTS = {"app": ("Cmux", APP_EXE), "cli": ("Cmux.Cli", CLI_EXE), "daemon": ("Cmux.Daemon", DAEMON_EXE)}
-CORE_DLL = "Cmux.Core.dll"
-SOLUTION = "Cmux.sln"
-INSTALL_DIR = "cmux"                       # %LOCALAPPDATA%\Programs\<name>, %LOCALAPPDATA%\<name>
-APP_PIPE, DAEMON_PIPE = "cmux", "cmux-daemon"   # + "-<instance>"
-ENV = "CMUX_"                              # CMUX_INSTANCE, CMUX_HOME, CMUX_PIPE_TAG, ...
+APP_EXE, CLI_EXE, DAEMON_EXE = "ShepherdTerm.exe", "sterm.exe", "sterm-daemon.exe"
+BUILD_PROJECTS = {"app": ("ShepherdTerm", APP_EXE), "cli": ("ShepherdTerm.Cli", CLI_EXE), "daemon": ("ShepherdTerm.Daemon", DAEMON_EXE)}
+CORE_DLL = "ShepherdTerm.Core.dll"
+SOLUTION = "ShepherdTerm.sln"
+INSTALL_DIR = "ShepherdTerm"                       # %LOCALAPPDATA%\Programs\<name>, %LOCALAPPDATA%\<name>
+APP_PIPE, DAEMON_PIPE = "sterm", "sterm-daemon"   # + "-<instance>"
+ENV = "STERM_"                              # STERM_INSTANCE, STERM_HOME, STERM_PIPE_TAG, ...
 PIPE_ROOT = "\\\\.\\pipe\\"
 
 # Where the demo kit runs from: a shared folder whose path has no user name in it.
-DEMO_ROOT = Path(r"C:\Users\Public\cmux-demo")
+DEMO_ROOT = Path(r"C:\Users\Public\sterm-demo")
 DEMO_INSTANCE = "demo"
 # Marker files: the recorder only ever deletes folders it created itself.
-ROOT_MARKER = ".cmux-demo-root"
-HOME_MARKER = ".cmux-demo-home"
+ROOT_MARKER = ".sterm-demo-root"
+HOME_MARKER = ".sterm-demo-home"
 # Sidebar width in the app (MainWindow.xaml SidebarColumn), in DIPs.
 SIDEBAR_DIP = 280
 # Cascadia's advance width per em (1200/2048): cell width = font size x this.
@@ -195,9 +195,9 @@ def card_title(_t: float) -> Image.Image:
     img = background()
     d = ImageDraw.Draw(img)
     big = font("bold", 220)
-    tw, _ = text_size(d, "cmux", big)
-    d.text(((W - tw) // 2, 230), "cmux", font=big, fill=ACCENT)
-    bottom = d.textbbox(((W - tw) // 2, 230), "cmux", font=big)[3]  # real ink bottom (bbox has a top offset)
+    tw, _ = text_size(d, "Shepherd Term", big)
+    d.text(((W - tw) // 2, 230), "Shepherd Term", font=big, fill=ACCENT)
+    bottom = d.textbbox(((W - tw) // 2, 230), "Shepherd Term", font=big)[3]  # real ink bottom (bbox has a top offset)
     d.rectangle(((W - 160) // 2, bottom + 50, (W + 160) // 2, bottom + 56), fill=ACCENT)
     sub = "a terminal multiplexer for AI coding agents"
     f = font("light", 64)
@@ -244,7 +244,7 @@ def card_restore(t: float) -> Image.Image:
     return card_text(
         "Restart-proof: sessions resume",
         [
-            "cmux saves your layout as you work. After a restart, a crash or a reboot,",
+            "Shepherd Term saves your layout as you work. After a restart, a crash or a reboot,",
             "every pane comes back in its folder, and the agent that ran there is ready",
             "to resume at the prompt.",
         ],
@@ -256,9 +256,9 @@ def card_outro(_t: float) -> Image.Image:
     img = background()
     d = ImageDraw.Draw(img)
     big = font("bold", 150)
-    tw, th = text_size(d, "cmux", big)
-    d.text(((W - tw) // 2, 290), "cmux", font=big, fill=ACCENT)
-    url = "github.com/TalRemez/cmux_windows"
+    tw, th = text_size(d, "Shepherd Term", big)
+    d.text(((W - tw) // 2, 290), "Shepherd Term", font=big, fill=ACCENT)
+    url = "github.com/TalRemez/shepherd-term"
     fu = font("semibold", 72)
     uw, _ = text_size(d, url, fu)
     d.text(((W - uw) // 2, 290 + th + 110), url, font=fu, fill=(245, 246, 255))
@@ -305,7 +305,7 @@ def teams_question_card(answer: str | None) -> dict:
             {"type": "TextBlock", "text": "Claude Code (api)", "weight": "Bolder", "size": "Medium", "wrap": True},
             {"type": "TextBlock", "text": "Permission needed: run npm install redis?", "wrap": True},
             {"type": "TextBlock", "text": "Reply with one of: 1 · 2", "isSubtle": True, "wrap": True},
-            {"type": "TextBlock", "text": "cmux • cmux demo • api • 14:02", "isSubtle": True, "size": "Small", "spacing": "Medium"},
+            {"type": "TextBlock", "text": "Shepherd Term • Shepherd Term demo • api • 14:02", "isSubtle": True, "size": "Small", "spacing": "Medium"},
             {"type": "Input.Text", "id": "answer", "placeholder": "Type your answer…", "value": answer or ""},
             {"type": "ActionSet", "actions": [{"type": "Action.Submit", "title": "Send", "data": {"action": "text"}}]},
         ],
@@ -374,7 +374,7 @@ def _render_teams(answer: str | None, sent_alpha: float) -> Image.Image:
     y += 70
     for line in [
         "When an agent needs you and you're away,",
-        "cmux posts the question to Microsoft Teams.",
+        "Shepherd Term posts the question to Microsoft Teams.",
         "Your reply is typed into that pane.",
     ]:
         d.text((172, y), line, font=fb, fill=(190, 196, 228))
@@ -397,7 +397,7 @@ def _render_teams(answer: str | None, sent_alpha: float) -> Image.Image:
     d.ellipse((sx0 + 22, sy0 + 78, sx0 + 76, sy0 + 132), fill=(98, 100, 167))
     d.text((sx0 + 36, sy0 + 88), "W", font=font("bold", 28), fill=(255, 255, 255))
     d.text((sx0 + 92, sy0 + 78), "Workflows", font=font("semibold", 28), fill=(255, 255, 255))
-    d.text((sx0 + 92, sy0 + 112), "cmux", font=font("regular", 20), fill=(210, 210, 235))
+    d.text((sx0 + 92, sy0 + 112), "Shepherd Term", font=font("regular", 20), fill=(210, 210, 235))
     # The card bubble.
     cx0, cy0, cx1 = sx0 + 22, sy0 + 190, sx1 - 22
     card = teams_question_card(answer)
@@ -408,7 +408,7 @@ def _render_teams(answer: str | None, sent_alpha: float) -> Image.Image:
     render_adaptive_card(d, card, cx0 + 22, cy0 + 16, cx1 - cx0 - 44)
     if sent_alpha > 0:
         a = sent_alpha
-        sent = "✓ Sent to cmux"
+        sent = "✓ Sent to Shepherd Term"
         f = font("symbol", 24)
         col = tuple(int(243 * (1 - a) + c * a) for c in (35, 125, 60))
         d.text((cx0 + 8, bottom + 44), sent, font=f, fill=col)
@@ -449,7 +449,7 @@ class Segment:
 
 
 CHAPTERS = [
-    ("card", "cmux — a terminal multiplexer for AI coding agents", "title", 4.5),
+    ("card", "Shepherd Term — a terminal multiplexer for AI coding agents", "title", 4.5),
     ("live", "Run many agents side by side", None, 8.0),
     ("live", "Agent output, highlighted", None, 8.0),
     ("live", "Know who needs you", None, 7.0),
@@ -458,7 +458,7 @@ CHAPTERS = [
     ("live", "Command blocks", None, 13.0),
     ("live", "Search every pane", None, 7.0),
     ("card", "Restart-proof: sessions resume", "restore", 5.0),
-    ("card", "github.com/TalRemez/cmux_windows", "outro", 4.5),
+    ("card", "github.com/TalRemez/shepherd-term", "outro", 4.5),
 ]
 
 
@@ -603,8 +603,8 @@ def compose(segments: list[Segment], source: FrameSource | None, out_dir: Path) 
     import imageio.v2 as imageio
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    mp4 = out_dir / "cmux-teaser.mp4"
-    gif = out_dir / "cmux-teaser-short.gif"
+    mp4 = out_dir / "sterm-teaser.mp4"
+    gif = out_dir / "sterm-teaser-short.gif"
     xf = int(XFADE * FPS)
 
     # Output start time of each segment (crossfades overlap neighbours).
@@ -696,7 +696,7 @@ def verify(mp4: Path, gif: Path) -> None:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Windows: find, resize and capture the cmux window (PrintWindow)
+# Windows: find, resize and capture the Shepherd Term window (PrintWindow)
 # ─────────────────────────────────────────────────────────────────────────────
 
 if sys.platform == "win32":
@@ -997,10 +997,10 @@ def demo_environment(home: Path, bins: dict[str, Path], agent_speed: float) -> d
     env[ENV + "INSTANCE"] = DEMO_INSTANCE
     env[ENV + "PIPE_TAG"] = DEMO_INSTANCE
     env[ENV + "HOME"] = str(home)
-    # Read by demo/shell/demo-prompt.ps1 (`claude` -> fake agent -CmuxPath).
-    env["CMUX_DEMO_CLI"] = str(bins["cli"])
+    # Read by demo/shell/demo-prompt.ps1 (`claude` -> fake agent -StermPath).
+    env["STERM_DEMO_CLI"] = str(bins["cli"])
     if agent_speed != 1.0:
-        env["CMUX_DEMO_SPEED"] = f"{agent_speed:g}"
+        env["STERM_DEMO_SPEED"] = f"{agent_speed:g}"
     env["PATH"] = str(bins["cli"].parent) + os.pathsep + env.get("PATH", "")
     return env
 
@@ -1014,7 +1014,7 @@ def _wipe_owned(folder: Path, marker: str) -> None:
 
 
 def prepare_demo_root() -> Path:
-    """Copies agents/, shell/ and projects/ to C:\\Users\\Public\\cmux-demo (fresh each run)."""
+    """Copies agents/, shell/ and projects/ to C:\\Users\\Public\\sterm-demo (fresh each run)."""
     _wipe_owned(DEMO_ROOT, ROOT_MARKER)
     DEMO_ROOT.mkdir(parents=True)
     (DEMO_ROOT / ROOT_MARKER).write_text("created by demo/record/record-teaser.py\n", encoding="utf-8")
@@ -1077,10 +1077,10 @@ def prepare_home(home: Path, font_size: int) -> list[Path]:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# cmux CLI (always pointed at the demo instance)
+# Shepherd Term CLI (always pointed at the demo instance)
 # ─────────────────────────────────────────────────────────────────────────────
 
-class Cmux:
+class Sterm:
     def __init__(self, exe: Path, env: dict[str, str]):
         self.exe, self.env = str(exe), env
 
@@ -1095,15 +1095,15 @@ class Cmux:
         except json.JSONDecodeError:
             data = {"raw": out}
         if check and (p.returncode != 0 or (isinstance(data, dict) and (data.get("error") or data.get("ok") is False))):
-            raise RuntimeError(f"cmux {' '.join(args)} failed ({p.returncode}): {out or p.stderr.strip()}")
+            raise RuntimeError(f"Shepherd Term {' '.join(args)} failed ({p.returncode}): {out or p.stderr.strip()}")
         return data if isinstance(data, dict) else {"value": data}
 
     def query(self, command: str, args: dict[str, str], timeout: float = 6.0) -> dict:
         """
         A request sent straight to the demo instance's pipe in the CLI's wire format (one JSON line
         each way): the state polls (PANE.LIST / PANE.TEXT) and typing (PANE.SEND, same handler and
-        sanitizing as `cmux send`). Starting cmux.exe takes 1-2 s, too slow for those; everything
-        else goes through cmux.exe (`run`). Only ever the demo pipe.
+        sanitizing as `sterm send`). Starting sterm.exe takes 1-2 s, too slow for those; everything
+        else goes through sterm.exe (`run`). Only ever the demo pipe.
         """
         path = PIPE_ROOT + f"{APP_PIPE}-{DEMO_INSTANCE}"
         result: dict = {}
@@ -1135,7 +1135,7 @@ class Cmux:
         return result
 
     def send(self, pane_id: str, text: str) -> dict:
-        """`cmux send --pane <id> --text <text> --enter`, as the same request on the demo pipe (no 1-2 s CLI start)."""
+        """`sterm send --pane <id> --text <text> --enter`, as the same request on the demo pipe (no 1-2 s CLI start)."""
         try:
             return self.query("PANE.SEND", {"paneId": pane_id, "text": text, "enter": "true"})
         except Exception:
@@ -1215,11 +1215,11 @@ class DemoInstance:
 
 
 class Answerer(threading.Thread):
-    """Answers the fake agents' permission questions (`cmux send`) once they have waited a while."""
+    """Answers the fake agents' permission questions (`sterm send`) once they have waited a while."""
 
-    def __init__(self, cmux: Cmux, wait: float):
+    def __init__(self, sterm: Sterm, wait: float):
         super().__init__(daemon=True)
-        self.cmux, self.wait = cmux, wait
+        self.sterm, self.wait = sterm, wait
         self.workspaces: list[str] = []
         self.first_seen: dict[str, float] = {}
         self.answered_at: dict[str, float] = {}
@@ -1238,7 +1238,7 @@ class Answerer(threading.Thread):
                 workspaces = list(self.workspaces)
             for ws in workspaces:
                 now = time.monotonic()
-                for pane in self.cmux.panes(ws):
+                for pane in self.sterm.panes(ws):
                     pid = pane.get("id")
                     if pane.get("activity") != "NeedsInput":
                         self.first_seen.pop(pid, None)
@@ -1246,10 +1246,10 @@ class Answerer(threading.Thread):
                     seen = self.first_seen.setdefault(pid, now)
                     if self.paused.is_set():
                         continue
-                    # The state turns "working" only once the agent's own `cmux state` call
-                    # arrived (cmux.exe takes 1-2 s to start): don't answer the same question twice.
+                    # The state turns "working" only once the agent's own `sterm state` call
+                    # arrived (sterm.exe takes 1-2 s to start): don't answer the same question twice.
                     if now - seen >= self.wait and now - self.answered_at.get(pid, -99) > 15:
-                        self.cmux.send(pid, "1")
+                        self.sterm.send(pid, "1")
                         self.answered_at[pid] = now
                         self.answers += 1
                         log(f"answered {pane.get('name') or pid}")
@@ -1278,7 +1278,7 @@ TOOL_LINE = re.compile(r"⏺ \w+\(")
 
 def record(args, frames_dir: Path) -> list[Segment]:
     if sys.platform != "win32":
-        sys.exit("Recording needs Windows (the cmux window is captured with PrintWindow).")
+        sys.exit("Recording needs Windows (the Shepherd Term window is captured with PrintWindow).")
     user32.SetProcessDPIAware()
     bins = find_binaries(args)
     home = Path(os.path.expandvars(args.home))
@@ -1298,16 +1298,16 @@ def record(args, frames_dir: Path) -> list[Segment]:
 
     env = demo_environment(home, bins, args.agent_speed)
     instance = DemoInstance(bins, home, env)
-    cmux = Cmux(bins["cli"], env)
+    sterm = Sterm(bins["cli"], env)
     cap: Capturer | None = None
-    answerer = Answerer(cmux, args.answer_after)
+    answerer = Answerer(sterm, args.answer_after)
     segs: list[Segment] = []
     pane_ids: dict[str, list[str]] = {}
 
     def scan_panes(what: str) -> None:
         for ws_panes in pane_ids.values():
             for pid in ws_panes:
-                text = "\n".join(cmux.text(pid, last=400).get("lines") or [])
+                text = "\n".join(sterm.text(pid, last=400).get("lines") or [])
                 guard.check(f"pane text ({what})", text, fatal=False)
 
     def live(caption: str, start: float, end: float, max_d: float, kb=None) -> Segment:
@@ -1317,26 +1317,26 @@ def record(args, frames_dir: Path) -> list[Segment]:
         return s
 
     def needs_input(ws_id: str) -> list[str]:
-        return [p.get("id") for p in cmux.panes(ws_id) if p.get("activity") == "NeedsInput"]
+        return [p.get("id") for p in sterm.panes(ws_id) if p.get("activity") == "NeedsInput"]
 
     try:
         instance.start()
-        status = cmux.run("status")
+        status = sterm.run("status")
         if status.get("instance") != DEMO_INSTANCE or status.get("pid") != instance.app.pid:
             raise RuntimeError(f"{CLI_EXE} reached the wrong app (instance={status.get('instance')!r}, "
                                f"pid={status.get('pid')!r}, expected {DEMO_INSTANCE!r}/{instance.app.pid}); stopping.")
         hwnd = instance.window()
         if window_pid(hwnd) != instance.app.pid:
             raise RuntimeError("window/pid mismatch")
-        log(f"demo instance up: cmux {status.get('version', '?')}, pid {instance.app.pid}, window 0x{int(hwnd):x}")
-        initial = [w.get("id") for w in (cmux.run("workspace", "list", check=False).get("value") or [])]
+        log(f"demo instance up: Shepherd Term {status.get('version', '?')}, pid {instance.app.pid}, window 0x{int(hwnd):x}")
+        initial = [w.get("id") for w in (sterm.run("workspace", "list", check=False).get("value") or [])]
 
         # Pre-flight, before a single frame is captured: the instance's first pane must run the
         # neutral shell (generic prompt with OSC 133 marks) and show nothing personal.
-        first_panes = [p.get("id") for p in cmux.panes(initial[0])] if initial else []
+        first_panes = [p.get("id") for p in sterm.panes(initial[0])] if initial else []
         if not first_panes:
             raise RuntimeError("the demo instance has no pane to check the shell with")
-        probe = wait_until(lambda: (lambda t: t if t.get("atPrompt") else None)(cmux.text(first_panes[0], 20)), 30)
+        probe = wait_until(lambda: (lambda t: t if t.get("atPrompt") else None)(sterm.text(first_panes[0], 20)), 30)
         if not probe or not any(line.startswith("PS ~") for line in probe.get("lines") or []):
             raise RuntimeError("the first pane doesn't show the neutral demo prompt (PS ~>); is the shell setting applied?")
         guard.check("first pane (pre-flight)", "\n".join(probe.get("lines") or []))
@@ -1348,13 +1348,13 @@ def record(args, frames_dir: Path) -> list[Segment]:
         # 2. Run many agents side by side. Created just before the capture starts: the app keeps at
         #    least one workspace, so its initial plain one can only be closed once the demo exists,
         #    and that switch shouldn't be in the footage.
-        ws = cmux.run("workspace", "create", "--name", DEMO_WORKSPACE, "--preset", DEMO_WORKSPACE)
+        ws = sterm.run("workspace", "create", "--name", DEMO_WORKSPACE, "--preset", DEMO_WORKSPACE)
         ws_id, ids = ws["id"], ws.get("paneIds") or []
         pane_ids[ws_id] = ids
         for old in initial:
-            if old and old != ws_id and cmux.run("focus", "--workspace", old, check=False).get("ok"):
-                cmux.run("palette", "run", "Close Workspace", check=False)
-        cmux.run("focus", "--workspace", ws_id, check=False)
+            if old and old != ws_id and sterm.run("focus", "--workspace", old, check=False).get("ok"):
+                sterm.run("palette", "run", "Close Workspace", check=False)
+        sterm.run("focus", "--workspace", ws_id, check=False)
 
         cap = Capturer(hwnd, frames_dir, args.capture_fps)
         cap.start()
@@ -1367,7 +1367,7 @@ def record(args, frames_dir: Path) -> list[Segment]:
         # 3. Agent output, highlighted: once a pane printed its first tool line, zoom it while output flows.
         def first_tool_pane():
             for pid in ids:
-                if any(TOOL_LINE.search(line) for line in cmux.text(pid, 30).get("lines") or []):
+                if any(TOOL_LINE.search(line) for line in sterm.text(pid, 30).get("lines") or []):
                     return pid
             return None
         tool_pane = wait_until(first_tool_pane, 30)
@@ -1379,28 +1379,28 @@ def record(args, frames_dir: Path) -> list[Segment]:
         segs.append(live("Run many agents side by side", t_created + 0.8, t_created + 9.0, 8.0,
                          kb=[[0, 0, 1, 1], [0.03, 0.03, 0.94, 0.94]]))
         if tool_pane:
-            cmux.run("focus", "--pane", tool_pane, check=False)
-            cmux.run("palette", "run", "Zoom Pane", check=False)
+            sterm.run("focus", "--pane", tool_pane, check=False)
+            sterm.run("palette", "run", "Zoom Pane", check=False)
         t0 = cap.now()
         time.sleep(6.5)
         segs.append(live("Agent output, highlighted", t0 + 0.4, cap.now(), 6.5,
                          kb=[[0, 0, 1, 1], [0.0, 0.04, 0.85, 0.85]]))
         if tool_pane:
-            cmux.run("palette", "run", "Zoom Pane", check=False)
+            sterm.run("palette", "run", "Zoom Pane", check=False)
         scan_panes("agents")
 
         # 4. Know who needs you: the first permission question (not answered yet).
         first = wait_until(lambda: needs_input(ws_id), 45)
         if not first:
-            log("no pane turned 'needs you' in time (is `cmux state` reaching the app?); recording anyway")
+            log("no pane turned 'needs you' in time (is `sterm state` reaching the app?); recording anyway")
         t0 = cap.now()
         time.sleep(6.0)
         segs.append(live("Know who needs you", t0 - 0.5, cap.now(), 6.5))
 
         # 5. Agent dashboard, captured when two or more panes need input. The sidebar steps aside
         #    meanwhile, so the panes next to the dashboard column stay wide enough not to wrap.
-        cmux.run("palette", "run", "Toggle Sidebar", check=False)
-        cmux.run("palette", "run", "Agent dashboard", check=False)
+        sterm.run("palette", "run", "Toggle Sidebar", check=False)
+        sterm.run("palette", "run", "Agent dashboard", check=False)
         t_open = cap.now()
         two = wait_until(lambda: len(needs_input(ws_id)) >= 2, 40)
         t_two = cap.now()
@@ -1409,37 +1409,37 @@ def record(args, frames_dir: Path) -> list[Segment]:
         time.sleep(6.0)
         segs.append(live("Agent dashboard", max(t_open, t_two - 2.0), cap.now(), 8.0,
                          kb=[[0, 0, 1, 1], [0.15, 0.0, 0.85, 0.85]]))
-        cmux.run("palette", "run", "Agent dashboard", check=False)
-        cmux.run("palette", "run", "Toggle Sidebar", check=False)
+        sterm.run("palette", "run", "Agent dashboard", check=False)
+        sterm.run("palette", "run", "Toggle Sidebar", check=False)
         answerer.paused.clear()
         segs.append(Segment("card", card="teams", duration=6.0))
 
         # 7. Command blocks: commands really run at a prompt with OSC 133 marks; wait for each to finish.
-        ws2 = cmux.run("workspace", "create", "--name", DEMO_WORKSPACE_2, "--preset", DEMO_WORKSPACE_2)
+        ws2 = sterm.run("workspace", "create", "--name", DEMO_WORKSPACE_2, "--preset", DEMO_WORKSPACE_2)
         ids2 = ws2.get("paneIds") or []
         pane_ids[ws2["id"]] = ids2
         answerer.watch(ws2["id"])
         shell_pane = ids2[0] if ids2 else None
         t0 = cap.now()
         if shell_pane:
-            cmux.run("focus", "--pane", shell_pane, check=False)
-            if not wait_until(lambda: cmux.text(shell_pane, 5).get("atPrompt"), 30):
+            sterm.run("focus", "--pane", shell_pane, check=False)
+            if not wait_until(lambda: sterm.text(shell_pane, 5).get("atPrompt"), 30):
                 log("the shell pane never reported a prompt (OSC 133); typing anyway")
             time.sleep(0.8)
             t0 = cap.now()
             for command in commands:
-                done = len([b for b in cmux.text(shell_pane, 5).get("blocks") or [] if b.get("finished")])
-                cmux.send(shell_pane, command)
+                done = len([b for b in sterm.text(shell_pane, 5).get("blocks") or [] if b.get("finished")])
+                sterm.send(shell_pane, command)
 
                 def finished(before=done):
-                    info = cmux.text(shell_pane, 5)
+                    info = sterm.text(shell_pane, 5)
                     blocks = [b for b in info.get("blocks") or [] if b.get("finished")]
                     return info if len(blocks) > before and info.get("atPrompt") else None
                 info = wait_until(finished, 20, 0.25)
                 if not info:
                     log(f"command didn't finish in 20 s: {command}")
                 time.sleep(1.2)  # let the viewer read the output
-            blocks = cmux.text(shell_pane, 5).get("blocks") or []
+            blocks = sterm.text(shell_pane, 5).get("blocks") or []
             codes = [b.get("exitCode") for b in blocks if b.get("finished")]
             log(f"command blocks: exit codes {codes}")
             if not any(c not in (0, None) for c in codes):
@@ -1450,13 +1450,13 @@ def record(args, frames_dir: Path) -> list[Segment]:
         scan_panes("command blocks")
 
         # 8. Search every pane.
-        cmux.run("search-all", SEARCH_QUERY)
+        sterm.run("search-all", SEARCH_QUERY)
         t0 = cap.now()
         time.sleep(7.0)
         segs.append(live("Search every pane", t0, cap.now(), 7.0,
                          kb=[[0, 0, 1, 1], [0.1, 0.0, 0.8, 0.8]]))
-        cmux.run("palette", "run", "Search all panes", check=False)
-        cmux.run("focus", "--workspace", ws_id, check=False)
+        sterm.run("palette", "run", "Search all panes", check=False)
+        sterm.run("focus", "--workspace", ws_id, check=False)
         time.sleep(1.0)
         scan_panes("end")
     finally:
@@ -1498,19 +1498,19 @@ def load_timeline(frames_dir: Path) -> list[Segment]:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Record and compose the cmux teaser video.")
+    ap = argparse.ArgumentParser(description="Record and compose the Shepherd Term teaser video.")
     ap.add_argument("--dry-run", action="store_true", help="compose from title cards and placeholders only (no app needed)")
     ap.add_argument("--frames-dir", type=Path, help="re-compose from a recording's saved frames (no recording)")
     ap.add_argument("--out", type=Path, default=OUT_DEFAULT, help="output folder (default demo/out)")
-    ap.add_argument("--bin", help="folder with cmuxw.exe, cmux.exe and cmux-daemon.exe (default: this checkout's "
-                                  "Release, then Debug build, then %%LOCALAPPDATA%%\\Programs\\cmux)")
-    ap.add_argument("--home", default=str(Path(tempfile.gettempdir()) / "cmux-demo-home"),
-                    help="data folder of the demo instance, recreated each run (default %%TEMP%%\\cmux-demo-home)")
+    ap.add_argument("--bin", help="folder with ShepherdTerm.exe, sterm.exe and sterm-daemon.exe (default: this checkout's "
+                                  "Release, then Debug build, then %%LOCALAPPDATA%%\\Programs\\ShepherdTerm)")
+    ap.add_argument("--home", default=str(Path(tempfile.gettempdir()) / "sterm-demo-home"),
+                    help="data folder of the demo instance, recreated each run (default %%TEMP%%\\sterm-demo-home)")
     ap.add_argument("--cols", type=int, default=92, help="columns per top pane the font size is chosen for (default 92)")
     ap.add_argument("--font-size", type=int, default=0, help="terminal font size in the demo settings (default: from --cols)")
     ap.add_argument("--capture-fps", type=float, default=8.0, help="window grabs per second (default 8)")
     ap.add_argument("--answer-after", type=float, default=7.0, help="seconds a question waits before the recorder answers it")
-    ap.add_argument("--agent-speed", type=float, default=1.0, help="-Speed for the fake agents (CMUX_DEMO_SPEED)")
+    ap.add_argument("--agent-speed", type=float, default=1.0, help="-Speed for the fake agents (STERM_DEMO_SPEED)")
     args = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")

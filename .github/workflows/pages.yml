@@ -2,7 +2,7 @@ name: Pages
 
 # Publishes the landing page in site/ to GitHub Pages.
 # One-time setup (repo admin): Settings -> Pages -> Build and deployment -> Source: "GitHub Actions".
-# Until that is set, the deploy step of this workflow fails.
+# Until that is set, the deploy job of this workflow fails.
 on:
   push:
     branches: [main]
@@ -19,17 +19,25 @@ permissions:
   id-token: write
   actions: read   # deploy-pages looks up this run's "github-pages" artifact
 
+# Upload and deploy are separate jobs: with both in one job, deploy-pages ran a fraction of a second
+# after the upload and intermittently failed with "No artifacts named github-pages"; a job boundary
+# guarantees the artifact is finalized first.
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4

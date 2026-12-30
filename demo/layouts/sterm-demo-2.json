@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "name": "Shepherd Term demo 2",
+  "description": "Demo: a PowerShell pane with OSC 133 prompt marks (command blocks) next to one scripted fake agent. Neutral shells (no profile, generic prompt); {demo} is replaced by the recorder (C:\\Users\\Public\\sterm-demo).",
+  "surfaces": [
+    {
+      "name": "Shell + agent",
+      "root": {
+        "direction": "Vertical",
+        "ratio": 0.55,
+        "first": {
+          "pane": {
+            "name": "shell",
+            "workingDirectory": "{demo}\\projects\\shop-api",
+            "shell": "powershell.exe -NoLogo -NoProfile -NoExit -ExecutionPolicy Bypass -File \"{demo}\\shell\\demo-prompt.ps1\"",
+            "runOnOpen": false
+          }
+        },
+        "second": {
+          "pane": {
+            "name": "agent",
+            "workingDirectory": "{demo}\\projects\\web-client",
+            "shell": "powershell.exe -NoLogo -NoProfile -NoExit -ExecutionPolicy Bypass -File \"{demo}\\shell\\demo-prompt.ps1\"",
+            "startupCommand": "claude",
+            "runOnOpen": true
+          }
+        }
+      },
+      "focusedPaneIndex": 0
+    }
+  ],
+  "selectedSurfaceIndex": 0
+}

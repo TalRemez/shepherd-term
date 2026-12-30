@@ -1,8 +1,8 @@
-# Demo kit: record the cmux teaser
+# Demo kit: record the Shepherd Term teaser
 
-Everything needed to record a real-footage teaser of cmux for Windows: scripted fake agents,
+Everything needed to record a real-footage teaser of Shepherd Term: scripted fake agents,
 a neutral shell with prompt marks, two layout presets and a recorder/composer that runs its own,
-isolated cmux instance and drives it through its CLI only.
+isolated Shepherd Term instance and drives it through its CLI only.
 
 ```text
 demo/
@@ -11,10 +11,10 @@ demo/
                              no history/predictions, `claude` = the fake agent for this folder
   shell/commands.txt         the commands the recorder types in the "shell" pane
   projects/                  neutral sample folders (shop-api, web-client, docs)
-  layouts/cmux-demo.json     preset "cmux demo": 3 agents (api | frontend on top, docs below)
-  layouts/cmux-demo-2.json   preset "cmux demo 2": shell pane + 1 agent
+  layouts/sterm-demo.json     preset "Shepherd Term demo": 3 agents (api | frontend on top, docs below)
+  layouts/sterm-demo-2.json   preset "Shepherd Term demo 2": shell pane + 1 agent
   record/record-teaser.py    recorder + composer (Python 3.12)
-  out/                       output (git-ignored): frames-*/, cmux-teaser.mp4, cmux-teaser-short.gif
+  out/                       output (git-ignored): frames-*/, sterm-teaser.mp4, sterm-teaser-short.gif
 ```
 
 ## Record
@@ -23,7 +23,7 @@ demo/
    must support `--instance`):
 
    ```powershell
-   dotnet build Cmux.sln -c Release
+   dotnet build ShepherdTerm.sln -c Release
    ```
 
    Python 3.12 with `pillow numpy imageio imageio-ffmpeg`.
@@ -34,27 +34,27 @@ demo/
    python demo\record\record-teaser.py
    ```
 
-   Your own cmux keeps running and is never touched. The recorder:
-   - copies `agents/`, `shell/` and `projects/` to `C:\Users\Public\cmux-demo` (no user name in any
+   Your own Shepherd Term keeps running and is never touched. The recorder:
+   - copies `agents/`, `shell/` and `projects/` to `C:\Users\Public\sterm-demo` (no user name in any
      path the footage shows);
-   - creates a fresh data folder `%TEMP%\cmux-demo-home` (`--home`) with demo settings (Teams off,
+   - creates a fresh data folder `%TEMP%\sterm-demo-home` (`--home`) with demo settings (Teams off,
      Agent Chat closed, no update check, a font size that gives each top pane ≈ 92 columns at your
      DPI: `--cols`, `--font-size`) and the two presets;
    - **checks** every generated file (settings, presets, scripts, commands) for your user name and
      profile path and stops if it finds them;
-   - starts `cmux-daemon --instance demo --home …` and `cmuxw --instance demo --home …` (pipes
-     `cmux-demo` / `cmux-daemon-demo`; it refuses to start if they already exist), checks with
-     `cmux --instance demo status` that it reached *that* app (instance name and PID), and that the
+   - starts `sterm-daemon --instance demo --home …` and `ShepherdTerm --instance demo --home …` (pipes
+     `sterm-demo` / `sterm-daemon-demo`; it refuses to start if they already exist), checks with
+     `sterm --instance demo status` that it reached *that* app (instance name and PID), and that the
      first pane shows the neutral prompt;
    - finds the window by the PID it started, resizes it to 1920×1080, captures it at ~8 fps with
-     `PrintWindow`, and runs the timeline below with `cmux.exe` calls. It never sends keystrokes or
+     `PrintWindow`, and runs the timeline below with `sterm.exe` calls. It never sends keystrokes or
      input to any window;
-   - checks the pane texts (`cmux pane text`) for your user name / profile path while recording;
+   - checks the pane texts (`sterm pane text`) for your user name / profile path while recording;
      a hit means nothing is composed;
    - stops the app and daemon it started (by PID, with their child processes) at the end.
 
-3. Output: `demo\out\cmux-teaser.mp4` (1920×1080, H.264, yuv420p, 30 fps, ≈ 60 s) and
-   `demo\out\cmux-teaser-short.gif` (15 s, 640 px). The raw frames stay in
+3. Output: `demo\out\sterm-teaser.mp4` (1920×1080, H.264, yuv420p, 30 fps, ≈ 60 s) and
+   `demo\out\sterm-teaser-short.gif` (15 s, 640 px). The raw frames stay in
    `demo\out\frames-<timestamp>\`; re-compose without re-recording:
 
    ```powershell
@@ -64,22 +64,22 @@ demo/
 Options: `--dry-run` (title cards and placeholders only; no app needed, for testing the
 composer), `--out <dir>`, `--bin <dir>`, `--home <dir>`, `--cols 92`, `--font-size <n>`,
 `--capture-fps 8`, `--answer-after 7` (seconds a question waits before the recorder answers it),
-`--agent-speed 1.0` (`CMUX_DEMO_SPEED` for the fake agents).
+`--agent-speed 1.0` (`STERM_DEMO_SPEED` for the fake agents).
 
-### A separate cmux instance by hand
+### A separate Shepherd Term instance by hand
 
-The same isolation works without the recorder (demos, testing next to your real cmux):
+The same isolation works without the recorder (demos, testing next to your real Shepherd Term):
 
 ```powershell
-$env:CMUX_INSTANCE = 'demo'; $env:CMUX_HOME = "$env:TEMP\cmux-demo-home"
-cmux-daemon.exe      # or let the app start it: it passes --instance/--home on
-cmuxw.exe            # pipe "cmux-demo", data in CMUX_HOME
-cmux.exe status      # the CLI follows CMUX_INSTANCE (or: cmux --instance demo status)
+$env:STERM_INSTANCE = 'demo'; $env:STERM_HOME = "$env:TEMP\sterm-demo-home"
+sterm-daemon.exe     # or let the app start it: it passes --instance/--home on
+ShepherdTerm.exe     # pipe "sterm-demo", data in STERM_HOME
+sterm.exe status     # the CLI follows STERM_INSTANCE (or: sterm --instance demo status)
 ```
 
 `--instance <name>` / `--home <dir>` on the command line do the same. Shells in that instance get
-`CMUX_INSTANCE`, `CMUX_PIPE_TAG` and `CMUX_HOME`, so `cmux.exe` inside its panes talks to it. A named
-instance without a home uses `%LOCALAPPDATA%\cmux-<name>`; with its own home it reads a Ghostty
+`STERM_INSTANCE`, `STERM_PIPE_TAG` and `STERM_HOME`, so `sterm.exe` inside its panes talks to it. A named
+instance without a home uses `%LOCALAPPDATA%\ShepherdTerm-<name>`; with its own home it reads a Ghostty
 config only from `<home>\ghostty\config`.
 
 ## Timeline
@@ -88,18 +88,18 @@ Chapters start on state, not on fixed delays.
 
 | # | Chapter (caption) | What happens |
 |---|---|---|
-| 1 | cmux — a terminal multiplexer for AI coding agents | title card |
-| 2 | Run many agents side by side | `cmux workspace create --name "cmux demo" --preset "cmux demo"`: three agents start (the instance's initial workspace is closed, so the sidebar shows only the demo) |
-| 3 | Agent output, highlighted | once a pane printed its first `⏺ Tool(` line (`cmux pane text`): `cmux focus --pane <id>` + `cmux palette run "Zoom Pane"`, ≈ 6.5 s of output |
+| 1 | Shepherd Term — a terminal multiplexer for AI coding agents | title card |
+| 2 | Run many agents side by side | `sterm workspace create --name "Shepherd Term demo" --preset "Shepherd Term demo"`: three agents start (the instance's initial workspace is closed, so the sidebar shows only the demo) |
+| 3 | Agent output, highlighted | once a pane printed its first `⏺ Tool(` line (`sterm pane text`): `sterm focus --pane <id>` + `sterm palette run "Zoom Pane"`, ≈ 6.5 s of output |
 | 4 | Know who needs you | first `needs-input` (api, ≈ 20 s): red pulsing pane + sidebar flash. From here questions wait |
-| 5 | Agent dashboard | `cmux palette run "Agent dashboard"`, captured once ≥ 2 panes need input; then the recorder answers them |
+| 5 | Agent dashboard | `sterm palette run "Agent dashboard"`, captured once ≥ 2 panes need input; then the recorder answers them |
 | 6 | Answer agents from Teams — even from your phone | generated card: phone + Teams-style question card (labelled "illustration") |
-| 7 | Command blocks | `cmux workspace create --preset "cmux demo 2"`; after the prompt is up, each line of `shell/commands.txt` is sent with `cmux send` and the next one waits until its block finished (exit code reported by `cmux pane text`): ✓ / ✗ gutter |
-| 8 | Search every pane | `cmux search-all "redis"` |
-| 9 | Restart-proof: sessions resume | title card (text only: the restore banner can't be captured without restarting cmux) |
-| 10 | github.com/TalRemez/cmux_windows | outro card |
+| 7 | Command blocks | `sterm workspace create --preset "Shepherd Term demo 2"`; after the prompt is up, each line of `shell/commands.txt` is sent with `sterm send` and the next one waits until its block finished (exit code reported by `sterm pane text`): ✓ / ✗ gutter |
+| 8 | Search every pane | `sterm search-all "redis"` |
+| 9 | Restart-proof: sessions resume | title card (text only: the restore banner can't be captured without restarting Shepherd Term) |
+| 10 | github.com/TalRemez/shepherd-term | outro card |
 
-Questions are answered by the recorder (`cmux send --pane <id> --text 1 --enter`) once they
+Questions are answered by the recorder (`sterm send --pane <id> --text 1 --enter`) once they
 have waited `--answer-after` seconds, in every demo workspace, also while another workspace is
 shown (except during chapters 4–5). Live chapters get a lower-third caption, a light zoom/pan and
 1 s crossfades.
@@ -113,17 +113,17 @@ In a demo pane, `claude` starts it with the role of the current folder (`shop-ap
 & .\demo\agents\fake-agent.ps1 -Role api        # or frontend / docs
   -Speed 1.5                  # pacing multiplier (2 = twice as fast)
   -AutoContinueSeconds 8      # answer its own question when nobody types
-  -NoNotify                   # no `cmux notify` (no toast, nothing to Teams)
+  -NoNotify                   # no `sterm notify` (no toast, nothing to Teams)
   -ExitWhenDone               # exit after the summary instead of waiting at an idle "> " prompt
-  -CmuxPath <cmux.exe>        # the CLI it reports its state with
+  -StermPath <sterm.exe>        # the CLI it reports its state with
 ```
 
-Windows PowerShell 5.1 and PowerShell 7. It prints Claude Code-style output that cmux's highlight
+Windows PowerShell 5.1 and PowerShell 7. It prints Claude Code-style output that Shepherd Term's highlight
 rules color (`⏺ Read(src/api/cache.ts)`, `  ⎿  Read 120 lines`, `⏺ Bash(npm test)` with `PASS …
 (1.2s)` and `Tests: 42 passed`, numbered `+`/`-` diffs, `src/api/cache.ts:43`, `↓ 1,204 tokens`,
 a warning and an error), at typing speed, with a made-up project path (`~/shop-api`,
-`~/web-client`, `~/docs`). Inside cmux (`CMUX_PANE_ID` set) it reports `cmux state working` →
-`needs-input` (plus `cmux notify --title "Claude Code (<role>)" --body "Permission needed: …"`) →
+`~/web-client`, `~/docs`). Inside Shepherd Term (`STERM_PANE_ID` set) it reports `sterm state working` →
+`needs-input` (plus `sterm notify --title "Claude Code (<role>)" --body "Permission needed: …"`) →
 `working` after one line of input → `idle` at the end. Nothing real runs: no files are read or
 changed.
 
@@ -142,5 +142,5 @@ Command blocks need OSC 133 prompt marks from the shell. Every demo pane starts
 `powershell.exe -NoLogo -NoProfile -NoExit -File <demo>\shell\demo-prompt.ps1`, whose prompt
 (`PS ~/shop-api> `) prints the marks (and a `PSConsoleHostReadLine` wrapper `133;C`), with no
 profile, no OSC 7 / 9;9 current directory and no PSReadLine history. The recorder types each line
-of `shell/commands.txt` with `cmux send … --enter` in `~/shop-api`: `Get-ChildItem -Name` ✓,
+of `shell/commands.txt` with `sterm send … --enter` in `~/shop-api`: `Get-ChildItem -Name` ✓,
 `Select-String … redis` ✓, `Get-Item missing.txt` ✗ 1, `Get-Content package.json` ✓.

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>ShepherdTerm.Cli</RootNamespace>
+    <AssemblyName>sterm</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ShepherdTerm.Core\ShepherdTerm.Core.csproj" />
+  </ItemGroup>
+
+  <!--
+    Deprecated compatibility shim: Shepherd Term was called cmux, and Claude Code / Codex hooks
+    installed before the rename run "cmux.exe hook". cmux.exe is a copy of the sterm.exe app host
+    (it starts sterm.dll, so it is the same CLI), shipped next to sterm.exe in builds, installs and
+    release zips until users have re-run `sterm integrate`. To be removed in a later release.
+  -->
+  <Target Name="CopyLegacyCmuxExe" AfterTargets="Build" Condition="Exists('$(TargetDir)$(AssemblyName).exe')">
+    <Copy SourceFiles="$(TargetDir)$(AssemblyName).exe" DestinationFiles="$(TargetDir)cmux.exe" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishLegacyCmuxExe" AfterTargets="Publish" Condition="Exists('$(PublishDir)$(AssemblyName).exe')">
+    <Copy SourceFiles="$(PublishDir)$(AssemblyName).exe" DestinationFiles="$(PublishDir)cmux.exe" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

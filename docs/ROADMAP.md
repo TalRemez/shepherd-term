@@ -6,4 +6,4 @@ Planned work that has been agreed on but not built yet. Newest ideas at the bott
 
 Nothing planned right now.
 
-Done: **updates without a reply** (`cmux notify --update`, OSC `[update] …`; optional reply box, no follow-ups) and **message an agent at any time** (cards usable for their whole lifetime, up to 30 days; the "Message an agent" card). See the README sections *Updates* and *Message an agent*.
+Done: **updates without a reply** (`sterm notify --update`, OSC `[update] …`; optional reply box, no follow-ups) and **message an agent at any time** (cards usable for their whole lifetime, up to 30 days; the "Message an agent" card). See the README sections *Updates* and *Message an agent*.
