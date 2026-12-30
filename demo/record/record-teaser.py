@@ -1412,7 +1412,7 @@ def record(args, frames_dir: Path) -> list[Segment]:
         sterm.run("palette", "run", "Agent dashboard", check=False)
         sterm.run("palette", "run", "Toggle Sidebar", check=False)
         answerer.paused.clear()
-        segs.append(Segment("card", card="teams", duration=6.0))
+        # (Teams card chapter left out while Teams is experimental.)
 
         # 7. Command blocks: commands really run at a prompt with OSC 133 marks; wait for each to finish.
         ws2 = sterm.run("workspace", "create", "--name", DEMO_WORKSPACE_2, "--preset", DEMO_WORKSPACE_2)
