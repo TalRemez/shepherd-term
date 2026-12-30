@@ -310,24 +310,65 @@ public static class PaneActivityHub
         if (needsAttention <= previous || _mainWindow == null || _mainWindow.IsActive)
             return;
         var s = SettingsService.Current;
-        if (!s.AgentStatusEnabled || !s.AgentStatusFlashTaskbar)
+        if (!s.AgentStatusEnabled)
             return;
         var hwnd = new WindowInteropHelper(_mainWindow).Handle;
         if (hwnd == IntPtr.Zero)
             return;
-        // Flash a few times; Windows then leaves the button highlighted until cmux is activated.
-        var info = new FlashWInfo
+
+        if (s.AgentStatusPopWindow)
+            PopWithoutFocus(hwnd);
+
+        if (s.AgentStatusFlashTaskbar)
         {
-            cbSize = (uint)Marshal.SizeOf<FlashWInfo>(),
-            hwnd = hwnd,
-            dwFlags = FlashwTray,
-            uCount = 3,
-            dwTimeout = 0,
-        };
-        FlashWindowEx(ref info);
+            // Flash the taskbar button and caption until the user switches to cmux, not just a few
+            // blinks that are easy to miss.
+            var info = new FlashWInfo
+            {
+                cbSize = (uint)Marshal.SizeOf<FlashWInfo>(),
+                hwnd = hwnd,
+                dwFlags = FlashwAll | FlashwTimerNoFg,
+                uCount = 0,
+                dwTimeout = 0,
+            };
+            FlashWindowEx(ref info);
+        }
     }
 
-    private const uint FlashwTray = 0x2;
+    /// <summary>
+    /// Restores cmux if minimized and raises it above other windows without activating it, so text
+    /// the user is typing elsewhere doesn't land in cmux. Windows doesn't let a background app take
+    /// focus anyway; this only makes the window visible.
+    /// </summary>
+    private static void PopWithoutFocus(IntPtr hwnd)
+    {
+        if (IsIconic(hwnd))
+            ShowWindow(hwnd, SwShowNoActivate);
+        // Briefly topmost, then back to normal z-order: ends up above other windows, unfocused.
+        SetWindowPos(hwnd, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+        SetWindowPos(hwnd, HwndNoTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+    }
+
+    private const uint FlashwAll = 0x3;
+    private const uint FlashwTimerNoFg = 0xC;
+    private const int SwShowNoActivate = 4;
+    private static readonly IntPtr HwndTopmost = new(-1);
+    private static readonly IntPtr HwndNoTopmost = new(-2);
+    private const uint SwpNoSize = 0x1;
+    private const uint SwpNoMove = 0x2;
+    private const uint SwpNoActivate = 0x10;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct FlashWInfo

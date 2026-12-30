@@ -527,6 +527,7 @@ public class AgentStatusSettingsTests
         s.AgentStatusPulse.Should().BeTrue();
         s.AgentStatusFlashWorkspaces.Should().BeTrue();
         s.AgentStatusFlashTaskbar.Should().BeTrue();
+        s.AgentStatusPopWindow.Should().BeTrue();
         s.AgentStatusBellMeansAttention.Should().BeTrue();
         s.AgentStatusTabDots.Should().BeTrue();
         s.AgentStatusBarCounts.Should().BeTrue();
@@ -548,6 +549,7 @@ public class AgentStatusSettingsTests
         s.AgentStatusPulse.Should().BeTrue();
         s.AgentStatusFlashWorkspaces.Should().BeTrue();
         s.AgentStatusFlashTaskbar.Should().BeTrue();
+        s.AgentStatusPopWindow.Should().BeTrue();
         s.AgentStatusBellMeansAttention.Should().BeTrue();
         s.AgentStatusTabDots.Should().BeTrue();
         s.AgentStatusBarCounts.Should().BeTrue();

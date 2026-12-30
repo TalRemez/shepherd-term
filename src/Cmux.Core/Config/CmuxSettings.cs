@@ -62,6 +62,8 @@ public class CmuxSettings
     public bool AgentStatusFlashWorkspaces { get; set; } = true;
     /// <summary>Flash the taskbar button when a pane starts needing you while cmux isn't focused.</summary>
     public bool AgentStatusFlashTaskbar { get; set; } = true;
+    /// <summary>Restore cmux if minimized and show it on top (without taking keyboard focus) when a pane starts needing you.</summary>
+    public bool AgentStatusPopWindow { get; set; } = true;
     /// <summary>BEL from a pane that isn't focused means it needs you.</summary>
     public bool AgentStatusBellMeansAttention { get; set; } = true;
     /// <summary>Status dot on each tab.</summary>

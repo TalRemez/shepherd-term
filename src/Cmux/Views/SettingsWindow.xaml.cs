@@ -1073,6 +1073,7 @@ public partial class SettingsWindow : Window
         AgentStatusPulseCheck.IsChecked = s.AgentStatusPulse;
         AgentStatusFlashWorkspacesCheck.IsChecked = s.AgentStatusFlashWorkspaces;
         AgentStatusFlashTaskbarCheck.IsChecked = s.AgentStatusFlashTaskbar;
+        AgentStatusPopWindowCheck.IsChecked = s.AgentStatusPopWindow;
         AgentStatusBellCheck.IsChecked = s.AgentStatusBellMeansAttention;
         AgentStatusTabDotsCheck.IsChecked = s.AgentStatusTabDots;
         AgentStatusBarCountsCheck.IsChecked = s.AgentStatusBarCounts;
@@ -1093,6 +1094,7 @@ public partial class SettingsWindow : Window
         s.AgentStatusPulse = AgentStatusPulseCheck.IsChecked == true;
         s.AgentStatusFlashWorkspaces = AgentStatusFlashWorkspacesCheck.IsChecked == true;
         s.AgentStatusFlashTaskbar = AgentStatusFlashTaskbarCheck.IsChecked == true;
+        s.AgentStatusPopWindow = AgentStatusPopWindowCheck.IsChecked == true;
         s.AgentStatusBellMeansAttention = AgentStatusBellCheck.IsChecked == true;
         s.AgentStatusTabDots = AgentStatusTabDotsCheck.IsChecked == true;
         s.AgentStatusBarCounts = AgentStatusBarCountsCheck.IsChecked == true;

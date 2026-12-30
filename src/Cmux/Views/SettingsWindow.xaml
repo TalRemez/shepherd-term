@@ -1522,7 +1522,16 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Taskbar" Style="{StaticResource SectionLabel}" />
                                     <CheckBox x:Name="AgentStatusFlashTaskbarCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Flash the taskbar button when a pane needs me and cmux isn't focused" />
+                                              Content="Flash the taskbar button until I switch to cmux when a pane needs me" />
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Pop up" Style="{StaticResource SectionLabel}" />
+                                    <CheckBox x:Name="AgentStatusPopWindowCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
+                                              Content="Restore cmux and show it on top when a pane needs me (doesn't take keyboard focus)" />
                                 </Grid>
                                 <Grid Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
