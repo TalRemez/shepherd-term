@@ -161,7 +161,7 @@ Toolchain: .NET 10 SDK, C# 14 (`LangVersion 14`), nullable enabled, implicit usi
 - Remotes: `origin` = `TalRemez/cmux_windows` (this fork), `upstream` = `mkurman/cmux-windows`.
 - Branches: `main` is the current version; work goes on a feature branch off `main`. `upstream-main` mirrors `upstream/main` (never commit to it). `fixes` is a legacy alias of `main` and may be deleted.
 - Commit messages: imperative summary line, body explaining why. End with the co-author trailer your harness specifies.
-- **Parallel agents:** give each agent its own `git worktree` (`git worktree add ../cmux-wt-<name> -b swarm-<name> main`) and a disjoint set of files it owns. Parallel `dotnet build`s in one folder fight over `obj/`. Merge branches into `main` one at a time and run the full gate after each merge. Cross-agent API changes go through the coordinator.
+- **Parallel agents:** give each agent its own `git worktree` (`git worktree add ../cmux-wt-<name> -b swarm-<name> main`) and a disjoint set of files it owns. Parallel `dotnet build`s in one folder fight over `obj/`. Merge branches into `main` one at a time and run the full gate after each merge. **While several agents run in parallel, each agent runs only the tests around what it touched** (`dotnet test … --filter "FullyQualifiedName~<Area>"`, once) plus one warning-free `dotnet build Cmux.sln` at the end, and lists its filters in its report; the coordinator runs the full suites when merging. Parallel full-suite runs saturate the machine. Cross-agent API changes go through the coordinator.
 
 ## 9. Debugging recipes
 
