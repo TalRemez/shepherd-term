@@ -1,0 +1,140 @@
+name: Avalonia port
+
+# The cross-platform (Avalonia) app on Windows, macOS and Linux. Runs only for the avalonia-port
+# branch; ci.yml (main) is unchanged.
+on:
+  push:
+    branches: [avalonia-port]
+  workflow_dispatch:
+
+concurrency:
+  group: avalonia-port-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+      # Warnings are errors (Directory.Build.props). The whole solution: WPF app + Avalonia app.
+      - name: Build
+        run: dotnet build ShepherdTerm.sln -c Release
+      - name: Test (Core, daemon, CLI)
+        run: dotnet test tests/ShepherdTerm.Tests -c Release --no-build --filter "Category!=Live&Status!=KnownBug" --logger "trx;LogFileName=tests.trx" --results-directory TestResults
+      - name: Test (WPF UI)
+        run: dotnet test tests/ShepherdTerm.UiTests -c Release --no-build --logger "trx;LogFileName=uitests.trx" --results-directory TestResults
+      - name: Test (renderer)
+        run: dotnet test tests/ShepherdTerm.Rendering.Tests -c Release --no-build --logger "trx;LogFileName=rendering.trx" --results-directory TestResults
+      - name: Test (Avalonia UI, headless)
+        run: dotnet test tests/ShepherdTerm.Avalonia.Tests -c Release --no-build --logger "trx;LogFileName=avalonia.trx" --results-directory TestResults
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-test-results
+          path: TestResults/*.trx
+          if-no-files-found: warn
+
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            rid: osx-arm64
+          - os: ubuntu-latest
+            rid: linux-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - name: Linux GUI prerequisites
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb libice6 libsm6 libfontconfig1 fonts-dejavu-core
+
+      # The WPF app and its tests are Windows-only; everything else builds here.
+      - name: Build
+        run: |
+          dotnet build src/ShepherdTerm.Avalonia -c Release
+          dotnet build tests/ShepherdTerm.Tests -c Release
+          dotnet build tests/ShepherdTerm.Rendering.Tests -c Release
+          dotnet build tests/ShepherdTerm.Avalonia.Tests -c Release
+
+      # OS=Windows tests (ConPTY, PowerShell parser, WMI, named-pipe ACLs…) can't run here.
+      - name: Test (Core, daemon, CLI incl. the Unix pseudo-terminal)
+        run: dotnet test tests/ShepherdTerm.Tests -c Release --no-build --filter "Category!=Live&Status!=KnownBug&OS!=Windows" --logger "trx;LogFileName=tests.trx" --results-directory TestResults
+      - name: Test (renderer)
+        run: dotnet test tests/ShepherdTerm.Rendering.Tests -c Release --no-build --logger "trx;LogFileName=rendering.trx" --results-directory TestResults
+      - name: Test (Avalonia UI, headless)
+        run: dotnet test tests/ShepherdTerm.Avalonia.Tests -c Release --no-build --logger "trx;LogFileName=avalonia.trx" --results-directory TestResults
+
+      # Real GUI smoke: the app (separate instance, temp home) opens a window, starts its daemon and a
+      # shell, then saves a screenshot of its own window and exits. Then the GPU perf harness.
+      - name: GUI smoke + perf (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          APP=src/ShepherdTerm.Avalonia/bin/Release/net10.0/ShepherdTermX
+          mkdir -p "$RUNNER_TEMP/out"
+          # No GNU timeout on macOS runners: kill the app if it hangs.
+          run_for() { local secs=$1; shift; "$@" & local pid=$!; ( sleep "$secs"; kill "$pid" 2>/dev/null ) & local watchdog=$!; wait "$pid" || echo "exit code $?"; kill "$watchdog" 2>/dev/null || true; }
+          run_for 90 "$APP" --instance ci --home "$RUNNER_TEMP/sterm-home" --screenshot "$RUNNER_TEMP/out/shell.png" --screenshot-after 12000
+          run_for 300 "$APP" --instance ciperf --home "$RUNNER_TEMP/sterm-perf-home" --perf render,scroll,drag,echo,contention,screenshot,memory --perf-out "$RUNNER_TEMP/out/perf.txt"
+          cp "${TMPDIR:-/tmp}/sterm-perf/avalonia-screenshot.png" "$RUNNER_TEMP/out/perf-screenshot.png" 2>/dev/null || true
+          cat "$RUNNER_TEMP/out/perf.txt" || true
+          pkill -f "sterm-daemon.*--instance ci" || true
+      - name: GUI smoke + perf (Linux, Xvfb)
+        if: runner.os == 'Linux'
+        run: |
+          APP=src/ShepherdTerm.Avalonia/bin/Release/net10.0/ShepherdTermX
+          mkdir -p "$RUNNER_TEMP/out"
+          timeout 90 xvfb-run -a "$APP" --instance ci --home "$RUNNER_TEMP/sterm-home" --screenshot "$RUNNER_TEMP/out/shell.png" --screenshot-after 12000 || echo "app exit code $?"
+          timeout 300 xvfb-run -a "$APP" --instance ciperf --home "$RUNNER_TEMP/sterm-perf-home" --perf render,scroll,drag,echo,contention,screenshot,memory --perf-out "$RUNNER_TEMP/out/perf.txt" || echo "perf exit code $?"
+          cp "${TMPDIR:-/tmp}/sterm-perf/avalonia-screenshot.png" "$RUNNER_TEMP/out/perf-screenshot.png" 2>/dev/null || true
+          cat "$RUNNER_TEMP/out/perf.txt" || true
+          pkill -f "sterm-daemon.*--instance ci" || true
+      - name: Daemon log
+        if: always()
+        run: tail -n 60 "$RUNNER_TEMP/sterm-home/daemon-debug.log" 2>/dev/null || true
+
+      - name: Package Shepherd Term.app (unsigned)
+        if: runner.os == 'macOS'
+        run: bash scripts/package-macos.sh ${{ matrix.rid }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.rid }}-results
+          path: |
+            TestResults/*.trx
+            ${{ runner.temp }}/out/*
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: ShepherdTerm-${{ matrix.rid }}-app
+          path: dist/macos-${{ matrix.rid }}/*.zip
+          if-no-files-found: warn

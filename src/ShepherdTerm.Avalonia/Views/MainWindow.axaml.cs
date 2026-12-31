@@ -60,6 +60,8 @@ public partial class MainWindow : Window
             ViewModel.StartPipeServer();
             StartupLog.Mark("window opened");
             FeaturesOnOpened();
+            DispatcherTimer.RunOnce(StartupLog.Flush, TimeSpan.FromSeconds(15));
+            DispatcherTimer.RunOnce(() => StartupLog.MarkMemory("after 20 s"), TimeSpan.FromSeconds(20));
         };
         Closing += OnClosing;
         InitializeFeatures();

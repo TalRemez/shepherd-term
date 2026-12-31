@@ -21,6 +21,23 @@ public static class StartupLog
             Lines.Add($"{SinceStartMs,8:F0} ms  {what}");
     }
 
+    /// <summary>Appends a memory breakdown line (diagnostics for footprint regressions).</summary>
+    public static void MarkMemory(string when)
+    {
+        using var p = Process.GetCurrentProcess();
+        var gc = GC.GetGCMemoryInfo();
+        var line = $"memory {when}: working set {p.WorkingSet64 / 1048576} MB, private {p.PrivateMemorySize64 / 1048576} MB, " +
+                   $"managed heap {GC.GetTotalMemory(false) / 1048576} MB, GC committed {gc.TotalCommittedBytes / 1048576} MB, " +
+                   $"assemblies {AppDomain.CurrentDomain.GetAssemblies().Length}, threads {p.Threads.Count}";
+        try
+        {
+            var path = ShepherdPaths.Combine("logs", "startup-avalonia.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.AppendAllLines(path, [$"{SinceStartMs,8:F0} ms  {line}"]);
+        }
+        catch { }
+    }
+
     /// <summary>Writes the collected marks once (after the first prompt or a timeout).</summary>
     public static void Flush()
     {
