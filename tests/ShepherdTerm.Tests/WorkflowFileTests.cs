@@ -125,6 +125,82 @@ public class WorkflowFileTests
     }
 
     [Fact]
+    public void AvaloniaReleaseAssets_BuildsMacAndLinuxAssets_WithoutPublishing()
+    {
+        var wf = Read(".github/workflows/avalonia-release-macos.yml");
+        ShouldBeSaneYaml(wf, "name", "on", "concurrency", "permissions", "jobs");
+        ActionsShouldBePinned(wf);
+
+        wf.Should().MatchRegex(@"push:\s*\n\s+branches: \[avalonia-port-2\]");
+        wf.Should().Contain("workflow_dispatch:");
+        wf.Should().MatchRegex(@"permissions:\s*\n\s+contents: read").And.NotContain("contents: write");
+        wf.Should().Contain("rid: [osx-arm64, osx-x64]").And.Contain("runs-on: macos-latest");
+        wf.Should().Contain("bash scripts/package-macos.sh \"$RID\" \"$VERSION\"");
+        wf.Should().Contain("bash scripts/sign-macos.sh \"$RID\" \"$VERSION\"");
+        wf.Should().Contain("bash scripts/package-linux.sh linux-x64 \"$VERSION\"");
+        wf.Should().Contain("hdiutil attach -nobrowse").And.Contain("hdiutil detach").And.Contain("Contents/MacOS/ShepherdTermX");
+        // Inputs and secrets only through env, the signing step guarded by an env check.
+        wf.Should().Contain("INPUT_VERSION: ${{ inputs.version }}");
+        foreach (var secret in new[] { "MACOS_CERT_P12_BASE64", "MACOS_CERT_PASSWORD", "MACOS_SIGN_IDENTITY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER_ID", "APPLE_API_KEY_P8_BASE64" })
+            wf.Should().Contain($"{secret}: ${{{{ secrets.{secret} }}}}");
+        wf.Should().Contain("if [ -z \"$MACOS_CERT_P12_BASE64\" ]; then");
+        wf.Should().NotMatchRegex(@"run:.*secrets\.", "secrets never appear in a command line");
+        // Collects the assets, never creates tags or releases.
+        wf.Should().Contain("name: release-assets").And.Contain("actions/download-artifact@").And.Contain("merge-multiple: true");
+        var commands = string.Join("\n", wf.Replace("\r\n", "\n").Split('\n').Where(l => !l.TrimStart().StartsWith('#')));
+        commands.Should().NotContain("gh release").And.NotContain("git tag").And.NotContain("git push");
+        wf.Should().Contain("#   gh release upload");
+
+        foreach (var script in new[] { "scripts/package-macos.sh", "scripts/macos-archive-lib.sh", "scripts/sign-macos.sh", "scripts/macos-entitlements.plist", "scripts/package-linux.sh" })
+            File.Exists(Path.Combine(Root, Native(script))).Should().BeTrue(script);
+    }
+
+    [Fact]
+    public void PackagingScripts_WriteTheAssetNamesTheUpdaterLooksFor()
+    {
+        var lib = Read("scripts/macos-archive-lib.sh");
+        lib.Should().Contain("printf 'ShepherdTerm-%s-%s' \"$1\" \"$2\"");
+        lib.Should().Contain("\"$base.zip\"").And.Contain("/$base.dmg\"").And.Contain("shasum -a 256");
+        lib.Should().Contain("hdiutil create -volname \"Shepherd Term\"").And.Contain("ln -s /Applications");
+        Read("scripts/package-macos.sh").Should().Contain("macos_make_dmg").And.Contain("macos_write_checksums").And.Contain("--self-contained true");
+        var linux = Read("scripts/package-linux.sh");
+        linux.Should().Contain("NAME=\"ShepherdTerm-$VERSION-$RID\"").And.Contain("$NAME.tar.gz.sha256").And.Contain("--self-contained true");
+        linux.Should().Contain("shepherd-term.desktop").And.Contain("shepherd-term.png");
+
+        var sign = Read("scripts/sign-macos.sh");
+        sign.Should().Contain("--options runtime --timestamp").And.Contain("xcrun notarytool submit").And.Contain("xcrun stapler staple");
+        sign.Should().Contain("exit 0", "without secrets the unsigned build carries on");
+        var entitlements = Read("scripts/macos-entitlements.plist");
+        entitlements.Should().Contain("com.apple.security.cs.allow-jit")
+            .And.Contain("com.apple.security.cs.allow-unsigned-executable-memory")
+            .And.Contain("com.apple.security.cs.disable-library-validation");
+
+        var version = SemVersion.Parse("2.0.0")!;
+        foreach (var (rid, ext) in new[] { ("osx-arm64", ".dmg"), ("osx-x64", ".zip"), ("linux-x64", ".tar.gz") })
+        {
+            var name = UpdatePlatform.AssetName(version, rid, ext);
+            var release = ReleaseInfo.Parse($$"""
+                { "tag_name": "v2.0.0", "html_url": "https://github.com/TalRemez/shepherd-term/releases/tag/v2.0.0",
+                  "assets": [ { "name": "{{name}}", "browser_download_url": "https://github.com/a/b/{{name}}" },
+                              { "name": "{{name}}.sha256", "browser_download_url": "https://github.com/a/b/{{name}}.sha256" } ] }
+                """)!;
+            release.ChecksumFor(release.AssetFor(rid, ext)).Should().NotBeNull(name);
+            release.ZipAsset.Should().BeNull("only the Windows zip is installed in-app");
+        }
+    }
+
+    [Fact]
+    public void OnlyReleaseYml_MayWriteRepositoryContents()
+    {
+        foreach (var file in Directory.GetFiles(Path.Combine(Root, ".github", "workflows"), "*.yml"))
+        {
+            if (Path.GetFileName(file) == "release.yml")
+                continue;
+            File.ReadAllText(file).Should().NotContain("contents: write", Path.GetFileName(file));
+        }
+    }
+
+    [Fact]
     public void Version_IsDefinedOnceForAllProjects()
     {
         Read("Directory.Build.props").Should().MatchRegex(@"<Version>\d+\.\d+\.\d+</Version>");

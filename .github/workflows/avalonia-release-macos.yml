@@ -1,0 +1,195 @@
+name: Avalonia release assets (macOS, Linux)
+
+# Builds the per-platform release assets of the Avalonia app (ShepherdTerm-<version>-<rid>.dmg/.zip
+# for osx-arm64 and osx-x64, .tar.gz for linux-x64, each with a .sha256) and collects them into one
+# "release-assets" artifact. It never creates tags or releases; release.yml (Windows) is unchanged.
+# Signing/notarisation run only when the signing secrets exist (docs/macos-signing.md).
+on:
+  push:
+    branches: [avalonia-port-2]
+    paths:
+      - 'src/**'
+      - 'Directory.Build.props'
+      - 'assets/brand/**'
+      - 'scripts/package-macos.sh'
+      - 'scripts/macos-archive-lib.sh'
+      - 'scripts/sign-macos.sh'
+      - 'scripts/macos-entitlements.plist'
+      - 'scripts/package-linux.sh'
+      - '.github/workflows/avalonia-release-macos.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version for the asset names (X.Y.Z); empty = Directory.Build.props'
+        required: false
+        default: ''
+
+concurrency:
+  group: avalonia-release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          V="${INPUT_VERSION:-$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -1)}"
+          if ! printf '%s' "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error title=version::not a version: $V"; exit 1
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+  # Both architectures build on the Apple silicon runner: osx-x64 is cross-published (the Intel
+  # macos-13 image is retired). Its smoke test checks the dmg layout and that the executable is
+  # x86_64; it does not launch it.
+  macos:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [osx-arm64, osx-x64]
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Package (unsigned .app, zip, dmg, sha256)
+        run: bash scripts/package-macos.sh "$RID" "$VERSION"
+
+      # Secrets reach the script only through this step's env; without them it is skipped.
+      - name: Sign and notarise (only with the signing secrets)
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+        run: |
+          if [ -z "$MACOS_CERT_P12_BASE64" ]; then
+            echo "::notice title=macOS signing::no signing secrets: the $RID assets stay unsigned"
+            exit 0
+          fi
+          bash scripts/sign-macos.sh "$RID" "$VERSION"
+
+      - name: Smoke (dmg mounts and holds the app; checksums match)
+        run: |
+          OUT="dist/macos-$RID"
+          DMG="$OUT/ShepherdTerm-$VERSION-$RID.dmg"
+          MNT="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG"
+          trap 'hdiutil detach "$MNT" -force >/dev/null 2>&1 || true' EXIT
+          BIN="$MNT/Shepherd Term.app/Contents/MacOS/ShepherdTermX"
+          test -x "$BIN"
+          test -x "$MNT/Shepherd Term.app/Contents/MacOS/sterm-daemon"
+          test -x "$MNT/Shepherd Term.app/Contents/MacOS/sterm"
+          test -L "$MNT/Applications"
+          if [ "$RID" = "osx-arm64" ]; then ARCH=arm64; else ARCH=x86_64; fi
+          file "$BIN" | grep -q "$ARCH"
+          codesign -dv "$MNT/Shepherd Term.app" 2>&1 | head -5 || echo "(unsigned)"
+          hdiutil detach "$MNT"
+          trap - EXIT
+          (cd "$OUT" && shasum -a 256 -c "ShepherdTerm-$VERSION-$RID.dmg.sha256" "ShepherdTerm-$VERSION-$RID.zip.sha256")
+          echo "::notice title=$RID::dmg $(du -h "$DMG" | cut -f1), zip $(du -h "$OUT/ShepherdTerm-$VERSION-$RID.zip" | cut -f1)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-${{ matrix.rid }}
+          path: |
+            dist/macos-${{ matrix.rid }}/ShepherdTerm-*.dmg
+            dist/macos-${{ matrix.rid }}/ShepherdTerm-*.zip
+            dist/macos-${{ matrix.rid }}/ShepherdTerm-*.sha256
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.NUGET_PACKAGES }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - name: Package (tarball, sha256)
+        run: bash scripts/package-linux.sh linux-x64 "$VERSION"
+      - name: Smoke (tarball layout, executables, checksum)
+        run: |
+          OUT=dist/linux-linux-x64-package
+          NAME="ShepherdTerm-$VERSION-linux-x64"
+          (cd "$OUT" && sha256sum -c "$NAME.tar.gz.sha256")
+          X="$(mktemp -d)"
+          tar -xzf "$OUT/$NAME.tar.gz" -C "$X"
+          for f in ShepherdTermX sterm-daemon sterm; do test -x "$X/$NAME/$f"; done
+          test -f "$X/$NAME/shepherd-term.desktop"
+          test -f "$X/$NAME/shepherd-term.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-linux-x64
+          path: |
+            dist/linux-linux-x64-package/ShepherdTerm-*.tar.gz
+            dist/linux-linux-x64-package/ShepherdTerm-*.sha256
+          if-no-files-found: error
+
+  # Collects every asset into one artifact. Publishing stays a manual maintainer step; once a
+  # release exists for the tag (release.yml creates it with the Windows zip), they would run:
+  #   gh release upload "v<version>" release-assets/ShepherdTerm-<version>-osx-* release-assets/ShepherdTerm-<version>-linux-* --clobber
+  release-assets:
+    needs: [version, macos, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: assets-*
+          merge-multiple: true
+          path: release-assets
+      - name: Verify the asset contract
+        run: |
+          cd release-assets
+          for f in osx-arm64.dmg osx-arm64.zip osx-x64.dmg osx-x64.zip linux-x64.tar.gz; do
+            test -f "ShepherdTerm-$VERSION-$f"
+            test -f "ShepherdTerm-$VERSION-$f.sha256"
+          done
+          sha256sum -c ./*.sha256
+          ls -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets/*
+          if-no-files-found: error
