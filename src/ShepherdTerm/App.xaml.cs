@@ -3,6 +3,7 @@ using System.Windows;
 using ShepherdTerm.Core.Config;
 using ShepherdTerm.Core.IPC;
 using ShepherdTerm.Core.Services;
+using ShepherdTerm.Core.Services.Agent;
 using ShepherdTerm.Services;
 
 namespace ShepherdTerm;
@@ -21,7 +22,8 @@ public partial class App : Application
     public static SnippetService SnippetService { get; } = new();
     public static CommandLogService CommandLogService { get; } = new();
     public static AgentConversationStoreService AgentConversationStore { get; } = new();
-    public static AgentRuntimeService AgentRuntime { get; } = new();
+    public static AgentRuntimeService AgentRuntime { get; } =
+        new(AgentConversationStore, () => PipeServer?.OnCommand is { } handler ? new AgentPipeCommandHandler(handler) : null);
     /// <summary>This process's instance (<c>--instance</c>/<c>--home</c> or STERM_INSTANCE/STERM_HOME; default: pipes "sterm"/"sterm-daemon", %LOCALAPPDATA%\ShepherdTerm).</summary>
     public static ShepherdInstance Instance { get; } = ShepherdInstance.Current;
     public static DaemonClient DaemonClient { get; } = new(Instance.DaemonPipeName);

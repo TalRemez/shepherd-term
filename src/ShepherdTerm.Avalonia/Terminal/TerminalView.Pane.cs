@@ -51,6 +51,59 @@ public sealed partial class TerminalView
         }
     }
 
+    private Func<string, bool>? _commandIntercept;
+
+    /// <summary>
+    /// Offered each typed line when Enter is pressed, before the Enter reaches the shell (the agent's
+    /// <c>/agent …</c> handler). A handler that returns true takes the line: the Enter is swallowed and
+    /// Ctrl+C cancels the line the shell already echoed (as the WPF control does).
+    /// </summary>
+    public event Func<string, bool>? CommandInterceptRequested
+    {
+        add
+        {
+            if (_commandIntercept == null && value != null)
+                AddHandler(KeyDownEvent, OnInterceptKeyDown, global::Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            _commandIntercept += value;
+        }
+        remove => _commandIntercept -= value;
+    }
+
+    // Tunnel phase on the view itself: runs before OnKeyDown, which would send the Enter.
+    private void OnInterceptKeyDown(object? sender, global::Avalonia.Input.KeyEventArgs e)
+    {
+        if (e.Key == global::Avalonia.Input.Key.Enter && e.KeyModifiers == global::Avalonia.Input.KeyModifiers.None && TryInterceptTypedCommand())
+            e.Handled = true;
+    }
+
+    /// <summary>Offers the typed line to <see cref="CommandInterceptRequested"/>; true when a handler took it.</summary>
+    internal bool TryInterceptTypedCommand()
+    {
+        var handlers = _commandIntercept;
+        var command = _inputLine.ToString().Trim();
+        if (handlers == null || _session == null || command.Length == 0)
+            return false;
+        foreach (var handler in handlers.GetInvocationList().Cast<Func<string, bool>>())
+        {
+            bool taken;
+            try { taken = handler(command); }
+            catch (Exception ex)
+            {
+                // A failing handler must never break typing.
+                System.Diagnostics.Debug.WriteLine($"[TerminalView] command intercept failed: {ex.Message}");
+                continue;
+            }
+            if (!taken)
+                continue;
+            _inputLine.Clear();
+            // The line was already sent to the shell character by character: cancel it, so a later
+            // newline (the agent's reply) can't run the handler command.
+            _session.Write("\x03");
+            return true;
+        }
+        return false;
+    }
+
     private void SubmitBufferedCommand()
     {
         var command = _inputLine.ToString().Trim();

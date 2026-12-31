@@ -33,9 +33,9 @@ public sealed class SettingsWindowOptions
 /// <summary>
 /// Settings (port of the WPF SettingsWindow): every value is read from and written to
 /// <see cref="SettingsService.Current"/> with the WPF window's keys, defaults, clamps and validation.
-/// Only the keys shown here are written, so keys this window doesn't show (agent chat, Teams) keep
+/// Only the keys shown here are written, so keys this window doesn't show (Teams) keep
 /// their values. <c>ShowDialog&lt;bool&gt;</c> returns true after a successful Save.
-/// Not ported: the agent chat (OpenAI/Anthropic/MCP) settings and the experimental Teams card.
+/// Not ported: the experimental Teams card.
 /// </summary>
 public sealed partial class SettingsWindow : Window
 {
@@ -102,6 +102,7 @@ public sealed partial class SettingsWindow : Window
         BuildBehaviorSection();
         BuildKeyboardSection();
         BuildAgentSection();
+        BuildAgentChatSection();
         BuildNotificationsSection();
         BuildHighlightingSection();
         BuildAboutSection();
@@ -480,6 +481,7 @@ public sealed partial class SettingsWindow : Window
         TranscriptRetentionDaysBox.Text = Math.Clamp(s.TranscriptRetentionDays, 0, 3650).ToString();
 
         LoadAgentDashboardSettings(s);
+        LoadAgentChatSettings(s);
         LoadQuickKeySettings(s);
         LoadBlockSettings(s);
         LoadAgentStatusSettings(s);
@@ -512,6 +514,11 @@ public sealed partial class SettingsWindow : Window
             ShowSection("Agent");
             return quickKeyError;
         }
+        if (!TryReadAgentChatSettings(out var agentChat, out var agentChatError))
+        {
+            ShowSection("Agent");
+            return agentChatError;
+        }
 
         var s = SettingsService.Current;
         var font = FontFamilyBox.Text?.Trim();
@@ -540,6 +547,7 @@ public sealed partial class SettingsWindow : Window
         s.DefaultLayoutPreset = DefaultPresetCombo.SelectedItem is string preset && preset != NoDefaultPreset ? preset : "";
         SaveResumeSettings(s);
         SaveAgentDashboardSettings(s);
+        SaveAgentChatSettings(s, agentChat);
         ApplyQuickKeySettings(s, quickKeys);
         SaveBlockSettings(s);
         SaveUpdateSettings(s);

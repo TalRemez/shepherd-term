@@ -8,13 +8,37 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using ShepherdTerm.Core.Config;
 using ShepherdTerm.Core.Models;
-using ShepherdTerm.Core.Services;
+using ShepherdTerm.Core.Platform;
 
-namespace ShepherdTerm.Services;
+namespace ShepherdTerm.Core.Services.Agent;
 
-public sealed class AgentRuntimeService : IDisposable
+/// <summary>
+/// The agent chat runtime (OpenAI / Anthropic streaming conversations, tool catalog incl. the sterm
+/// pipe tools, shell command and custom tools, Exa search, MCP stdio servers, steering, compaction,
+/// threads). UI-agnostic: the app supplies the conversation store and its CLI pipe handler (the
+/// sterm_* tools run the same commands as <c>sterm …</c>); <see cref="RuntimeUpdated"/> fires on worker
+/// threads. API keys come from <see cref="SecretStoreService"/> and are never logged.
+/// </summary>
+public sealed class AgentRuntimeService : IAgentChatRuntime, IDisposable
 {
-    private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromMinutes(3) };
+    private readonly HttpClient _httpClient;
+    private readonly AgentConversationStoreService _store;
+    private readonly Func<AgentPipeCommandHandler?> _pipeHandler;
+
+    /// <param name="store">Threads and messages.</param>
+    /// <param name="pipeHandler">The app's pipe command handler (null = not available yet).</param>
+    /// <param name="httpHandler">HTTP handler for the provider/Exa calls (tests pass a fake one).</param>
+    public AgentRuntimeService(
+        AgentConversationStoreService store,
+        Func<AgentPipeCommandHandler?> pipeHandler,
+        HttpMessageHandler? httpHandler = null)
+    {
+        _store = store;
+        _pipeHandler = pipeHandler;
+        _httpClient = httpHandler == null ? new HttpClient() : new HttpClient(httpHandler);
+        _httpClient.Timeout = TimeSpan.FromMinutes(3);
+    }
+
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _activeRuns = [];
     private readonly ConcurrentDictionary<string, string> _activeThreadByPane = [];
     private readonly ConcurrentDictionary<string, ConcurrentQueue<string>> _steeringPromptsByRunKey = [];
@@ -97,7 +121,7 @@ public sealed class AgentRuntimeService : IDisposable
             && !string.IsNullOrWhiteSpace(activeRunThreadId)
             && string.Equals(activeRunThreadId, threadId, StringComparison.Ordinal);
 
-        App.AgentConversationStore.AppendMessage(new AgentConversationMessage
+        _store.AppendMessage(new AgentConversationMessage
         {
             ThreadId = threadId,
             Role = "user",
@@ -197,7 +221,7 @@ public sealed class AgentRuntimeService : IDisposable
                 if (string.IsNullOrWhiteSpace(finalText))
                     finalText = "No text response received.";
 
-                var assistantMessage = App.AgentConversationStore.AppendMessage(new AgentConversationMessage
+                var assistantMessage = _store.AppendMessage(new AgentConversationMessage
                 {
                     ThreadId = threadId,
                     Role = "assistant",
@@ -1227,10 +1251,10 @@ Describe:
         return sb.ToString().Trim();
     }
 
-    private static async Task<string> ExecutePipeCommandAsync(string command, Dictionary<string, string> args, CancellationToken ct)
+    private async Task<string> ExecutePipeCommandAsync(string command, Dictionary<string, string> args, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var handler = App.PipeServer?.OnCommand;
+        var handler = _pipeHandler();
         if (handler == null)
             return JsonSerializer.Serialize(new { error = "Shepherd Term command handler unavailable" });
 
@@ -1411,19 +1435,8 @@ Available tools:
         }
     }
 
-    private static string GetShellCommentPrefix()
-    {
-        var shell = (SettingsService.Current.DefaultShell ?? "").Trim();
-        var fileName = string.IsNullOrWhiteSpace(shell)
-            ? ""
-            : Path.GetFileName(shell).ToLowerInvariant();
-
-        return fileName switch
-        {
-            "cmd.exe" => "rem",
-            _ => "#",
-        };
-    }
+    private static string GetShellCommentPrefix() =>
+        AgentShellCommand.CommentPrefix(SettingsService.Current.DefaultShell, HostOs.Current);
 
     private static string ExtractOpenAiText(JsonElement message)
     {
@@ -1460,7 +1473,11 @@ Available tools:
         return result;
     }
 
-    private static bool TryParseHandlerCommand(string rawCommand, AgentSettings settings, out string prompt, out string handlerToken)
+    /// <summary>
+    /// A typed pane line addressed to the agent: <c>/agent fix the build</c>, an extra handler
+    /// (<see cref="GetHandlers"/>), or the agent's name (<c>assistant:</c>, <c>@assistant</c>).
+    /// </summary>
+    public static bool TryParseHandlerCommand(string rawCommand, AgentSettings settings, out string prompt, out string handlerToken)
     {
         prompt = "";
         handlerToken = settings.Handler;
@@ -1506,7 +1523,8 @@ Available tools:
         return true;
     }
 
-    private static List<string> GetHandlers(AgentSettings settings)
+    /// <summary>The handler tokens (each with a leading "/"): Handler, AgentName, AdditionalHandlers; "/agent" when none.</summary>
+    public static List<string> GetHandlers(AgentSettings settings)
     {
         var handlers = new List<string>();
 
@@ -1970,35 +1988,27 @@ Available tools:
     private static async Task<ShellCommandResult> RunShellCommandAsync(string command, string? workingDirectory, int timeoutSeconds, CancellationToken ct)
     {
         var settings = SettingsService.Current;
-        var shell = settings.DefaultShell;
-        var shellArgsPrefix = settings.DefaultShellArgs;
-
-        if (string.IsNullOrWhiteSpace(shell) || !File.Exists(shell))
-        {
-            var system32 = Environment.GetFolderPath(Environment.SpecialFolder.System);
-            shell = Path.Combine(system32, "cmd.exe");
-            shellArgsPrefix = "";
-        }
-
-        var shellName = Path.GetFileName(shell).ToLowerInvariant();
-        string args = shellName switch
-        {
-            "pwsh.exe" or "powershell.exe" => $"{shellArgsPrefix} -NoLogo -NoProfile -Command \"{EscapeForDoubleQuotes(command)}\"".Trim(),
-            "wsl.exe" => $"{shellArgsPrefix} sh -lc \"{EscapeForDoubleQuotes(command)}\"".Trim(),
-            "cmd.exe" => $"{shellArgsPrefix} /d /c \"{command}\"".Trim(),
-            _ => $"{shellArgsPrefix} -c \"{EscapeForDoubleQuotes(command)}\"".Trim(),
-        };
+        var launch = AgentShellCommand.Build(
+            command,
+            settings.DefaultShell,
+            settings.DefaultShellArgs,
+            HostOs.Current,
+            File.Exists,
+            Environment.GetEnvironmentVariable,
+            Environment.GetFolderPath(Environment.SpecialFolder.System));
 
         var psi = new ProcessStartInfo
         {
-            FileName = shell,
-            Arguments = args,
+            FileName = launch.FileName,
+            Arguments = launch.Arguments,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             RedirectStandardInput = false,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
+        foreach (var arg in launch.ArgumentList)
+            psi.ArgumentList.Add(arg);
 
         if (!string.IsNullOrWhiteSpace(workingDirectory) && Directory.Exists(workingDirectory))
             psi.WorkingDirectory = workingDirectory;
@@ -2043,12 +2053,6 @@ Available tools:
             timedOut);
     }
 
-    private static string EscapeForDoubleQuotes(string text)
-    {
-        return text.Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace("\"", "\\\"", StringComparison.Ordinal);
-    }
-
     private static string Truncate(string? text, int maxLength)
     {
         if (string.IsNullOrEmpty(text) || text.Length <= maxLength)
@@ -2065,7 +2069,7 @@ Available tools:
     {
         if (!string.IsNullOrWhiteSpace(explicitThreadId))
         {
-            var existing = App.AgentConversationStore.GetThread(explicitThreadId.Trim());
+            var existing = _store.GetThread(explicitThreadId.Trim());
             if (existing != null)
                 return existing.Id;
         }
@@ -2074,12 +2078,12 @@ Available tools:
             _activeThreadByPane.TryGetValue(runKey, out var activeThreadId) &&
             !string.IsNullOrWhiteSpace(activeThreadId))
         {
-            var existing = App.AgentConversationStore.GetThread(activeThreadId);
+            var existing = _store.GetThread(activeThreadId);
             if (existing != null)
                 return existing.Id;
         }
 
-        var created = App.AgentConversationStore.CreateThread(
+        var created = _store.CreateThread(
             context.WorkspaceId,
             context.SurfaceId,
             context.PaneId,
@@ -2116,7 +2120,7 @@ Available tools:
             return new AgentConversationContext([], estimatedNoHistory, budgetTokens, estimatedNoHistory >= thresholdTokens, false);
         }
 
-        var history = App.AgentConversationStore.GetMessages(threadId, maxMessages * 3)
+        var history = _store.GetMessages(threadId, maxMessages * 3)
             .Where(m => !string.IsNullOrWhiteSpace(m.Content))
             .Where(m =>
             {
@@ -2138,7 +2142,7 @@ Available tools:
             var summary = BuildCompactionSummary(older);
             if (!string.IsNullOrWhiteSpace(summary))
             {
-                var summaryMessage = App.AgentConversationStore.AppendMessage(new AgentConversationMessage
+                var summaryMessage = _store.AppendMessage(new AgentConversationMessage
                 {
                     ThreadId = threadId,
                     Role = "system",
@@ -2510,364 +2514,5 @@ Available tools:
     {
         public static AgentRunResult Error(string text, string provider = "", string model = "")
             => new(text, provider, model, 0, 0, 0);
-    }
-}
-
-public sealed class AgentPaneContext
-{
-    public required string WorkspaceId { get; init; }
-    public required string SurfaceId { get; init; }
-    public required string PaneId { get; init; }
-    public string? WorkingDirectory { get; init; }
-    public required Action<string> WriteToPane { get; init; }
-}
-
-public enum AgentRuntimeUpdateType
-{
-    ThreadChanged,
-    UserMessage,
-    AssistantDelta,
-    AssistantCompleted,
-    Status,
-    Error,
-    ContextMetrics,
-}
-
-public sealed class AgentRuntimeUpdate
-{
-    public AgentRuntimeUpdateType Type { get; set; }
-    public string WorkspaceId { get; set; } = "";
-    public string SurfaceId { get; set; } = "";
-    public string PaneId { get; set; } = "";
-    public string ThreadId { get; set; } = "";
-    public string AgentName { get; set; } = "";
-    public string Message { get; set; } = "";
-    public string Provider { get; set; } = "";
-    public string Model { get; set; } = "";
-    public int InputTokens { get; set; }
-    public int OutputTokens { get; set; }
-    public int TotalTokens { get; set; }
-    public int EstimatedContextTokens { get; set; }
-    public int ContextBudgetTokens { get; set; }
-    public bool ContextNeedsCompaction { get; set; }
-    public bool CompactionApplied { get; set; }
-    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
-}
-
-internal sealed class McpToolDescriptor
-{
-    public string Name { get; init; } = "";
-    public string Description { get; init; } = "";
-    public JsonElement InputSchema { get; init; }
-}
-
-internal sealed class McpServerClient : IDisposable
-{
-    private readonly AgentMcpServerConfig _config;
-
-    public McpServerClient(AgentMcpServerConfig config)
-    {
-        _config = config;
-    }
-
-    public async Task<IReadOnlyList<McpToolDescriptor>> ListToolsAsync(CancellationToken ct)
-    {
-        using var session = new McpProcessSession(_config);
-        await session.InitializeAsync(ct);
-
-        var response = await session.SendRequestAsync("tools/list", new Dictionary<string, object?>(), ct);
-        if (!response.TryGetProperty("result", out var result) ||
-            !result.TryGetProperty("tools", out var toolsElement) ||
-            toolsElement.ValueKind != JsonValueKind.Array)
-            return [];
-
-        var tools = new List<McpToolDescriptor>();
-        foreach (var tool in toolsElement.EnumerateArray())
-        {
-            var name = tool.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
-            if (string.IsNullOrWhiteSpace(name))
-                continue;
-
-            var description = tool.TryGetProperty("description", out var d) ? d.GetString() ?? "" : "";
-            JsonElement schema = default;
-            if (tool.TryGetProperty("inputSchema", out var s1))
-                schema = s1.Clone();
-            else if (tool.TryGetProperty("input_schema", out var s2))
-                schema = s2.Clone();
-            else
-            {
-                using var schemaDoc = JsonDocument.Parse("""{"type":"object","properties":{},"additionalProperties":true}""");
-                schema = schemaDoc.RootElement.Clone();
-            }
-
-            tools.Add(new McpToolDescriptor
-            {
-                Name = name,
-                Description = description,
-                InputSchema = schema,
-            });
-        }
-
-        return tools;
-    }
-
-    public async Task<string> CallToolAsync(string toolName, JsonElement args, CancellationToken ct)
-    {
-        using var session = new McpProcessSession(_config);
-        await session.InitializeAsync(ct);
-
-        object? argObject = JsonSerializer.Deserialize<object>(args.GetRawText());
-        var response = await session.SendRequestAsync("tools/call", new Dictionary<string, object?>
-        {
-            ["name"] = toolName,
-            ["arguments"] = argObject ?? new Dictionary<string, object?>(),
-        }, ct);
-
-        if (response.TryGetProperty("error", out var err))
-            return err.ToString();
-
-        if (!response.TryGetProperty("result", out var result))
-            return response.ToString();
-
-        if (result.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
-        {
-            var sb = new StringBuilder();
-            foreach (var block in content.EnumerateArray())
-            {
-                if (block.TryGetProperty("type", out var type) && string.Equals(type.GetString(), "text", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (block.TryGetProperty("text", out var text))
-                        sb.AppendLine(text.GetString());
-                }
-                else
-                {
-                    sb.AppendLine(block.ToString());
-                }
-            }
-            return sb.ToString().Trim();
-        }
-
-        return result.ToString();
-    }
-
-    public void Dispose()
-    {
-    }
-}
-
-internal sealed class McpProcessSession : IDisposable
-{
-    private readonly Process _process;
-    private readonly Stream _stdin;
-    private readonly Stream _stdout;
-    private int _nextId;
-    private bool _initialized;
-
-    public McpProcessSession(AgentMcpServerConfig config)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = config.Command,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-
-        foreach (var arg in SplitArgs(config.Arguments))
-            psi.ArgumentList.Add(arg);
-
-        if (!string.IsNullOrWhiteSpace(config.WorkingDirectory) && Directory.Exists(config.WorkingDirectory))
-            psi.WorkingDirectory = config.WorkingDirectory;
-
-        _process = new Process { StartInfo = psi };
-        if (!_process.Start())
-            throw new InvalidOperationException($"Failed to start MCP server process: {config.Command}");
-
-        _stdin = _process.StandardInput.BaseStream;
-        _stdout = _process.StandardOutput.BaseStream;
-    }
-
-    public async Task InitializeAsync(CancellationToken ct)
-    {
-        if (_initialized)
-            return;
-
-        await SendRequestAsync("initialize", new Dictionary<string, object?>
-        {
-            ["protocolVersion"] = "2024-11-05",
-            ["capabilities"] = new Dictionary<string, object?>(),
-            ["clientInfo"] = new Dictionary<string, object?>
-            {
-                ["name"] = "shepherd-term",
-                ["version"] = ShepherdTerm.Core.Services.Updates.SemVersion.CurrentText,
-            },
-        }, ct);
-
-        await SendNotificationAsync("notifications/initialized", new Dictionary<string, object?>(), ct);
-        _initialized = true;
-    }
-
-    public async Task<JsonElement> SendRequestAsync(string method, object? parameters, CancellationToken ct)
-    {
-        int id = Interlocked.Increment(ref _nextId);
-        await WriteFrameAsync(new Dictionary<string, object?>
-        {
-            ["jsonrpc"] = "2.0",
-            ["id"] = id,
-            ["method"] = method,
-            ["params"] = parameters,
-        }, ct);
-
-        while (true)
-        {
-            var frame = await ReadFrameAsync(ct);
-            if (frame.TryGetProperty("id", out var idElement) && idElement.ValueKind == JsonValueKind.Number && idElement.TryGetInt32(out var frameId) && frameId == id)
-                return frame;
-        }
-    }
-
-    private async Task SendNotificationAsync(string method, object? parameters, CancellationToken ct)
-    {
-        await WriteFrameAsync(new Dictionary<string, object?>
-        {
-            ["jsonrpc"] = "2.0",
-            ["method"] = method,
-            ["params"] = parameters,
-        }, ct);
-    }
-
-    private async Task WriteFrameAsync(object payload, CancellationToken ct)
-    {
-        var json = JsonSerializer.Serialize(payload);
-        var body = Encoding.UTF8.GetBytes(json);
-        var header = Encoding.ASCII.GetBytes($"Content-Length: {body.Length}\r\n\r\n");
-
-        await _stdin.WriteAsync(header, ct);
-        await _stdin.WriteAsync(body, ct);
-        await _stdin.FlushAsync(ct);
-    }
-
-    private async Task<JsonElement> ReadFrameAsync(CancellationToken ct)
-    {
-        int contentLength = 0;
-
-        while (true)
-        {
-            var line = await ReadAsciiLineAsync(_stdout, ct);
-            if (line == null)
-                throw new IOException("MCP stream closed.");
-
-            if (line.Length == 0)
-                break;
-
-            if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
-            {
-                var value = line["Content-Length:".Length..].Trim();
-                _ = int.TryParse(value, out contentLength);
-            }
-        }
-
-        if (contentLength <= 0)
-            throw new IOException("Invalid MCP frame: missing Content-Length.");
-
-        var buffer = new byte[contentLength];
-        int read = 0;
-        while (read < contentLength)
-        {
-            int n = await _stdout.ReadAsync(buffer.AsMemory(read, contentLength - read), ct);
-            if (n == 0)
-                throw new IOException("MCP stream closed while reading frame.");
-            read += n;
-        }
-
-        using var doc = JsonDocument.Parse(buffer);
-        return doc.RootElement.Clone();
-    }
-
-    private static async Task<string?> ReadAsciiLineAsync(Stream stream, CancellationToken ct)
-    {
-        var bytes = new List<byte>(64);
-        var one = new byte[1];
-
-        while (true)
-        {
-            int n = await stream.ReadAsync(one.AsMemory(0, 1), ct);
-            if (n == 0)
-            {
-                if (bytes.Count == 0)
-                    return null;
-                break;
-            }
-
-            var b = one[0];
-            if (b == (byte)'\n')
-                break;
-
-            if (b != (byte)'\r')
-                bytes.Add(b);
-        }
-
-        return Encoding.ASCII.GetString(bytes.ToArray());
-    }
-
-    private static IEnumerable<string> SplitArgs(string? args)
-    {
-        if (string.IsNullOrWhiteSpace(args))
-            yield break;
-
-        var current = new StringBuilder();
-        bool inQuote = false;
-        char quoteChar = '\0';
-
-        foreach (var ch in args)
-        {
-            if (inQuote)
-            {
-                if (ch == quoteChar)
-                {
-                    inQuote = false;
-                    continue;
-                }
-                current.Append(ch);
-                continue;
-            }
-
-            if (ch is '"' or '\'')
-            {
-                inQuote = true;
-                quoteChar = ch;
-                continue;
-            }
-
-            if (char.IsWhiteSpace(ch))
-            {
-                if (current.Length > 0)
-                {
-                    yield return current.ToString();
-                    current.Clear();
-                }
-                continue;
-            }
-
-            current.Append(ch);
-        }
-
-        if (current.Length > 0)
-            yield return current.ToString();
-    }
-
-    public void Dispose()
-    {
-        try { _stdin.Dispose(); } catch { }
-        try { _stdout.Dispose(); } catch { }
-        try
-        {
-            if (!_process.HasExited)
-                _process.Kill(entireProcessTree: true);
-        }
-        catch { }
-        try { _process.Dispose(); } catch { }
     }
 }

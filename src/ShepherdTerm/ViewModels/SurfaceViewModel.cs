@@ -417,7 +417,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
 
         return App.AgentRuntime.TryHandlePaneCommand(
             command,
-            new ShepherdTerm.Services.AgentPaneContext
+            new ShepherdTerm.Core.Services.Agent.AgentPaneContext
             {
                 WorkspaceId = _workspaceId,
                 SurfaceId = Surface.Id,

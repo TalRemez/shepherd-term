@@ -11,6 +11,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using ShepherdTerm.Controls;
 using ShepherdTerm.Core.Services;
+using ShepherdTerm.Core.Services.Agent;
 using ShepherdTerm.ViewModels;
 using ShepherdTerm.Services;
 

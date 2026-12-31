@@ -17,6 +17,7 @@ public partial class MainWindow
         InitSettings();
         InitWindows();
         InitDashboard();
+        InitAgentChat();
         InitNotifications();
         InitSearch();
         AddPaletteSource(FeaturePaletteItems);
@@ -33,6 +34,7 @@ public partial class MainWindow
         if (!handled) handled = SettingsShortcut(key, primary, shift, alt);
         if (!handled) handled = WindowsShortcut(key, primary, shift, alt);
         if (!handled) handled = DashboardShortcut(key, primary, shift, alt);
+        if (!handled) handled = AgentChatShortcut(key, primary, shift, alt);
         if (!handled) handled = SearchShortcut(key, primary, shift, alt);
     }
 
@@ -41,6 +43,6 @@ public partial class MainWindow
 
     /// <summary>Command palette entries contributed by the features.</summary>
     private IEnumerable<PaletteEntry> FeaturePaletteItems() =>
-        DashboardPaletteItems().Concat(QuickKeyPaletteItems()).Concat(UpdatePaletteItems())
+        DashboardPaletteItems().Concat(AgentChatPaletteItems()).Concat(QuickKeyPaletteItems()).Concat(UpdatePaletteItems())
             .Concat(SearchPaletteEntries()).Concat(BlocksPaletteEntries());
 }

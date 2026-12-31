@@ -293,6 +293,25 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         AppServices.CommandLog.RecordManualCommandSubmission(paneId, _workspaceId, Surface.Id, sanitized, cwd);
     }
 
+    /// <summary>A typed line addressed to the agent (<c>/agent …</c>): handled by the agent runtime instead of the shell.</summary>
+    public bool TryHandlePaneCommand(string paneId, string command)
+    {
+        if (!_sessions.TryGetValue(paneId, out var session))
+            return false;
+        return AppServices.AgentRuntime.TryHandlePaneCommand(command, new Core.Services.Agent.AgentPaneContext
+        {
+            WorkspaceId = _workspaceId,
+            SurfaceId = Surface.Id,
+            PaneId = paneId,
+            WorkingDirectory = session.WorkingDirectory,
+            WriteToPane = text =>
+            {
+                if (!string.IsNullOrEmpty(text))
+                    session.Write(text);
+            },
+        });
+    }
+
     private void AppendToCommandHistory(string paneId, string command)
     {
         if (!_paneCommandHistory.TryGetValue(paneId, out var history))
