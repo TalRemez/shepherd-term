@@ -20,6 +20,9 @@
     <!-- Same versions Avalonia.Skia 12.2.2 ships with. -->
     <PackageReference Include="SkiaSharp" Version="3.119.4" />
     <PackageReference Include="HarfBuzzSharp" Version="8.3.1.3" />
+    <!-- Win32/macOS natives come with the packages above; Linux needs its own. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="3.119.4" />
+    <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" Version="8.3.1.3" />
   </ItemGroup>
 
   <ItemGroup>

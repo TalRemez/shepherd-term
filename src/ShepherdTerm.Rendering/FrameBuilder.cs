@@ -71,6 +71,9 @@ public sealed class FrameBuilder
         }
     }
 
+    /// <summary>Highlight row cache (diagnostics, tests).</summary>
+    public HighlightRowCache HighlightCache => _highlight;
+
     public void InvalidateCaches()
     {
         _themeValid = false;
@@ -180,10 +183,23 @@ public sealed class FrameBuilder
             // Pass 1: colors per cell (memoised per attribute run) and merged background runs.
             int runStart = -1;
             uint runColor = 0;
+            // The viewport is already a private copy: read it in place unless highlight rules
+            // will edit cell flags (then work on a scratch copy of the row).
+            TerminalCell[] line;
+            if (!highlightOn && row < view.ViewRows && view.ViewCols >= cols)
+            {
+                line = view.Lines[row];
+            }
+            else
+            {
+                for (int col = 0; col < cols; col++)
+                    _rowCells[col] = view.CellAt(row, col);
+                line = _rowCells;
+            }
+
             for (int col = 0; col < cols; col++)
             {
-                var cell = view.CellAt(row, col);
-                _rowCells[col] = cell;
+                ref readonly var cell = ref line[col];
                 bool selected = col >= selFrom && col <= selTo;
                 if (!haveMemo || selected != memoSelected || !SameColors(cell.Attribute, memoAttr))
                 {
@@ -241,7 +257,7 @@ public sealed class FrameBuilder
             CellFlags decoFlags = 0;
             for (int col = 0; col < cols; col++)
             {
-                ref var cell = ref _rowCells[col];
+                ref readonly var cell = ref line[col];
                 var flags = cell.Attribute.Flags;
                 var lineFlags = flags & (CellFlags.Underline | CellFlags.Strikethrough);
                 uint fg = _rowFg[col];

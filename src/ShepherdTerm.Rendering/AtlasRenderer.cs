@@ -14,10 +14,10 @@ namespace ShepherdTerm.Rendering;
 /// </summary>
 public sealed class AtlasRenderer : IDisposable
 {
-    private readonly QuadBatch _rects = new();
+    private readonly QuadBatch _rects = new() { Solid = true };
     private readonly QuadBatch[] _glyphs = Enumerable.Range(0, 8).Select(_ => new QuadBatch()).ToArray();
     private readonly QuadBatch _cursorGlyph = new();
-    private readonly QuadBatch _deco = new();
+    private readonly QuadBatch _deco = new() { Solid = true };
     private readonly SKPaint _atlasPaint = new() { IsAntialias = false, Color = SKColors.Black };
     private readonly SKPaint _overlay = new() { IsAntialias = true };
     private SKFont? _indicatorFont;
@@ -32,8 +32,9 @@ public sealed class AtlasRenderer : IDisposable
     /// <summary>
     /// Draws the frame. <paramref name="gr"/> is the canvas's GPU context (null for raster
     /// canvases). The canvas's current matrix must map DIPs to device pixels (scale = frame scale).
+    /// <paramref name="surface"/> (the canvas's surface) enables the CPU blitter on raster canvases.
     /// </summary>
-    public void Render(SKCanvas canvas, GRContext? gr, TerminalFrame frame)
+    public void Render(SKCanvas canvas, GRContext? gr, TerminalFrame frame, SKSurface? surface = null)
     {
         long t0 = Stopwatch.GetTimestamp();
         var m = CellMetrics.For(frame.Font);
@@ -100,12 +101,28 @@ public sealed class AtlasRenderer : IDisposable
         }
 
         int calls = 0;
-        calls += Draw(canvas, atlas.PageImage(0), _rects);
-        for (int p = 0; p < atlas.PageCount && p < _glyphs.Length; p++)
-            calls += Draw(canvas, atlas.PageImage(p), _glyphs[p]);
-        calls += Draw(canvas, atlas.PageImage(0), deco);
-        if (_cursorGlyph.Count > 0)
-            calls += Draw(canvas, atlas.PageImage(_cursorGlyph.Page), _cursorGlyph);
+        // Raster canvas (software rendering, tests): Skia's CPU drawAtlas with per-sprite colors
+        // is a slow general path (~100 ms for a full screen), so blit the same batches directly.
+        using var pixmap = gr == null ? (surface ?? canvas.Surface)?.PeekPixels() : null;
+        if (pixmap != null && SoftwareBlitter.Supports(pixmap))
+        {
+            var clip = canvas.DeviceClipBounds;
+            SoftwareBlitter.Blit(pixmap, clip, atlas.PagePixmap(0), _rects);
+            for (int p = 0; p < atlas.PageCount && p < _glyphs.Length; p++)
+                SoftwareBlitter.Blit(pixmap, clip, atlas.PagePixmap(p), _glyphs[p]);
+            SoftwareBlitter.Blit(pixmap, clip, atlas.PagePixmap(0), deco);
+            if (_cursorGlyph.Count > 0)
+                SoftwareBlitter.Blit(pixmap, clip, atlas.PagePixmap(_cursorGlyph.Page), _cursorGlyph);
+        }
+        else
+        {
+            calls += Draw(canvas, atlas.PageImage(0), _rects);
+            for (int p = 0; p < atlas.PageCount && p < _glyphs.Length; p++)
+                calls += Draw(canvas, atlas.PageImage(p), _glyphs[p]);
+            calls += Draw(canvas, atlas.PageImage(0), deco);
+            if (_cursorGlyph.Count > 0)
+                calls += Draw(canvas, atlas.PageImage(_cursorGlyph.Page), _cursorGlyph);
+        }
 
         DrawOverlays(canvas, frame, widthPx, heightPx, scale);
         canvas.Restore();
@@ -221,13 +238,15 @@ public sealed class AtlasRenderer : IDisposable
     }
 
     /// <summary>Growable quad arrays (never shrink, never allocate per frame once warm).</summary>
-    private sealed class QuadBatch
+    internal sealed class QuadBatch
     {
         public SKRotationScaleMatrix[] Xforms = new SKRotationScaleMatrix[256];
         public SKRect[] Tex = new SKRect[256];
         public uint[] Colors = new uint[256];
         public int Count;
         public byte Page;
+        /// <summary>Every quad samples the solid white block (rectangles): the CPU path fills instead of blending texels.</summary>
+        public bool Solid;
 
         public void Clear() => Count = 0;
 

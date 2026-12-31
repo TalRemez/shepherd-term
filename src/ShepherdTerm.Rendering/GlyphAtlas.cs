@@ -109,6 +109,9 @@ internal sealed class GlyphAtlas : IDisposable
 
     public SKImage PageImage(int page) => _pages[page].Snapshot();
 
+    /// <summary>CPU pixels of a page (raster atlases only; null for GPU pages).</summary>
+    public SKPixmap? PagePixmap(int page) => _pages[page].Surface.PeekPixels();
+
     private void AddPage()
     {
         var info = new SKImageInfo(PageSize, PageSize, SKColorType.Rgba8888, SKAlphaType.Premul);
@@ -146,23 +149,8 @@ internal sealed class GlyphAtlas : IDisposable
     {
         int cellsW = span * _m.CellWidthPx;
         int slotW = cellsW + 2 * _padX;
-        if (_shelfX + slotW > PageSize)
-        {
-            _shelfX = 0;
-            _shelfY += _slotH + 1;
-        }
-        if (_shelfY + _slotH > PageSize)
-        {
-            if (_pages.Count >= MaxPages)
-            {
-                _resetPending = true;
-                return null;
-            }
-            AddPage();
-            _shelfX = 0;
-            _shelfY = 0;
-        }
 
+        // 1. Rasterise into the scratch slot (cell + padding).
         Rasterised++;
         var (scratch, canvas) = Scratch(slotW);
         canvas.Clear(SKColors.Transparent);
@@ -180,7 +168,6 @@ internal sealed class GlyphAtlas : IDisposable
 
         string text = combining == null ? char.ConvertFromUtf32(codePoint) : char.ConvertFromUtf32(codePoint) + combining;
         using var blob = Shape(text, font, face, combining != null, out float advance);
-        bool empty = blob == null;
         if (blob != null)
         {
             float x = _padX, baseline = _padY + _m.BaselinePx;
@@ -201,25 +188,67 @@ internal sealed class GlyphAtlas : IDisposable
             canvas.Restore();
         }
 
-        bool isColor = !empty && HasColorPixels(scratch, slotW, _slotH);
-        var page = _pages[^1];
-        var src = SKRect.Create(_shelfX, _shelfY, slotW, _slotH);
-        if (!empty)
+        // 2. Keep only the ink: tight bounds mean less to draw per glyph (GPU fill, CPU blit) and
+        //    denser pages.
+        var ink = InkBounds(scratch, slotW, _slotH);
+        if (ink.IsEmpty)
+            return new AtlasEntry { Empty = true };
+        bool isColor = HasColorPixels(scratch, ink);
+
+        // 3. Place it on the current shelf (fixed-height rows, variable widths).
+        int w = ink.Width, h = ink.Height;
+        if (_shelfX + w > PageSize)
         {
-            page.Canvas.DrawBitmap(scratch, SKRect.Create(0, 0, slotW, _slotH), src);
-            page.Dirty = true;
+            _shelfX = 0;
+            _shelfY += _slotH + 1;
         }
-        _shelfX += slotW + 1;
+        if (_shelfY + _slotH > PageSize)
+        {
+            if (_pages.Count >= MaxPages)
+            {
+                _resetPending = true;
+                return null;
+            }
+            AddPage();
+            _shelfX = 0;
+            _shelfY = 0;
+        }
+
+        var page = _pages[^1];
+        var src = SKRect.Create(_shelfX, _shelfY, w, h);
+        page.Canvas.DrawBitmap(scratch, SKRect.Create(ink.Left, ink.Top, w, h), src);
+        page.Dirty = true;
+        _shelfX += w + 1;
 
         return new AtlasEntry
         {
             Page = (byte)(_pages.Count - 1),
             IsColor = isColor,
-            Empty = empty,
             Src = src,
-            OffsetX = -_padX,
-            OffsetY = -_padY,
+            OffsetX = ink.Left - _padX,
+            OffsetY = ink.Top - _padY,
         };
+    }
+
+    /// <summary>Bounding box of non-transparent pixels in the scratch slot.</summary>
+    private static unsafe SKRectI InkBounds(SKBitmap bmp, int w, int h)
+    {
+        byte* p = (byte*)bmp.GetPixels();
+        int stride = bmp.RowBytes;
+        int minX = w, minY = h, maxX = -1, maxY = -1;
+        for (int y = 0; y < h; y++)
+        {
+            byte* row = p + y * stride;
+            for (int x = 0; x < w; x++)
+            {
+                if (row[x * 4 + 3] == 0) continue;
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                maxY = y;
+            }
+        }
+        return maxX < 0 ? SKRectI.Empty : new SKRectI(minX, minY, maxX + 1, maxY + 1);
     }
 
     private (SKBitmap, SKCanvas) Scratch(int width)
@@ -235,17 +264,17 @@ internal sealed class GlyphAtlas : IDisposable
     }
 
     /// <summary>Glyphs are drawn white: any pixel whose channels differ comes from a color font (emoji).</summary>
-    private static unsafe bool HasColorPixels(SKBitmap bmp, int w, int h)
+    private static unsafe bool HasColorPixels(SKBitmap bmp, SKRectI r)
     {
         byte* p = (byte*)bmp.GetPixels();
         int stride = bmp.RowBytes;
-        for (int y = 0; y < h; y++)
+        for (int y = r.Top; y < r.Bottom; y++)
         {
             byte* row = p + y * stride;
-            for (int x = 0; x < w; x++)
+            for (int x = r.Left; x < r.Right; x++)
             {
-                byte r = row[x * 4], g = row[x * 4 + 1], b = row[x * 4 + 2];
-                if (Math.Abs(r - g) > 8 || Math.Abs(g - b) > 8)
+                byte red = row[x * 4], g = row[x * 4 + 1], b = row[x * 4 + 2];
+                if (Math.Abs(red - g) > 8 || Math.Abs(g - b) > 8)
                     return true;
             }
         }

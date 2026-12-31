@@ -45,7 +45,7 @@ internal sealed class TerminalVisualHandler(ConcurrentQueue<TerminalFrame> pool,
 
         long t0 = Stopwatch.GetTimestamp();
         using (var lease = leaseFeature.Lease())
-            _renderer.Render(lease.SkCanvas, lease.GrContext, frame);
+            _renderer.Render(lease.SkCanvas, lease.GrContext, frame, lease.SkSurface);
         long t1 = Stopwatch.GetTimestamp();
 
         if (frame.Sequence != _drawnSequence)
