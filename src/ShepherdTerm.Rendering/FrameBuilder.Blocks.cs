@@ -410,4 +410,45 @@ public sealed partial class FrameBuilder
         if (state.Toast is { } toast)
             AddCaption(frame, toast, (float)state.Width / 2, (float)state.Height - 8, alignRight: false, above: true, centered: true, state);
     }
+
+    /// <summary>
+    /// The input method's uncommitted text at the cursor cell (terminal colours, underlined, as
+    /// other terminals show it); the shell sees nothing until the input method commits.
+    /// </summary>
+    private void AddPreedit(TerminalFrame frame, TerminalViewport view, int cols, int rows, in FrameState state)
+    {
+        if (state.Preedit is not { Length: > 0 } text || state.Metrics is not { } m)
+            return;
+        int row = Math.Clamp(view.CursorRow, 0, Math.Max(0, rows - 1));
+        int col = Math.Clamp(view.CursorCol, 0, Math.Max(0, cols - 1));
+        float size = (float)m.Key.Size;
+        float x = (float)(state.GridLeft + col * m.CellWidth), y = (float)(row * m.CellHeight);
+        float w = Math.Min(_ui.Measure(text, size) + 2, Math.Max((float)m.CellWidth, (float)state.Width - x));
+        float h = (float)m.CellHeight;
+
+        ref var p = ref frame.AddShape();
+        p.Kind = ShapeKind.Panel;
+        p.X = x;
+        p.Y = y;
+        p.W = w;
+        p.H = h;
+        p.Fill = _themeBg;
+
+        ref var t = ref frame.AddShape();
+        t.Kind = ShapeKind.Text;
+        t.Text = text;
+        t.FontSize = size;
+        t.Fill = _themeFg;
+        t.X = x + 1;
+        t.Y = y + Math.Max(0, (h - _ui.LineHeight(size)) / 2);
+        t.W = w;
+
+        ref var u = ref frame.AddShape();
+        u.Kind = ShapeKind.Panel;
+        u.X = x;
+        u.Y = y + h - 2;
+        u.W = w;
+        u.H = 1;
+        u.Fill = _themeFg;
+    }
 }
