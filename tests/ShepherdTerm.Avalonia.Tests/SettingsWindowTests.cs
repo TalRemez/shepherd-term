@@ -203,21 +203,35 @@ public sealed class SettingsWindowTests : IDisposable
         window.ClaudeExeText.Text.Should().Contain("not found");
     }
 
+    private SettingsWindowOptions OffWindowsOptions(string? rid) => new()
+    {
+        ClaudeSettingsPath = Path.Combine(_dir, "c.json"),
+        CodexConfigPath = Path.Combine(_dir, "c.toml"),
+        LocateStermExe = () => null,
+        Presets = new LayoutPresetStore(Path.Combine(_dir, "layouts")),
+        UpdatesSupported = false,
+        UpdateRid = () => rid,
+    };
+
     [AvaloniaFact]
-    public void Updates_OffWindows_SaysSo_AndLeavesTheUpdateKeys()
+    public void Updates_OnMac_OffersTheCheckAsLinksOnly_AndSavesTheKeys()
     {
         SettingsService.Current.CheckForUpdatesAutomatically = false;
-        var options = new SettingsWindowOptions
-        {
-            ClaudeSettingsPath = Path.Combine(_dir, "c.json"),
-            CodexConfigPath = Path.Combine(_dir, "c.toml"),
-            LocateStermExe = () => null,
-            Presets = new LayoutPresetStore(Path.Combine(_dir, "layouts")),
-            UpdatesSupported = false,
-        };
-        var window = new SettingsWindow("Behavior", options);
+        var window = new SettingsWindow("Behavior", OffWindowsOptions("osx-arm64"));
 
-        window.GetLogicalDescendants().OfType<TextBlock>().Should().Contain(t => t.Text != null && t.Text.Contains("Windows-only in this preview"));
+        window.GetLogicalDescendants().OfType<TextBlock>().Should().Contain(t => t.Text != null && t.Text.Contains("never downloads or installs anything itself"));
+        window.UpdateAutoCheck.IsChecked = true;
+        window.Save().Should().BeNull();
+        SettingsService.Current.CheckForUpdatesAutomatically.Should().BeTrue();
+    }
+
+    [AvaloniaFact]
+    public void Updates_WithoutAPackageForThisComputer_SaysSo_AndLeavesTheUpdateKeys()
+    {
+        SettingsService.Current.CheckForUpdatesAutomatically = false;
+        var window = new SettingsWindow("Behavior", OffWindowsOptions(null));
+
+        window.GetLogicalDescendants().OfType<TextBlock>().Should().Contain(t => t.Text != null && t.Text.Contains(SettingsWindow.UpdatesUnsupportedText));
         window.Save().Should().BeNull();
         SettingsService.Current.CheckForUpdatesAutomatically.Should().BeFalse();
     }
