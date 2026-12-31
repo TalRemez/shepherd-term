@@ -12,7 +12,7 @@ public partial class TerminalBuffer
     /// </summary>
     public TerminalBufferSnapshot CreateSnapshot(int maxScrollbackLines = 3000)
     {
-        lock (SyncRoot)
+        using (LockForRead())
             return CreateSnapshotCore(maxScrollbackLines);
     }
 
@@ -38,11 +38,9 @@ public partial class TerminalBuffer
             scrollbackStyles.Add(encoder.EncodeLine(line));
         }
 
-        var row = new TerminalCell[Cols];
         for (int r = 0; r < Rows; r++)
         {
-            for (int c = 0; c < Cols; c++)
-                row[c] = _cells[r, c];
+            var row = _cells[r];
             snapshot.ScreenLines.Add(LineToText(row));
             screenStyles.Add(encoder.EncodeLine(row));
         }
@@ -76,9 +74,7 @@ public partial class TerminalBuffer
         int rowCount = Math.Min(Rows, snapshot.ScreenLines.Count);
         for (int row = 0; row < rowCount; row++)
         {
-            var line = TextToLine(snapshot.ScreenLines[row], Cols, StyleAt(snapshot.ScreenStyles, row), table);
-            for (int col = 0; col < Cols; col++)
-                _cells[row, col] = line[col];
+            _cells[row] = TextToLine(snapshot.ScreenLines[row], Cols, StyleAt(snapshot.ScreenStyles, row), table);
         }
 
         CursorRow = Math.Clamp(snapshot.CursorRow, 0, Rows - 1);
@@ -199,11 +195,11 @@ public partial class TerminalBuffer
     /// </summary>
     public BufferTextCopy CopyText()
     {
-        lock (SyncRoot)
+        using (LockForRead())
         {
             int sbCount = _scrollback.Count;
-            int rows = _cells.GetLength(0);
-            int cols = _cells.GetLength(1);
+            int rows = _cells.Length;
+            int cols = _cells[0].Length;
             var lines = new string[sbCount + rows];
             var chars = new char[Math.Max(cols, 1)];
 
@@ -215,13 +211,8 @@ public partial class TerminalBuffer
                 lines[i] = RowText(line, chars);
             }
 
-            var row = new TerminalCell[cols];
             for (int r = 0; r < rows; r++)
-            {
-                for (int c = 0; c < cols; c++)
-                    row[c] = _cells[r, c];
-                lines[sbCount + r] = RowText(row, chars);
-            }
+                lines[sbCount + r] = RowText(_cells[r], chars);
 
             return new BufferTextCopy(lines, sbCount);
         }
