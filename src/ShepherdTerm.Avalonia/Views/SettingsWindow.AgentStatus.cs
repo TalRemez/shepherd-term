@@ -56,7 +56,7 @@ public sealed partial class SettingsWindow
             f.Edited += () =>
             {
                 // Editing a colour by hand leaves the preset.
-                if (!_suppressAgentStatusEvents && !f.Suppress)
+                if (!_suppressAgentStatusEvents)
                     SelectStatusPreset(AgentStatusColors.CustomPreset);
             };
             f.Picked += async () =>

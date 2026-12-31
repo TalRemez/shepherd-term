@@ -23,14 +23,20 @@ public sealed partial class SettingsWindow
 
     private sealed record QuickKeyDraft(bool Enabled, List<AgentQuickKey> Claude, List<AgentQuickKey> Codex);
 
-    private static TextBox KeysBox() => new()
+    private static TextBox KeysBox()
     {
-        AcceptsReturn = true,
-        TextWrapping = TextWrapping.NoWrap,
-        MinHeight = 80,
-        MaxHeight = 160,
-        FontFamily = new FontFamily("Cascadia Mono, Consolas, Menlo, DejaVu Sans Mono, monospace"),
-    };
+        var box = new TextBox
+        {
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.NoWrap,
+            MinHeight = 80,
+            MaxHeight = 160,
+            FontSize = 12,
+            FontFamily = new FontFamily("Cascadia Mono, Consolas, Menlo, DejaVu Sans Mono, monospace"),
+        };
+        ScrollViewer.SetHorizontalScrollBarVisibility(box, global::Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
+        return box;
+    }
 
     private void BuildAgentSection()
     {

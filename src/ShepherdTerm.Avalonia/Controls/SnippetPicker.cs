@@ -45,7 +45,7 @@ public sealed class SnippetPicker : Border
         MaxHeight = 560;
         CornerRadius = new CornerRadius(10);
         BorderThickness = new Thickness(1);
-        Background = Brush("OverlayBackgroundBrush", Color.FromArgb(0xF2, 0x14, 0x14, 0x14));
+        Background = Brush("SurfaceBrush", Color.FromRgb(0x14, 0x14, 0x20));
         BorderBrush = Brush("BorderBrush", Color.FromRgb(0x2A, 0x2A, 0x3C));
         BoxShadow = BoxShadows.Parse("0 8 24 0 #99000000");
 
@@ -83,7 +83,7 @@ public sealed class SnippetPicker : Border
             Margin = new Thickness(12, 0, 12, 8),
             Padding = new Thickness(10),
             CornerRadius = new CornerRadius(6),
-            Background = Brush("SurfaceBrush", Color.FromRgb(0x14, 0x14, 0x20)),
+            Background = Brush("SurfaceHighBrush", Color.FromRgb(0x1C, 0x1C, 0x30)),
             Child = new StackPanel
             {
                 Spacing = 6,
@@ -95,8 +95,8 @@ public sealed class SnippetPicker : Border
             },
         };
 
-        _list = new ListBox { Background = Brushes.Transparent, Margin = new Thickness(8, 0, 8, 8) };
-        _list.ItemTemplate = new global::Avalonia.Controls.Templates.FuncDataTemplate<Snippet>((snippet, _) => Row(snippet), supportsRecycling: false);
+        _list = Views.SettingsKit.Compact(new ListBox { Background = Brushes.Transparent, Margin = new Thickness(8, 0, 8, 8) }, vertical: 3, horizontal: 6);
+        _list.ItemTemplate = new global::Avalonia.Controls.Templates.FuncDataTemplate<Snippet>((snippet, _) => snippet is null ? new Panel() : Row(snippet), supportsRecycling: false);
         _list.DoubleTapped += (_, _) => InsertSelected();
         _empty = new TextBlock { Text = "No snippets found", Margin = new Thickness(16, 4, 16, 12), Foreground = Brush("ForegroundDimBrush", Color.FromRgb(0x8B, 0x8B, 0xA0)), IsVisible = false };
 

@@ -20,7 +20,7 @@ public sealed class HistoryWindow : Window
     private readonly TextBlock _summary = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0), FontSize = 12 };
 
     internal TextBox SearchBox { get; } = SettingsKit.Text(width: 360);
-    internal ListBox EntriesList { get; } = new();
+    internal ListBox EntriesList { get; } = SettingsKit.Compact(new ListBox(), vertical: 3);
     internal IReadOnlyList<string> Entries => (EntriesList.ItemsSource as IReadOnlyList<string>) ?? [];
 
     public HistoryWindow() : this([], _ => { }, _ => { }) { }
@@ -44,7 +44,7 @@ public sealed class HistoryWindow : Window
             FontFamily = new FontFamily("Cascadia Mono, Consolas, Menlo, DejaVu Sans Mono, monospace"),
             FontSize = 12,
             TextTrimming = TextTrimming.CharacterEllipsis,
-        }, supportsRecycling: true);
+        }, supportsRecycling: false);
         _summary.Foreground = SettingsKit.ForegroundDim;
 
         var hint = SettingsKit.Hint("Enter = run, Shift+Enter = insert (no Enter)", 12);

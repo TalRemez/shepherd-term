@@ -26,7 +26,7 @@ public sealed class SessionVaultWindow : Window
     private readonly TextBlock _metaInfo = new() { FontSize = 12, Margin = new Thickness(0, 4, 0, 8), TextWrapping = TextWrapping.Wrap };
 
     internal TextBox SearchBox { get; } = SettingsKit.Text(width: 320);
-    internal ListBox EntriesList { get; } = new();
+    internal ListBox EntriesList { get; } = SettingsKit.Compact(new ListBox(), vertical: 3);
     internal TextBox TranscriptText { get; } = new()
     {
         IsReadOnly = true,
@@ -59,6 +59,8 @@ public sealed class SessionVaultWindow : Window
 
         EntriesList.ItemTemplate = new global::Avalonia.Controls.Templates.FuncDataTemplate<Row>((row, _) =>
         {
+            if (row is null)
+                return new Panel();
             var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("130,*,*") };
             string[] cells = [row.Time, row.Workspace, row.Surface];
             for (int i = 0; i < cells.Length; i++)
@@ -68,7 +70,7 @@ public sealed class SessionVaultWindow : Window
                 grid.Children.Add(text);
             }
             return grid;
-        }, supportsRecycling: true);
+        }, supportsRecycling: false);
         EntriesList.SelectionChanged += (_, _) => ShowSelected();
 
         _metaInfo.Foreground = SettingsKit.ForegroundDim;

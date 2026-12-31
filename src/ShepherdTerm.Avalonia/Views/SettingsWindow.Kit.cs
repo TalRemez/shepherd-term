@@ -1,8 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using ShepherdTerm.Core.Config;
 
 namespace ShepherdTerm.Avalonia.Views;
@@ -128,6 +130,21 @@ internal static class SettingsKit
         foreach (var child in children)
             panel.Children.Add(child);
         return panel;
+    }
+
+    /// <summary>Dense list rows (Fluent's default ListBoxItem padding is meant for touch).</summary>
+    public static T Compact<T>(T list, double vertical = 4, double horizontal = 10) where T : ListBox
+    {
+        list.Background ??= Brush("SurfaceBrush", Color.FromRgb(0x14, 0x14, 0x20));
+        list.Styles.Add(new global::Avalonia.Styling.Style(x => x.OfType<ListBoxItem>())
+        {
+            Setters =
+            {
+                new global::Avalonia.Styling.Setter(TemplatedControl.PaddingProperty, new Thickness(horizontal, vertical)),
+                new global::Avalonia.Styling.Setter(Layoutable.MinHeightProperty, 0.0),
+            },
+        });
+        return list;
     }
 
     /// <summary>A code-only dialog window with the app's dark look.</summary>

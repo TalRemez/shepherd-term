@@ -77,7 +77,8 @@ public sealed class CommandPalette : Border
         CornerRadius = new CornerRadius(10);
         BorderThickness = new Thickness(1);
         Padding = new Thickness(0, 0, 0, 6);
-        Background = Brush("OverlayBackgroundBrush", Color.FromArgb(0xF2, 0x14, 0x14, 0x14));
+        // Opaque: terminal text showing through the list made entries hard to read.
+        Background = Brush("SurfaceBrush", Color.FromRgb(0x14, 0x14, 0x20));
         BorderBrush = Brush("BorderBrush", Color.FromRgb(0x2A, 0x2A, 0x3C));
         BoxShadow = BoxShadows.Parse("0 8 24 0 #99000000");
 
@@ -93,13 +94,13 @@ public sealed class CommandPalette : Border
         _search.TextChanged += (_, _) => ApplyFilter(_search.Text);
         _search.AddHandler(KeyDownEvent, OnSearchKeyDown, RoutingStrategies.Tunnel);
 
-        _results = new ListBox
+        _results = Views.SettingsKit.Compact(new ListBox
         {
             Background = Brushes.Transparent,
             Margin = new Thickness(6, 0),
             MaxHeight = 380,
-        };
-        _results.ItemTemplate = new global::Avalonia.Controls.Templates.FuncDataTemplate<PaletteEntry>((entry, _) => Row(entry), supportsRecycling: false);
+        }, vertical: 5);
+        _results.ItemTemplate = new global::Avalonia.Controls.Templates.FuncDataTemplate<PaletteEntry>((entry, _) => entry is null ? new Panel() : Row(entry), supportsRecycling: false);
         _results.AddHandler(PointerReleasedEvent, OnResultsPointerReleased, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
 
         _empty = new TextBlock

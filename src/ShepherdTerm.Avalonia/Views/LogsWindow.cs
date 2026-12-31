@@ -38,7 +38,7 @@ public sealed class LogsWindow : Window
     internal ComboBox SurfaceFilter { get; } = new() { Width = 180 };
     internal ComboBox PaneFilter { get; } = new() { Width = 130 };
     internal TextBox SearchBox { get; } = SettingsKit.Text(width: 200);
-    internal ListBox EntriesList { get; } = new();
+    internal ListBox EntriesList { get; } = SettingsKit.Compact(new ListBox(), vertical: 3);
     internal IReadOnlyList<Row> Rows => (EntriesList.ItemsSource as IReadOnlyList<Row>) ?? [];
 
     internal sealed record FilterOption(string Id, string Label)
@@ -101,8 +101,8 @@ public sealed class LogsWindow : Window
 
         var header = RowGrid(["Time", "Workspace", "Tab", "Pane", "Command", "Working Dir", "Exit", "Duration"], header: true);
         header.Margin = new Thickness(10, 0, 10, 4);
-        EntriesList.ItemTemplate = new global::Avalonia.Controls.Templates.FuncDataTemplate<Row>((row, _) =>
-            RowGrid([row.Time, row.Workspace, row.Surface, row.Pane, row.Command, row.Directory, row.Exit, row.Entry.DurationDisplay], header: false), supportsRecycling: true);
+        EntriesList.ItemTemplate = new global::Avalonia.Controls.Templates.FuncDataTemplate<Row>((row, _) => row is null ? new Panel() :
+            RowGrid([row.Time, row.Workspace, row.Surface, row.Pane, row.Command, row.Directory, row.Exit, row.Entry.DurationDisplay], header: false), supportsRecycling: false);
         EntriesList.DoubleTapped += (_, _) => Send(run: true);
         EntriesList.AddHandler(KeyDownEvent, OnListKeyDown, RoutingStrategies.Tunnel);
 

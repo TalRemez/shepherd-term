@@ -582,7 +582,10 @@ public sealed partial class SettingsWindow : Window
             Box.TextChanged += (_, _) =>
             {
                 UpdateSwatch();
-                Edited?.Invoke();
+                // TextChanged can arrive after SetHex returned, so a flag around the assignment isn't
+                // enough: only text that differs from what the code set counts as an edit.
+                if (!string.Equals(Box.Text, _setByCode, StringComparison.Ordinal))
+                    Edited?.Invoke();
             };
             Panel = SettingsKit.Horizontal(_swatch, Box, Pick);
         }
@@ -596,16 +599,16 @@ public sealed partial class SettingsWindow : Window
         public string GlyphText => _glyph.Text ?? "";
         public IBrush? SwatchBrush => _swatch.Background;
         public event Action? Picked;
+        /// <summary>Raised when the user (not <see cref="SetHex"/>) changed the hex text.</summary>
         public event Action? Edited;
-        internal bool Suppress { get; set; }
+        private string? _setByCode;
 
         public void SetHex(string? hex)
         {
             if (SettingsKit.NormalizeHexColor(hex) is not { } normalized || normalized == Box.Text)
                 return;
-            Suppress = true;
+            _setByCode = normalized;
             Box.Text = normalized;
-            Suppress = false;
             UpdateSwatch();
         }
 

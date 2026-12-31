@@ -33,7 +33,8 @@ public sealed class ShortcutsWindow : Window
             new("Tabs", L("T"), "New tab"),
             new("Tabs", L("Tab"), "Next tab"),
             new("Tabs", L("Tab", shift: true), "Previous tab"),
-            new("Tabs", $"{L("]", shift: true)} / {L("[", shift: true)}", "Next / previous tab"),
+            new("Tabs", L("]", shift: true), "Next tab"),
+            new("Tabs", L("[", shift: true), "Previous tab"),
             new("Panes", L("D"), "Split right"),
             new("Panes", L("D", shift: true), "Split down"),
             new("Panes", L("W"), "Close pane"),
@@ -91,7 +92,7 @@ public sealed class ShortcutsWindow : Window
             });
             foreach (var entry in group)
             {
-                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("190,*"), Margin = new Thickness(0, 0, 0, 4) };
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("210,*"), Margin = new Thickness(0, 0, 0, 4) };
                 var keys = new Border
                 {
                     Background = SettingsKit.CardBackground,

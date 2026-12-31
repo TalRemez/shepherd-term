@@ -17,7 +17,7 @@ public sealed partial class SettingsWindow
 
     internal readonly CheckBox HighlightEnabledCheck = SettingsKit.Check("Highlight agent output");
     private readonly StackPanel _highlightBuiltInPanel = new() { Margin = new Thickness(0, 0, 0, 16) };
-    internal readonly ListBox HighlightCustomList = new() { Height = 110, Margin = new Thickness(0, 0, 0, 8) };
+    internal readonly ListBox HighlightCustomList = SettingsKit.Compact(new ListBox { Height = 110, Margin = new Thickness(0, 0, 0, 8) }, vertical: 3);
     internal readonly TextBox HighlightPatternBox = SettingsKit.Text();
     internal readonly TextBox HighlightColorBox = SettingsKit.Text(width: 110);
     private readonly Border _highlightColorPreview = new() { Width = 24, Height = 24, Margin = new Thickness(8, 0, 0, 0), CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1) };
