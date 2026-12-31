@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 using static ShepherdTerm.Core.Terminal.ConPtyInterop;
 
@@ -9,6 +10,7 @@ namespace ShepherdTerm.Core.Terminal;
 /// Wraps a Windows Pseudo Console (ConPTY) handle. Provides pipes for
 /// reading output from and writing input to the pseudo console.
 /// </summary>
+[SupportedOSPlatform("windows")]
 public sealed class PseudoConsole : IDisposable
 {
     private IntPtr _handle;

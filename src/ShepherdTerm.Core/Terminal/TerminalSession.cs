@@ -2,22 +2,22 @@ using System.IO.Pipes;
 using System.Text;
 using System.Diagnostics;
 using ShepherdTerm.Core.IPC;
-using Microsoft.Win32.SafeHandles;
+using ShepherdTerm.Core.Terminal.Pty;
 
 namespace ShepherdTerm.Core.Terminal;
 
 /// <summary>
-/// A complete terminal session: ConPTY process + VT parser + buffer + OSC handling.
+/// A complete terminal session: pseudo terminal process (ConPTY on Windows, a Unix pty elsewhere;
+/// <see cref="IPseudoTerminal"/>) + VT parser + buffer + OSC handling.
 /// This is the main class that WPF controls interact with.
 /// </summary>
 public sealed class TerminalSession : IDisposable
 {
-    private PseudoConsole? _console;
-    private TerminalProcess? _process;
+    private IPseudoTerminal? _pty;
     private readonly VtParser _parser;
     private readonly OscHandler _oscHandler;
-    private FileStream? _readStream;
-    private FileStream? _writeStream;
+    private Stream? _readStream;
+    private Stream? _writeStream;
     private Thread? _readThread;
     private volatile bool _disposed;
     private volatile bool _daemonWriteLogged;
@@ -72,14 +72,14 @@ public sealed class TerminalSession : IDisposable
     public string PaneId { get; }
     public string? Title { get; private set; }
     public string? WorkingDirectory { get; set; }
-    public bool IsRunning => _process != null && !_process.HasExited;
-    public int? ProcessId => _process?.ProcessId;
+    public bool IsRunning => _pty != null && !_pty.HasExited;
+    public int? ProcessId => _pty?.ProcessId;
 
     /// <summary>The shell's process id when the daemon owns it (reported by newer daemons; null otherwise).</summary>
     public int? RemoteProcessId { get; set; }
 
     /// <summary>The shell's process id, local or daemon-owned (null when unknown).</summary>
-    public int? ShellProcessId => _process?.ProcessId ?? RemoteProcessId;
+    public int? ShellProcessId => _pty?.ProcessId ?? RemoteProcessId;
 
     /// <summary>
     /// How many prompts the shell has drawn (see <see cref="OscHandler.PromptDrawn"/>). Stays 0
@@ -217,13 +217,19 @@ public sealed class TerminalSession : IDisposable
 
         lock (_lock)
         {
-            _console = PseudoConsole.Create((short)Buffer.Cols, (short)Buffer.Rows);
-            _process = new TerminalProcess(_console, command, effectiveWorkingDirectory, environment);
+            _pty = PseudoTerminal.Start(new PtyStartInfo
+            {
+                Columns = Buffer.Cols,
+                Rows = Buffer.Rows,
+                CommandLine = command,
+                WorkingDirectory = effectiveWorkingDirectory,
+                Environment = environment,
+            });
 
-            _readStream = new FileStream(_console.ReadPipe, FileAccess.Read);
-            _writeStream = new FileStream(_console.WritePipe, FileAccess.Write);
+            _readStream = _pty.Output;
+            _writeStream = _pty.Input;
 
-            _process.Exited += () =>
+            _pty.Exited += () =>
             {
                 ProcessExited?.Invoke();
             };
@@ -343,7 +349,7 @@ public sealed class TerminalSession : IDisposable
             Buffer.Resize(cols, rows);
 
             if (DaemonResize == null)
-                _console?.Resize((short)cols, (short)rows);
+                _pty?.Resize(cols, rows);
         }
 
         // Daemon mode: forward resize to daemon (outside the lock: it is a foreign callback).
@@ -1048,9 +1054,7 @@ public sealed class TerminalSession : IDisposable
         if (_disposed) return;
         _disposed = true;
 
-        _readStream?.Dispose();
-        _writeStream?.Dispose();
-        _process?.Dispose();
-        _console?.Dispose();
+        // Same order as before the IPseudoTerminal split: output, input, process, console.
+        _pty?.Dispose();
     }
 }

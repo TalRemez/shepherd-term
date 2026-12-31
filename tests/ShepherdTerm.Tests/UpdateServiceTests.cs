@@ -140,6 +140,8 @@ public class UpdateServiceTests
             Service = new UpdateService(new HttpClient(Handler), SemVersion.Parse(current)!, () => Settings, () => Now)
             {
                 RequestTimeout = TimeSpan.FromMilliseconds(200),
+                // The check logic is OS-independent; production turns it off outside Windows (see below).
+                IsSupported = true,
             };
         }
     }

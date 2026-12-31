@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using static ShepherdTerm.Core.Terminal.ConPtyInterop;
 
 namespace ShepherdTerm.Core.Terminal;
@@ -7,6 +8,7 @@ namespace ShepherdTerm.Core.Terminal;
 /// <summary>
 /// Manages a shell process attached to a ConPTY pseudo console.
 /// </summary>
+[SupportedOSPlatform("windows")]
 public sealed class TerminalProcess : IDisposable
 {
     private readonly PROCESS_INFORMATION _processInfo;

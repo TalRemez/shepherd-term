@@ -6,6 +6,9 @@ using ShepherdTerm.Daemon;
 // --instance / STERM_INSTANCE picks the pipe "sterm-daemon-<name>" (and its mutex), --home /
 // STERM_HOME the folder of daemon-debug.log (both read by ShepherdInstance.Current). An explicit
 // --pipe still wins (tests).
+// macOS/Linux: leave the app's session/process group so the daemon (and its shells) survive the
+// terminal or session the app was started from, like the detached daemon on Windows.
+ShepherdTerm.Core.Platform.UnixProcess.DetachFromTerminal();
 // The first run after the rename copies the cmux-era data folder before anything is logged there.
 ShepherdPaths.EnsureMigrated();
 var pipeName = ShepherdInstance.Current.DaemonPipeName;

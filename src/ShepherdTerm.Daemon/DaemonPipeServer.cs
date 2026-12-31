@@ -135,7 +135,8 @@ public sealed class DaemonPipeServer : IDisposable
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stopCts.Token);
         var token = linked.Token;
-        LogDaemon($"[PipeServer] Listening on \\\\.\\pipe\\{PipeName}");
+        PipeEndpoint.RemoveStaleSocket(PipeName);
+        LogDaemon($"[PipeServer] Listening on {PipeEndpoint.Describe(PipeName)}");
         int consecutiveErrors = 0;
 
         while (!token.IsCancellationRequested)
@@ -176,6 +177,15 @@ public sealed class DaemonPipeServer : IDisposable
     private NamedPipeServerStream CreatePipe()
     {
         // Asynchronous (overlapped) so the reader and writer can use the handle concurrently.
+        if (!OperatingSystem.IsWindows())
+        {
+            // Unix domain socket (PipeEndpoint): CurrentUserOnly checks the peer's uid on accept,
+            // the Unix counterpart of the current-user DACL below.
+            return new NamedPipeServerStream(PipeEndpoint.StreamName(PipeName), PipeDirection.InOut,
+                NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte,
+                RestrictToCurrentUser ? PipeEndpoint.Options(PipeOptions.Asynchronous) : PipeOptions.Asynchronous);
+        }
+
         if (!RestrictToCurrentUser)
         {
             return new NamedPipeServerStream(PipeName, PipeDirection.InOut,
@@ -188,6 +198,7 @@ public sealed class DaemonPipeServer : IDisposable
     }
 
     /// <summary>DACL granting full control to the current user only (no Everyone/Anonymous/network).</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public static PipeSecurity CreateCurrentUserSecurity()
     {
         var security = new PipeSecurity();

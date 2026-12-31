@@ -449,8 +449,8 @@ public sealed class ClaudeSettingsInstallerTests : IDisposable
     public void DefaultSettingsPath_HonoursClaudeConfigDir()
     {
         ClaudeSettingsInstaller.DefaultSettingsPath(n => n == "CLAUDE_CONFIG_DIR" ? @"D:\claude" : null)
-            .Should().Be(@"D:\claude\settings.json");
+            .Should().Be(Path.Combine(@"D:\claude", "settings.json"));
         ClaudeSettingsInstaller.DefaultSettingsPath(_ => null)
-            .Should().EndWith(@"\.claude\settings.json");
+            .Should().EndWith(Path.DirectorySeparatorChar + Path.Combine(".claude", "settings.json"));
     }
 }

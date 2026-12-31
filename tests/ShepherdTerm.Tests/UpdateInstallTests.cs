@@ -280,8 +280,10 @@ public sealed class UpdateInstallTests : IDisposable
     /// the input: parsed with the real parser (powershell.exe, parse only, nothing is executed).
     /// </summary>
     [Fact]
+    [Trait("OS", "Windows")]
     public void Script_HostilePaths_ParseAsPlainStrings()
     {
+        if (!OperatingSystem.IsWindows()) return; // needs Windows PowerShell's parser (powershell.exe)
         var hostileTarget = Path.Combine(_temp, "x'; Start-Process calc; '\x2019; $(calc) `n \"y\" [z]");
         var hostileSource = Path.Combine(_temp, "src$env:TEMP'+'z");
         var scriptPath = Path.Combine(_temp, "update.ps1");

@@ -7,7 +7,8 @@ namespace ShepherdTerm.Core.Config;
 /// Reads Ghostty configuration files for themes, fonts, and colors.
 /// Ghostty config format: key = value, one per line, # for comments.
 /// Paths: %USERPROFILE%\.config\ghostty\config (primary),
-/// %APPDATA%\ghostty\config (fallback)
+/// %APPDATA%\ghostty\config (fallback); macOS/Linux: $XDG_CONFIG_HOME/ghostty/config
+/// (default ~/.config/ghostty/config), on macOS then ~/Library/Application Support/com.mitchellh.ghostty/config.
 /// </summary>
 public class GhosttyConfigReader
 {
@@ -17,13 +18,31 @@ public class GhosttyConfigReader
     /// The user's Ghostty config files; a Shepherd Term instance with its own data folder (<c>STERM_HOME</c>)
     /// reads only <c>&lt;home&gt;\ghostty\config</c>, so it doesn't pick up the user's fonts and theme.
     /// </summary>
-    public static string[] ConfigPathsFor(ShepherdInstance instance) => instance.IsDefaultHome
-        ?
-        [
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "ghostty", "config"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ghostty", "config"),
-        ]
-        : [instance.PathFor("ghostty", "config")];
+    public static string[] ConfigPathsFor(ShepherdInstance instance) => ConfigPathsFor(instance, Environment.GetEnvironmentVariable);
+
+    /// <summary><see cref="ConfigPathsFor(ShepherdInstance)"/> with an injected environment (HOME / XDG_CONFIG_HOME on macOS/Linux).</summary>
+    public static string[] ConfigPathsFor(ShepherdInstance instance, Func<string, string?> environment)
+    {
+        if (!instance.IsDefaultHome)
+            return [instance.PathFor("ghostty", "config")];
+        if (instance.Os == Platform.OsKind.Windows)
+        {
+            return
+            [
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "ghostty", "config"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ghostty", "config"),
+            ];
+        }
+
+        var os = instance.Os;
+        var home = environment("HOME") is { Length: > 0 } h ? h : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var xdg = environment("XDG_CONFIG_HOME");
+        var configRoot = !string.IsNullOrEmpty(xdg) && xdg.StartsWith('/') ? xdg : Platform.HostOs.Join(os, home, ".config");
+        var paths = new List<string> { Platform.HostOs.Join(os, configRoot, "ghostty", "config") };
+        if (os == Platform.OsKind.MacOS)
+            paths.Add(Platform.HostOs.Join(os, home, "Library", "Application Support", "com.mitchellh.ghostty", "config"));
+        return [.. paths];
+    }
 
     /// <summary>True when the user has a Ghostty config file (it then takes precedence over the Shepherd Term theme).</summary>
     public static bool HasConfigFile() => ConfigPaths.Any(File.Exists);

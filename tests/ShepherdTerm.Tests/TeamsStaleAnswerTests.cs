@@ -370,8 +370,10 @@ public class TerminalSessionPromptCountTests
 public class ShellChildProcessesTests
 {
     [Fact]
+    [Trait("OS", "Windows")]
     public void ProcessWithRunningChild_HasChild()
     {
+        if (!OperatingSystem.IsWindows()) return;
         using var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c ping -n 10 127.0.0.1 >nul")
         {
             CreateNoWindow = true,
@@ -380,6 +382,26 @@ public class ShellChildProcessesTests
         try
         {
             ShellChildProcesses.HasChild(Environment.ProcessId).Should().BeTrue();
+        }
+        finally
+        {
+            child.Kill(entireProcessTree: true);
+        }
+    }
+
+    [Fact]
+    [Trait("OS", "Unix")]
+    public void ProcessWithRunningChild_HasChild_Unix()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/bin/sleep", "10")
+        {
+            UseShellExecute = false,
+        })!;
+        try
+        {
+            ShellChildProcesses.HasChild(Environment.ProcessId).Should().BeTrue();
+            ShellChildProcesses.ChildNames([Environment.ProcessId])![Environment.ProcessId].Should().Contain("sleep");
         }
         finally
         {

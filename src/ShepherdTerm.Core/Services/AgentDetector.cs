@@ -1,3 +1,6 @@
+using System.Runtime.Versioning;
+using ShepherdTerm.Core.Services.Resume;
+
 namespace ShepherdTerm.Core.Services;
 
 public enum AgentType
@@ -70,6 +73,19 @@ public static class AgentDetector
     };
 
     private static List<string> GetChildProcessNames(int parentPid)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return ProcessTreeProviders.Default.GetProcesses()
+                .Where(p => p.ParentProcessId == parentPid && p.ProcessId != parentPid)
+                .Select(p => p.Name)
+                .ToList();
+        }
+        return GetChildProcessNamesWmi(parentPid);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static List<string> GetChildProcessNamesWmi(int parentPid)
     {
         var names = new List<string>();
         try

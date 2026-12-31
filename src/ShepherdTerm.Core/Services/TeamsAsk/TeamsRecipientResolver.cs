@@ -65,6 +65,9 @@ public sealed class TeamsRecipientResolver
     /// </summary>
     public static string? GetWindowsUpn()
     {
+        // secur32 exists only on Windows; elsewhere there is no sign-in UPN (configured/learned still work).
+        if (!OperatingSystem.IsWindows())
+            return null;
         try
         {
             uint size = 256;

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.Versioning;
 using System.Text;
 using ShepherdTerm.Core.IPC;
 using ShepherdTerm.Core.Terminal;
@@ -17,7 +18,9 @@ namespace ShepherdTerm.Tests.Perf;
 /// Opt-in (STERM_PERF=1); prints numbers, asserts nothing.
 /// </summary>
 [Trait("Category", "Perf")]
+[Trait("OS", "Windows")]
 [Collection("DaemonIpc")]
+[SupportedOSPlatform("windows")]
 public class ConPtyPerfTests(ITestOutputHelper output)
 {
     private const string Marker = "PERFDONE";
@@ -28,7 +31,7 @@ public class ConPtyPerfTests(ITestOutputHelper output)
     [Fact]
     public async Task Throughput_RealShell()
     {
-        if (!Enabled) return;
+        if (!Enabled || !OperatingSystem.IsWindows()) return;
         int lines = int.TryParse(Environment.GetEnvironmentVariable("STERM_PERF_LINES"), out var l) ? l : 50_000;
         var file = Path.Combine(Path.GetTempPath(), "sterm-perf", $"lines-{lines}.txt");
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
@@ -55,7 +58,7 @@ public class ConPtyPerfTests(ITestOutputHelper output)
     [Fact]
     public async Task EchoLatency_RealShell()
     {
-        if (!Enabled) return;
+        if (!Enabled || !OperatingSystem.IsWindows()) return;
         foreach (var shell in new[] { "cmd.exe", PowerShell })
             foreach (var mode in Enum.GetValues<Mode>().Where(m => m != Mode.RawOpenConsole || OpenConsolePty.Available))
             {

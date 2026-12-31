@@ -76,6 +76,11 @@ public static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        // Hidden: the macOS/Linux pty launcher (setsid + controlling tty + execve; see UnixPtyExec).
+        // First, before anything else runs: it replaces this process with the pane's shell.
+        if (args.Length > 0 && args[0] == ShepherdTerm.Core.Terminal.Pty.UnixPtySpawner.LauncherVerb)
+            return ShepherdTerm.Core.Terminal.Pty.UnixPtyExec.Run(args[1..]);
+
         args = ApplyGlobalOptions(args);
         if (args.Length == 0)
         {

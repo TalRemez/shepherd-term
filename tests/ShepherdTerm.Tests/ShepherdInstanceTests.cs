@@ -197,7 +197,8 @@ public class ShepherdInstanceTests
     public void GhosttyConfig_DefaultHome_ReadsTheUsersConfig()
     {
         var paths = GhosttyConfigReader.ConfigPathsFor(ShepherdInstance.Resolve([], Env()));
-        paths.Should().HaveCount(2);
+        // Windows: %USERPROFILE%\.config + %APPDATA%; macOS: XDG + Application Support; Linux: XDG only.
+        paths.Should().HaveCount(OperatingSystem.IsLinux() ? 1 : 2);
         paths[0].Should().EndWith(Path.Combine(".config", "ghostty", "config"));
     }
 
