@@ -46,7 +46,8 @@
       <Grid ColumnDefinitions="*,Auto">
         <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
           <TextBlock x:Name="GitBranchText" FontSize="11" Foreground="{DynamicResource ForegroundDimBrush}"
-                     Text="{Binding SelectedWorkspace.GitBranch, StringFormat='⎇ {0}', FallbackValue=''}" />
+                     Text="{Binding SelectedWorkspace.GitBranch, StringFormat='⎇ {0}', FallbackValue=''}"
+                     IsVisible="{Binding SelectedWorkspace.GitBranch, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
           <TextBlock x:Name="CwdText" FontSize="11" Foreground="{DynamicResource ForegroundDimBrush}"
                      Text="{Binding SelectedWorkspace.WorkingDirectory, FallbackValue=''}" />
         </StackPanel>
