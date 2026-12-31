@@ -106,6 +106,28 @@ public class ShepherdSettingsConfigTests
     }
 
     [Fact]
+    public void PaneHeaderColors_DefaultEmpty_MeansThemeLook()
+    {
+        var s = new ShepherdSettings();
+        s.PaneHeaderBackground.Should().BeEmpty();
+        s.PaneHeaderForeground.Should().BeEmpty();
+        // An older settings.json without the keys keeps today's header.
+        LoadLike("{\"fontSize\": 13}").PaneHeaderBackground.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void PaneHeaderColors_RoundTripJson()
+    {
+        var s = new ShepherdSettings { PaneHeaderBackground = "#FF1E3A8A", PaneHeaderForeground = "#FFFDE68A" };
+        var json = JsonSerializer.Serialize(s, Options);
+        json.Should().Contain("\"paneHeaderBackground\": \"#FF1E3A8A\"").And.Contain("\"paneHeaderForeground\": \"#FFFDE68A\"");
+
+        var back = JsonSerializer.Deserialize<ShepherdSettings>(json, Options)!;
+        back.PaneHeaderBackground.Should().Be("#FF1E3A8A");
+        back.PaneHeaderForeground.Should().Be("#FFFDE68A");
+    }
+
+    [Fact]
     public void Json_UsesCamelCaseAndIsIndented()
     {
         var json = JsonSerializer.Serialize(new ShepherdSettings(), Options);

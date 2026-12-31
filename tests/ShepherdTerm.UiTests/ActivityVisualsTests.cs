@@ -1,15 +1,18 @@
+using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using ShepherdTerm.Controls;
 using ShepherdTerm.Core.Config;
 using ShepherdTerm.Core.Services;
 using ShepherdTerm.ViewModels;
 using FluentAssertions;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace ShepherdTerm.UiTests;
 
@@ -18,7 +21,7 @@ namespace ShepherdTerm.UiTests;
 /// flash storyboard and its static fallback. The options are a process-wide static, so every test
 /// that changes them lives in this class (xUnit runs a class's tests one at a time).
 /// </summary>
-public class ActivityVisualsTests
+public class ActivityVisualsTests(ITestOutputHelper output)
 {
     private static readonly Color Blue = Color.FromRgb(0x3B, 0x82, 0xF6);
     private static readonly Color Black = Color.FromRgb(0x11, 0x18, 0x27);
@@ -266,4 +269,70 @@ public class ActivityVisualsTests
         (o.Enabled, o.Glyphs, o.Pulse, o.FlashWorkspaces, o.TabDots).Should().Be((true, true, true, true, true));
         (o.Working, o.Idle, o.NeedsInput).Should().Be((Blue, Black, Red));
     }
+
+    // ── Custom pane header color (Settings → Appearance → Pane header) ──
+
+    private static readonly Color CustomHeader = Color.FromRgb(0x1E, 0x3A, 0x8A);
+
+    [Theory]
+    [InlineData(0x1E, 0x3A, 0x8A)]
+    [InlineData(0xEF, 0x44, 0x44)] // even the needs-you red itself
+    public void PaneHeader_CustomColor_KeepsTheStatusAccentAndBadge(byte r, byte g, byte b) => WithOptions(new ActivityVisualOptions(), () =>
+    {
+        var (header, title, close, badge) = PaneHeaderStyleTests.NewHeader();
+        var frame = new Border { BorderBrush = Brushes.Gray };
+        var chrome = new PaneActivityChrome(header, frame, badge, Brushes.Gray);
+        var style = new PaneHeaderStyle(header, title, close);
+        style.Apply(new PaneHeaderOptions { Background = Color.FromRgb(r, g, b) });
+
+        chrome.Apply(PaneActivity.NeedsInput);
+        // A settings change re-applies the header colors while the pane needs the user.
+        style.Apply(new PaneHeaderOptions { Background = Color.FromRgb(r, g, b) });
+
+        header.BorderThickness.Should().Be(new Thickness(0, 0, 0, 2), "the 2 px accent line stays under the header");
+        ColorOf(chrome.HeaderAccent).Should().Be(Red);
+        ((SolidColorBrush)chrome.HeaderAccent).HasAnimatedProperties.Should().BeTrue("the pulse still runs");
+        chrome.IsPulsing.Should().BeTrue();
+        badge.GlyphText.Should().Be("!", "the non-color cue shows on any header color");
+        badge.IsPulsing.Should().BeTrue();
+        ColorOf(frame.BorderBrush).Should().Be(Red);
+
+        chrome.Apply(PaneActivity.Working);
+        ColorOf(chrome.HeaderAccent).Should().Be(Blue);
+        ColorOf(header.Background).Should().Be(Color.FromRgb(r, g, b), "the status never recolors the header itself");
+    });
+
+    [Fact]
+    public void PaneHeader_CustomColor_RendersWithAccentLine_Screenshot() => WithOptions(new ActivityVisualOptions(), () =>
+    {
+        const int W = 360, H = 24;
+        var (header, title, close, badge) = PaneHeaderStyleTests.NewHeader();
+        header.Height = H;
+        var frame = new Border { BorderBrush = Brushes.Gray };
+        var chrome = new PaneActivityChrome(header, frame, badge, Brushes.Gray);
+        new PaneHeaderStyle(header, title, close).Apply(new PaneHeaderOptions { Background = CustomHeader });
+        // Acknowledged = solid (not pulsing), so the pixels are deterministic.
+        chrome.Apply(PaneActivity.NeedsInput, acknowledged: true);
+
+        var host = new Border { Width = W, Height = H, Child = header, Background = Brushes.Black };
+        host.Measure(new Size(W, H));
+        host.Arrange(new Rect(0, 0, W, H));
+        host.UpdateLayout();
+        var rtb = new RenderTargetBitmap(W, H, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(host);
+        var path = Path.Combine(Path.GetTempPath(), "sterm-pane-header-custom.png");
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(rtb));
+        using (var file = File.Create(path))
+            encoder.Save(file);
+        output.WriteLine($"pane header screenshot: {path}");
+
+        var data = new byte[W * H * 4];
+        rtb.CopyPixels(data, W * 4, 0);
+        var px = new Pixels(data, W, H);
+        Pixels.Distance(px.At(250, 4), CustomHeader).Should().BeLessThan(6, "the strip is drawn in the chosen color");
+        Pixels.Distance(px.At(250, H - 1), Red).Should().BeLessThan(6, "the needs-you accent line is drawn on top");
+        px.CountNear(new Int32Rect(20, 3, 150, 15), Colors.White, 120).Should().BeGreaterThan(10, "white title on dark blue");
+        px.CountNear(new Int32Rect(W - 60, 2, 40, 18), Red, 60).Should().BeGreaterThan(10, "the red badge with its \"!\"");
+    });
 }
