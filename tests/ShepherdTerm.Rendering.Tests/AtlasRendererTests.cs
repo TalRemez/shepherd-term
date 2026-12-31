@@ -11,6 +11,21 @@ public class AtlasRendererTests
         Math.Abs(Argb.R(a) - Argb.R(b)) <= tol && Math.Abs(Argb.G(a) - Argb.G(b)) <= tol && Math.Abs(Argb.B(a) - Argb.B(b)) <= tol;
 
     [Fact]
+    public void RasterAtlas_IsSharedWithinAThread_ButNotAcrossThreads()
+    {
+        // The atlas isn't thread-safe; raster renderers on two threads must not share one
+        // (parallel test classes corrupted a shared atlas's dictionaries on macOS CI).
+        var m = CellMetrics.For(new FontMetricsKey("Consolas, Menlo, DejaVu Sans Mono", 14, 1));
+        var mine = GlyphAtlas.For(m, null);
+        GlyphAtlas.For(m, null).Should().BeSameAs(mine);
+        GlyphAtlas? other = null;
+        var thread = new Thread(() => other = GlyphAtlas.For(m, null));
+        thread.Start();
+        thread.Join();
+        other.Should().NotBeNull().And.NotBeSameAs(mine);
+    }
+
+    [Fact]
     public void EmptyScreen_IsThemeBackgroundEverywhere()
     {
         using var h = new RenderHarness();

@@ -70,7 +70,10 @@ internal sealed class GlyphAtlas : IDisposable
     {
         lock (Registry)
         {
-            var key = (metrics.Key, gr?.Handle ?? 0);
+            // A GPU atlas is shared by everything drawing with that context (one render thread). Raster
+            // atlases (no GRContext: CPU fallback, headless tests) are per thread, since the atlas
+            // isn't thread-safe and raster renderers can run on several threads at once.
+            var key = (metrics.Key, gr?.Handle ?? -(nint)Environment.CurrentManagedThreadId);
             if (!Registry.TryGetValue(key, out var atlas))
             {
                 atlas = new GlyphAtlas(metrics, gr);
