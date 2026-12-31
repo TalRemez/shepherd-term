@@ -36,6 +36,43 @@ Teams card tap → flow "wait for a response" → OneDrive answers\<questionId>.
 
 If the daemon is unavailable, the app runs a local `TerminalSession.Start()` instead (no persistence).
 
+## 1a. Cross-platform port (branch `avalonia-port`)
+
+An Avalonia app with a GPU glyph-atlas renderer is being built **beside** the WPF app (the WPF app stays the shipping app until the Avalonia one reaches parity; don't delete or break it). Status, measurements and remaining work: [docs/avalonia-port-report.md](docs/avalonia-port-report.md).
+
+| Project | Output | Role |
+|---|---|---|
+| `src/ShepherdTerm.Rendering` | library (`net10.0`) | UI-agnostic renderer: `FrameBuilder` (viewport → compact `TerminalFrame`), `GlyphAtlas` (glyphs rasterised once into 1024² pages), `AtlasRenderer` (instanced quads via `sk_canvas_draw_atlas`), `SoftwareBlitter` (CPU fallback), `TerminalFonts`/`CellMetrics` |
+| `src/ShepherdTerm.Avalonia` | `ShepherdTermX[.exe]` | Avalonia app (Windows, macOS, Linux): `Terminal/TerminalView*` (input + frame scheduling), `TerminalVisualHandler` (composition custom visual, draws on the render thread), `FramePacer`, `Platform/PlatformIntegration.cs` (taskbar flash vs Dock bounce/badge), `Perf/` (`--perf <scenario>` harness) |
+| `tests/ShepherdTerm.Rendering.Tests` | xUnit | Renderer pixel tests (headless Skia raster) + `Category=Perf` |
+| `tests/ShepherdTerm.Avalonia.Tests` | xUnit v3 + Avalonia.Headless | App shell tests (xunit v3 is required by `Avalonia.Headless.XUnit` 12) |
+
+Core, Daemon, CLI and `ShepherdTerm.Tests` target plain `net10.0` and run on Windows, macOS and Linux:
+
+- **PTY:** `Terminal/Pty/IPseudoTerminal` — `ConPtyTerminal` on Windows, `UnixPseudoTerminal` (openpty + `posix_spawn`, `TIOCSWINSZ` on resize; on macOS the child goes through the hidden `sterm pty-exec` launcher to get a controlling terminal).
+- **Pipes:** every pipe name goes through `IPC/PipeEndpoint` (named pipe on Windows; Unix domain socket in a short per-user directory on Unix — macOS caps socket paths at 104 bytes, Linux at 108; `PipeEndpoint` checks it). The daemon keeps an anchor server instance on Unix so the shared listening socket survives a client that connects and vanishes.
+- **Elsewhere:** `Platform/HostOs`, `Services/Resume/UnixProcessTree.cs` (`ProcessTreeProviders.Default`: /proc on Linux, `ps` on macOS), `Services/UserIdle` (macOS CoreGraphics), `Services/ShellDetector` (`$SHELL`, /etc/shells), `FileOpener` (`open` / `xdg-open`), per-OS data home in `ShepherdInstance` (macOS `~/Library/Application Support/ShepherdTerm`, Linux `$XDG_DATA_HOME/ShepherdTerm`).
+- **Tests:** Windows-only tests carry `[Trait("OS", "Windows")]`, Unix-only ones `[Trait("OS", "Unix")]` and do nothing on the other OS; CI on Unix runs `--filter "Category!=Live&Status!=KnownBug&OS!=Windows"`.
+
+Avalonia renderer invariants (measured; see the report before changing them):
+
+- The UI thread only copies the viewport under `LockForRead` and builds a `TerminalFrame` (no allocations at steady state; `FrameBuilderTests` checks it). Drawing happens on Avalonia's render thread in `TerminalVisualHandler`; never draw text with Avalonia `FormattedText`/`TextBlock` per cell.
+- **One frame in flight** per pane: the next frame is built when the render thread reports the previous one drawn, and at most once per display refresh (`FramePacer`). A change after a quiet period is never delayed. Don't go back to `RequestAnimationFrame` or a UI timer (capped at 30 fps).
+- Windows composition defaults: DirectComposition + `UseCompositionSwapChain` (`Program.cs`); WinUI composition and the other modes measured 15–55 ms slower key → screen. `STERM_AVALONIA_COMPOSITION` / `STERM_AVALONIA_SWAPCHAIN=0` override for experiments; `STERM_FRAME_TRACE` / `STERM_E2E_TRACE` log per-frame phases.
+- Colour-blind rules apply unchanged: status is never colour alone (spinner, "!", pulse, text).
+- Perf scenarios: `ShepherdTermX --perf <startup|render|contention|scroll|drag|echo|shell|shell-local|screenshot|memory> --home <temp>`; end to end key → screen on Windows: `bench/perf/screen-latency` (Windows.Graphics.Capture of the test window only — never capture other windows or the desktop).
+
+Commands:
+
+```powershell
+dotnet test tests/ShepherdTerm.Rendering.Tests --filter "Category!=Perf"
+dotnet test tests/ShepherdTerm.Avalonia.Tests
+dotnet run --project src/ShepherdTerm.Avalonia -- --instance dev --home $env:TEMP\sterm-dev   # separate instance
+bash scripts/package-macos.sh [osx-arm64|osx-x64] [version]                                 # unsigned .app (on macOS)
+```
+
+CI for the port: `.github/workflows/avalonia-port.yml` (pushes to `avalonia-port` only; Windows, macOS, Linux).
+
 ## 2. Key files
 
 | Area | File(s) |
@@ -94,7 +131,7 @@ CI (`.github/workflows/ci.yml`) runs the build plus both test projects in Releas
 
 Install for the user (only when asked; see Safety rules): `powershell -ExecutionPolicy Bypass -File scripts\install.ps1 [-Force] [-Launch] [-ClaudeHooks]`.
 
-Toolchain: .NET 10 SDK, C# 14 (`LangVersion 14`), nullable enabled, implicit usings, `TreatWarningsAsErrors`, `WarningLevel 7` (see `Directory.Build.props`). The UI targets `net10.0-windows10.0.17763.0`; Core/tests `net10.0-windows`.
+Toolchain: .NET 10 SDK, C# 14 (`LangVersion 14`), nullable enabled, implicit usings, `TreatWarningsAsErrors`, `WarningLevel 7` (see `Directory.Build.props`). The WPF UI and its tests target `net10.0-windows10.0.17763.0`; Core, Daemon, CLI, Rendering, the Avalonia app and their tests target `net10.0` (cross-platform).
 
 ## 4. Invariants (do not break)
 
