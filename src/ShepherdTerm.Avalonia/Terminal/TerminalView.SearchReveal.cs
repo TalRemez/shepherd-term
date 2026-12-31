@@ -27,6 +27,16 @@ public sealed partial class TerminalView
         RequestRender();
     }
 
+    /// <summary>Moves the current-match color to another highlight (index into the last <see cref="SetSearchHighlights"/> list).</summary>
+    public void SetCurrentSearchHighlight(int current)
+    {
+        if (current == _searchCurrent)
+            return;
+        _searchCurrent = current;
+        _searchVersion++;
+        RequestRender();
+    }
+
     public void ClearSearchHighlights()
     {
         if (_searchHits.Count == 0 && _searchCurrent < 0)
