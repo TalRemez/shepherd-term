@@ -1,10 +1,10 @@
 name: Avalonia port
 
-# The cross-platform (Avalonia) app on Windows, macOS and Linux. Runs only for the avalonia-port
-# branch; ci.yml (main) is unchanged.
+# The cross-platform (Avalonia) app on Windows, macOS and Linux. Runs only for the avalonia-port(-2)
+# branches; ci.yml (main) is unchanged.
 on:
   push:
-    branches: [avalonia-port]
+    branches: [avalonia-port, avalonia-port-2]
   workflow_dispatch:
 
 concurrency:
