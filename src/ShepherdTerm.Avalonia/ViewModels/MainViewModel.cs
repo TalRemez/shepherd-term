@@ -46,6 +46,7 @@ public partial class MainViewModel : ObservableObject
             UpdateWorkspaceNotificationCounts();
         };
         PaneActivityHub.Attach(this);
+        AgentDashboardHub.Attach(this);
 
         // Same as the WPF app: the layout is always restored (the RestoreSessionOnStartup setting is not consulted there either).
         var session = SessionPersistenceService.Load();

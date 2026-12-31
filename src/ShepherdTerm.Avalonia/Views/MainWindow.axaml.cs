@@ -45,7 +45,8 @@ public partial class MainWindow : Window
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
         viewModel.WindowBoundsProvider = CurrentBounds;
         WatchWorkspace(viewModel.SelectedWorkspace);
-        SplitHost.LocalInput += paneId => PaneActivityHub.OnLocalInput(paneId);
+        // The dashboard recorder sees local input before the status hub reacts to it.
+        SplitHost.LocalInput += paneId => { AgentDashboardHub.OnLocalInput(paneId); PaneActivityHub.OnLocalInput(paneId); };
         SplitHost.Surface = viewModel.SelectedWorkspace?.SelectedSurface;
         PaneActivityHub.AttachWindow(this);
 

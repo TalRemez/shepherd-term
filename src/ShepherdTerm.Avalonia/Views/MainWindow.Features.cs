@@ -1,0 +1,36 @@
+using Avalonia.Input;
+using ShepherdTerm.Avalonia.ViewModels;
+
+namespace ShepherdTerm.Avalonia.Views;
+
+/// <summary>
+/// The one place the feature partials (MainWindow.Dashboard/Notifications/Updates/…) are wired into
+/// the window's lifecycle, shortcuts and menus. A partial method can only have one implementation,
+/// so features expose Init*/…OnOpened/…Shortcut members and this file calls them in order.
+/// </summary>
+public partial class MainWindow
+{
+    partial void InitializeFeatures()
+    {
+        InitDashboard();
+        InitNotifications();
+    }
+
+    partial void FeaturesOnOpened()
+    {
+        UpdatesOnOpened();
+    }
+
+    partial void FeatureShortcut(Key key, bool primary, bool shift, bool alt, ref bool handled)
+    {
+        if (!handled) handled = DashboardShortcut(key, primary, shift, alt);
+    }
+
+    partial void ExtendWorkspaceMenu(WorkspaceViewModel workspace, List<object> items)
+    {
+    }
+
+    /// <summary>Command palette entries contributed by the features.</summary>
+    private IEnumerable<PaletteEntry> FeaturePaletteItems() =>
+        DashboardPaletteItems().Concat(QuickKeyPaletteItems()).Concat(UpdatePaletteItems());
+}
