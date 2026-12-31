@@ -81,7 +81,8 @@ public class FileLinkViewTests
         var opener = new FakeOpener();
         h.View.FileLinkOpener = opener;
         h.Session.WorkingDirectory = dir;
-        h.Feed(ViewHarness.HideCursor + @"Foo.cs(3,7): error in src\foo.cs:12:5");
+        // Compiler output uses the platform's separator (a backslash is a file-name character on Unix).
+        h.Feed(ViewHarness.HideCursor + $"Foo.cs(3,7): error in src{Path.DirectorySeparatorChar}foo.cs:12:5");
         h.Frame();
 
         var pt = h.CellCenter(0, 25);
