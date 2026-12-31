@@ -1,3 +1,4 @@
+using ShepherdTerm.Core.Config;
 using ShepherdTerm.Core.Terminal;
 
 namespace ShepherdTerm.Rendering;
@@ -58,10 +59,33 @@ public sealed partial class FrameBuilder
     /// <summary>UI-thread text measurer (same fonts the renderer draws overlays with).</summary>
     public UiText UiText => _ui;
 
+    private PaneHeaderColors _headerColors = PaneHeaderColors.Default;
+
+    /// <summary>
+    /// Pane header colors (Settings → Appearance → Pane header) for the sticky command header.
+    /// Default = derived from the terminal background as before.
+    /// </summary>
+    public PaneHeaderColors HeaderColors
+    {
+        get => _headerColors;
+        set => _headerColors = value ?? PaneHeaderColors.Default;
+    }
+
     private uint HeaderBackground()
     {
+        if (_headerColors.Background is { } custom)
+            return Argb.FromRgb(custom.R, custom.G, custom.B);
         var bg = _themeBg;
         return Argb.FromRgb((byte)Math.Min(255, Argb.R(bg) + 18), (byte)Math.Min(255, Argb.G(bg) + 18), (byte)Math.Min(255, Argb.B(bg) + 22));
+    }
+
+    /// <summary>Sticky header text: the theme foreground by default, else the header title color (contrast on the header background).</summary>
+    private uint HeaderForeground(uint headerBg)
+    {
+        if (_headerColors.IsDefault)
+            return _themeFg;
+        var title = _headerColors.TitleOn(new TerminalColor(Argb.R(headerBg), Argb.G(headerBg), Argb.B(headerBg)));
+        return Argb.FromRgb(title.R, title.G, title.B);
     }
 
     public static uint StatusColor(bool finished, int? exitCode) =>
@@ -187,7 +211,9 @@ public sealed partial class FrameBuilder
             if (state.Metrics is { } m)
                 StickyRect = ((float)state.GridLeft, 0, (float)(cols * m.CellWidth), (float)m.CellHeight);
             // Over the row-0 glyphs: decorations draw after them, the header text in the top layer.
-            frame.AddDecoration(0, -gutter, cols + gutter, HeaderBackground(), RectKind.Cell);
+            uint headerBg = HeaderBackground();
+            uint headerFg = HeaderForeground(headerBg);
+            frame.AddDecoration(0, -gutter, cols + gutter, headerBg, RectKind.Cell);
             frame.AddDecoration(0, 0, cols, Argb.WithAlpha(color, 200), RectKind.Underline);
             if (gutter > 0)
             {
@@ -199,8 +225,8 @@ public sealed partial class FrameBuilder
                 g.CodePoint = BlockLayout.GutterCodePoint(f.Finished, f.ExitCode);
                 g.Combining = null;
             }
-            int col = AddTextGlyphs(frame, 0, 0, cols, "❯ ", _themeFg, top: true);
-            AddTextGlyphs(frame, 0, col, cols - col, f.Command, _themeFg, top: true);
+            int col = AddTextGlyphs(frame, 0, 0, cols, "❯ ", headerFg, top: true);
+            AddTextGlyphs(frame, 0, col, cols - col, f.Command, headerFg, top: true);
             return;
         }
     }

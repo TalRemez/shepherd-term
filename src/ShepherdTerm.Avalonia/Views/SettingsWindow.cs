@@ -241,6 +241,7 @@ public sealed partial class SettingsWindow : Window
         _themePreview.BorderBrush = SettingsKit.Border;
         _themePreview.Child = _themePreviewText;
         s.Children.Add(SettingsKit.Row("Theme", SettingsKit.Horizontal(ThemeCombo, _themePreview)));
+        s.Children.Add(BuildPaneHeaderRow());
 
         OpacitySlider.ValueChanged += (_, _) => _opacityText.Text = $"{OpacitySlider.Value:P0}";
         s.Children.Add(SettingsKit.Row("Opacity", SettingsKit.Horizontal(OpacitySlider, _opacityText)));
@@ -457,6 +458,7 @@ public sealed partial class SettingsWindow : Window
         _opacityText.Text = $"{OpacitySlider.Value:P0}";
         CursorStyleCombo.SelectedItem = CursorStyles.FirstOrDefault(c => string.Equals(c, s.CursorStyle, StringComparison.OrdinalIgnoreCase)) ?? "bar";
         CursorBlinkCheck.IsChecked = s.CursorBlink;
+        LoadPaneHeaderSettings(s);
 
         var shellIndex = _shells.FindIndex(sh => string.Equals(sh.Path, s.DefaultShell, StringComparison.OrdinalIgnoreCase));
         ShellCombo.SelectedIndex = shellIndex >= 0 ? shellIndex : _shells.Count > 0 ? 0 : -1;
@@ -529,6 +531,7 @@ public sealed partial class SettingsWindow : Window
         s.Opacity = OpacitySlider.Value;
         s.CursorStyle = CursorStyleCombo.SelectedItem as string ?? "bar";
         s.CursorBlink = CursorBlinkCheck.IsChecked == true;
+        SavePaneHeaderSettings(s);
 
         s.DefaultShell = ShellCombo.SelectedIndex >= 0 && ShellCombo.SelectedIndex < _shells.Count ? _shells[ShellCombo.SelectedIndex].Path : s.DefaultShell;
         s.DefaultShellArgs = ShellArgsBox.Text ?? "";

@@ -206,10 +206,14 @@ public class BlockFrameTests
         worst.Should().BeLessThanOrEqualTo(2, "the CPU fallback must look like the GPU path (rounding only)");
     }
 
-    [Fact]
-    public void Build_SteadyState_WithBlocksOn_DoesNotAllocate()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // Settings → Appearance → Pane header colors the sticky header
+    public void Build_SteadyState_WithBlocksOn_DoesNotAllocate(bool customHeader)
     {
         using var h = new RenderHarness(cols: 120, rows: 30, blocks: BlockOptions.AllOn);
+        if (customHeader)
+            h.Builder.HeaderColors = new Core.Config.PaneHeaderColors(new TerminalColor(0xFD, 0xE6, 0x8A), null);
         var output = new StringBuilder();
         for (int i = 0; i < 40; i++)
             output.Append($"\u001b[3{i % 7 + 1}mline {i} \u001b[41m bg \u001b[0m 日本 é\r\n");

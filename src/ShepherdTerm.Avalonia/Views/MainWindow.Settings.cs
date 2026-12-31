@@ -1,4 +1,5 @@
 using Avalonia.Input;
+using ShepherdTerm.Core.Config;
 
 namespace ShepherdTerm.Avalonia.Views;
 
@@ -12,7 +13,13 @@ public partial class MainWindow
     {
         SettingsButton.Click += (_, _) => _ = OpenSettingsAsync();
         global::Avalonia.Controls.ToolTip.SetTip(SettingsButton, $"Settings ({Terminal.Shortcuts.Label(",")})");
+        // Pane header colors: every SplitPaneHost pane (also cached tabs) re-applies on Changed.
+        ApplyPaneHeaderSettings();
+        SettingsService.SettingsChanged += () => global::Avalonia.Threading.Dispatcher.UIThread.Post(ApplyPaneHeaderSettings);
     }
+
+    private static void ApplyPaneHeaderSettings() =>
+        Controls.PaneHeaderSettings.Set(PaneHeaderColors.FromSettings(SettingsService.Current));
 
     /// <summary>Ctrl/Cmd+, (coordinator: call from FeatureShortcut).</summary>
     private bool SettingsShortcut(Key key, bool primary, bool shift, bool alt)
