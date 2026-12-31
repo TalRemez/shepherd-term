@@ -404,6 +404,44 @@
                             </StackPanel>
                         </Grid>
 
+                        <!-- Pane header (the strip with the pane title, status badge and close button) -->
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Pane header" Style="{StaticResource SectionLabel}" />
+                            <StackPanel Grid.Column="1">
+                                <StackPanel Orientation="Horizontal">
+                                    <Border x:Name="PaneHeaderPreview" Width="120" Height="22" CornerRadius="3"
+                                            BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Margin="0,0,8,0"
+                                            Padding="6,0" ToolTip="Preview of the pane header">
+                                        <TextBlock x:Name="PaneHeaderPreviewText" Text="Pane title" FontSize="11"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+                                    <TextBox x:Name="PaneHeaderBackgroundHexBox" Style="{StaticResource SettingsTextBox}" Width="110" Margin="0,0,8,0"
+                                             ToolTip="Background color (#RRGGBB). Empty = theme default."
+                                             TextChanged="PaneHeaderHexBox_TextChanged" />
+                                    <Button Content="Pick" Style="{StaticResource ShepherdButton}" Padding="10,5"
+                                            Click="PickPaneHeaderBackground_Click" />
+                                    <Button Content="Reset" Style="{StaticResource ShepherdButton}" Padding="10,5" Margin="8,0,0,0"
+                                            ToolTip="Back to the theme's header color and automatic text color"
+                                            Click="ResetPaneHeaderColors_Click" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                    <TextBlock Text="Text" FontSize="12" Foreground="{StaticResource ForegroundDimBrush}"
+                                               VerticalAlignment="Center" Width="128" />
+                                    <TextBox x:Name="PaneHeaderForegroundHexBox" Style="{StaticResource SettingsTextBox}" Width="110" Margin="0,0,8,0"
+                                             ToolTip="Title color (#RRGGBB). Empty = black or white, whichever reads better."
+                                             TextChanged="PaneHeaderHexBox_TextChanged" />
+                                    <Button Content="Pick" Style="{StaticResource ShepherdButton}" Padding="10,5"
+                                            Click="PickPaneHeaderForeground_Click" />
+                                </StackPanel>
+                                <TextBlock FontSize="11" Foreground="{StaticResource ForegroundDimBrush}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                           Text="Also colors the sticky command header. Empty = theme default; the agent status line, &quot;!&quot; and pulse stay visible on any color." />
+                            </StackPanel>
+                        </Grid>
+
                         <!-- Opacity -->
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>

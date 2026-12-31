@@ -182,6 +182,7 @@ public partial class SettingsWindow : Window
         LoadAgentStatusSettings(s);
         LoadIntegrationSettings();
         LoadHighlightSettings(s);
+        LoadPaneHeaderSettings(s);
 
         UseCustomTerminalColorsCheck.IsChecked = s.UseCustomTerminalColors;
 
@@ -212,6 +213,7 @@ public partial class SettingsWindow : Window
         s.Opacity = OpacitySlider.Value;
         s.CursorStyle = CursorStyleCombo.SelectedItem as string ?? "bar";
         s.CursorBlink = CursorBlinkCheck.IsChecked == true;
+        SavePaneHeaderSettings(s);
 
         s.DefaultShell = ShellCombo.SelectedValue as string ?? "";
         s.DefaultShellArgs = ShellArgsBox.Text;

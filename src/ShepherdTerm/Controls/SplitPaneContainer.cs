@@ -21,6 +21,8 @@ public class SplitPaneContainer : ContentControl
     private readonly Dictionary<string, PaneActivityChrome> _activityChrome = [];
     // Agent quick-key bars of the panes currently shown (rebuilt with the layout).
     private readonly Dictionary<string, AgentQuickKeyBar> _quickKeyBars = [];
+    // Header colors of the panes currently shown (rebuilt with the layout).
+    private readonly Dictionary<string, PaneHeaderStyle> _headerStyles = [];
 
     public event Action? SearchRequested;
 
@@ -38,12 +40,16 @@ public class SplitPaneContainer : ContentControl
         {
             ActivityVisualSettings.Changed -= RefreshActivityChrome;
             ActivityVisualSettings.Changed += RefreshActivityChrome;
+            PaneHeaderSettings.Changed -= RefreshHeaderStyles;
+            PaneHeaderSettings.Changed += RefreshHeaderStyles;
+            RefreshHeaderStyles();
             ShepherdTerm.Services.AgentQuickKeysHub.PaneChanged -= OnQuickKeysChanged;
             ShepherdTerm.Services.AgentQuickKeysHub.PaneChanged += OnQuickKeysChanged;
         };
         Unloaded += (_, _) =>
         {
             ActivityVisualSettings.Changed -= RefreshActivityChrome;
+            PaneHeaderSettings.Changed -= RefreshHeaderStyles;
             ShepherdTerm.Services.AgentQuickKeysHub.PaneChanged -= OnQuickKeysChanged;
         };
     }
@@ -123,6 +129,16 @@ public class SplitPaneContainer : ContentControl
             chrome.Refresh();
     }
 
+    /// <summary>Re-applies the pane header colors to the panes shown (settings changed, no rebuild).</summary>
+    public void RefreshHeaderStyles()
+    {
+        var options = PaneHeaderSettings.Current;
+        foreach (var style in _headerStyles.Values)
+            style.Apply(options);
+        foreach (var terminal in _terminalCache.Values)
+            terminal.StickyHeaderColors = options;
+    }
+
     /// <summary>
     /// Updates only focus-related visual state on cached terminals without
     /// rebuilding the entire UI tree.
@@ -150,6 +166,7 @@ public class SplitPaneContainer : ContentControl
 
         _activityChrome.Clear();
         _quickKeyBars.Clear();
+        _headerStyles.Clear();
 
         // Zoom mode: show only the focused pane full-size
         if (_surface.IsZoomed && _surface.FocusedPaneId != null)
@@ -330,6 +347,11 @@ public class SplitPaneContainer : ContentControl
         headerGrid.Children.Add(activityBadge);
         headerGrid.Children.Add(closeButton);
         header.Child = headerGrid;
+
+        var headerStyle = new PaneHeaderStyle(header, titleText, closeButton);
+        headerStyle.Apply(PaneHeaderSettings.Current);
+        _headerStyles[paneId] = headerStyle;
+        terminal.StickyHeaderColors = PaneHeaderSettings.Current;
 
         panel.Children.Add(header);
 

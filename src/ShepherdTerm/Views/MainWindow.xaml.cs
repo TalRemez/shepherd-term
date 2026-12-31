@@ -76,6 +76,8 @@ public partial class MainWindow : Window
         var theme = ShepherdTerm.Core.Config.TerminalThemes.GetEffective(settings);
 
         Opacity = Math.Clamp(settings.Opacity, 0.5, 1.0);
+        // Pane header colors: every SplitPaneContainer (also hidden surfaces) re-applies on Changed.
+        ShepherdTerm.Controls.PaneHeaderSettings.Set(ShepherdTerm.Controls.PaneHeaderOptions.FromSettings(settings));
 
         // Update every terminal in the window (previously only the first split container found was
         // updated, so other surfaces kept their old colors/font).

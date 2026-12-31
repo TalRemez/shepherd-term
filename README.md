@@ -58,7 +58,7 @@ Shepherd Term is a fun family project: I built it for my own agent-heavy days an
 | Where did that command start, did it fail? | **Command blocks** (Warp-style, from OSC 133): ✓ / ✗ + exit code per command, copy output, collapse, re-run, sticky command header | Automatic with shell integration; `Ctrl+Shift+↑/↓` jump |
 | Jumping from an error to the file | **Clickable file paths**: `C:\…`, `/c/…`, `src/foo.cs:12:5`, `Foo.cs(12,5)` open in VS Code / Cursor / your editor | `Ctrl+click` |
 | Agent output is a wall of one color | **Highlight rules**: tool calls, diffs, errors, paths, durations colored (color-blind-safe palette) | On by default; Settings → Highlighting |
-| Personal taste | Themes, fonts, cursor, Ghostty config import | `Ctrl+,` |
+| Personal taste | Themes, fonts, cursor, pane header color, Ghostty config import | `Ctrl+,` |
 
 ---
 
@@ -459,6 +459,8 @@ With shell integration (OSC 133 prompt marks, e.g. oh-my-posh, VS Code's/Windows
 **Fonts:** the terminal uses the configured font (default *Cascadia Code*). If it isn't installed, Shepherd Term falls back to Cascadia Mono → Consolas → …, then adds an installed Nerd Font (Mono variant preferred) and Segoe UI Symbol/Emoji for icons. Short Nerd Font names like `MesloLGM NF` work too.
 
 **Shell:** by default Shepherd Term picks PowerShell 7 (`pwsh`) if installed, else Windows PowerShell, else `cmd`. Change it in Settings or per pane.
+
+**Pane header color:** **Settings → Appearance → Pane header** colors the strip at the top of each pane (title, status badge, close button) and the sticky command header. Pick a background (`paneHeaderBackground`, `#RRGGBB`); the title turns black or white automatically for contrast, or set your own text color (`paneHeaderForeground`). **Reset** (or empty values) brings back the theme's look. Saving applies it to open panes at once. The agent status line under the header, the **!** badge and the pulse stay on top of any color.
 
 ---
 
