@@ -32,20 +32,29 @@ public sealed class ScrollbackBuffer<T>
     /// <summary>
     /// Adds an item to the end. If at capacity, the oldest item is overwritten.
     /// </summary>
-    public void Add(T item)
+    public void Add(T item) => Add(item, out _);
+
+    /// <summary>
+    /// Adds an item to the end. Returns true when the buffer was full and the oldest item was
+    /// dropped to make room; <paramref name="dropped"/> is that item (so callers can reuse it).
+    /// </summary>
+    public bool Add(T item, out T? dropped)
     {
         int insertIndex = (_head + _count) % _items.Length;
-        _items[insertIndex] = item;
 
         if (_count < _items.Length)
         {
+            _items[insertIndex] = item;
             _count++;
+            dropped = default;
+            return false;
         }
-        else
-        {
-            // Buffer is full — advance head (oldest item is overwritten)
-            _head = (_head + 1) % _items.Length;
-        }
+
+        // Buffer is full — the slot to write is the oldest item's; advance head past it.
+        dropped = _items[insertIndex];
+        _items[insertIndex] = item;
+        _head = (_head + 1) % _items.Length;
+        return true;
     }
 
     /// <summary>

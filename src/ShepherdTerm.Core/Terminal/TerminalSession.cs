@@ -29,6 +29,32 @@ public sealed class TerminalSession : IDisposable
     // can never deadlock against a UI-thread reader waiting for the lock.
     private readonly List<Action> _pendingEvents = [];
 
+    // Output is parsed in slices with the lock released in between, so a UI reader never waits
+    // for a whole 64 KB chunk. True (under the lock) while a chunk is partly parsed; see
+    // AtChunkBoundary. _boundaryWaiters counts threads waiting in AtChunkBoundary.
+    private bool _chunkInProgress;
+    private int _boundaryWaiters;
+
+    /// <summary>Bytes parsed per slice before checking whether to release the lock.</summary>
+    internal const int ParseSliceBytes = 1024;
+
+    /// <summary>Longest the parser holds the lock in one go when no reader signals that it waits.</summary>
+    internal static readonly TimeSpan MaxParseHold = TimeSpan.FromMilliseconds(2);
+
+    // How long the parser steps aside for a signalled reader before re-taking the lock anyway.
+    private static readonly TimeSpan MaxReaderWait = TimeSpan.FromMilliseconds(5);
+
+    // A plain lock() waiter can't be seen, only guessed from Monitor.LockContentionCount (all
+    // locks in the process). After a hold during which it rose, the parser offers the lock for
+    // BlockedWaiterGrace after each of the next OfferHoldsAfterContention holds, until someone
+    // takes it. Read-thread only.
+    private static readonly TimeSpan BlockedWaiterGrace = TimeSpan.FromMicroseconds(50);
+    private const int OfferHoldsAfterContention = 64;
+    private int _offerHolds;
+
+    // AtChunkBoundary gives up waiting for a boundary after this (never hang a snapshot).
+    private static readonly TimeSpan MaxBoundaryWait = TimeSpan.FromSeconds(2);
+
     public TerminalBuffer Buffer { get; }
 
     /// <summary>Command blocks recorded from OSC 133 / 633 marks (main screen only). Use under <see cref="SyncRoot"/>.</summary>
@@ -216,7 +242,9 @@ public sealed class TerminalSession : IDisposable
 
     private void ReadLoop()
     {
-        var buffer = new byte[4096];
+        // 64 KB: one read drains what ConPTY buffered during a burst instead of 16 small reads.
+        // The parse is sliced (ParseLocked), so a big chunk doesn't hold the lock any longer.
+        var buffer = new byte[64 * 1024];
         try
         {
             while (!_disposed && _readStream != null)
@@ -224,13 +252,7 @@ public sealed class TerminalSession : IDisposable
                 int bytesRead = _readStream.Read(buffer, 0, buffer.Length);
                 if (bytesRead == 0) break;
 
-                var chunk = buffer.AsSpan(0, bytesRead).ToArray();
-
-                ParseLocked(chunk);
-
-                RawOutputReceived?.Invoke(chunk);
-                OutputReceived?.Invoke();
-                Redraw?.Invoke();
+                ProcessReadChunk(buffer.AsSpan(0, bytesRead).ToArray());
             }
         }
         catch (IOException) when (_disposed)
@@ -241,6 +263,20 @@ public sealed class TerminalSession : IDisposable
         {
             // Expected on shutdown
         }
+    }
+
+    /// <summary>
+    /// One ConPTY read: raw watchers first (the daemon forwards the bytes to the app from
+    /// <see cref="RawOutputReceived"/>, so forwarding doesn't wait for this side's parse), then
+    /// the parse, then <see cref="OutputReceived"/> / <see cref="Redraw"/>, whose handlers expect
+    /// the buffer to show the chunk.
+    /// </summary>
+    internal void ProcessReadChunk(byte[] chunk)
+    {
+        RawOutputReceived?.Invoke(chunk);
+        ParseLocked(chunk);
+        OutputReceived?.Invoke();
+        Redraw?.Invoke();
     }
 
     /// <summary>
@@ -335,29 +371,66 @@ public sealed class TerminalSession : IDisposable
 
     /// <summary>
     /// Feeds bytes to the parser under the buffer lock, then raises any events the parser
-    /// produced after the lock is released.
+    /// produced after the lock is released. The chunk is parsed in slices of
+    /// <see cref="ParseSliceBytes"/>: the lock is released between slices as soon as a reader
+    /// waits in <see cref="TerminalBuffer.LockForRead"/>, and at least every
+    /// <see cref="MaxParseHold"/>. Monitor is not fair: without this, a reader waits until the
+    /// output stops or the runtime's ~100 ms starvation limit kicks in.
     /// </summary>
     private void ParseLocked(byte[] data)
     {
-        Action[]? events = null;
-        lock (_lock)
+        List<Action>? events = null;
+        int offset = 0;
+
+        // Between chunks: let readers in first, including those waiting for a chunk boundary.
+        StepAsideForReaders();
+
+        do
         {
-            try
+            lock (_lock)
             {
-                _parser.Feed(data);
-            }
-            catch (Exception ex)
-            {
-                // Never let malformed/edge VT sequences crash the app.
-                Debug.WriteLine($"[TerminalSession:{PaneId}] VT parse error: {ex}");
+                _chunkInProgress = true;
+                long start = Stopwatch.GetTimestamp();
+                long contention = Monitor.LockContentionCount;
+                do
+                {
+                    int n = Math.Min(ParseSliceBytes, data.Length - offset);
+                    try
+                    {
+                        _parser.Feed(data.AsSpan(offset, n));
+                    }
+                    catch (Exception ex)
+                    {
+                        // Never let malformed/edge VT sequences crash the app.
+                        Debug.WriteLine($"[TerminalSession:{PaneId}] VT parse error: {ex}");
+                    }
+                    offset += n;
+                }
+                while (offset < data.Length
+                       && !Buffer.HasWaitingReaders
+                       && Stopwatch.GetElapsedTime(start) < MaxParseHold);
+
+                // Some lock in the process was contended meanwhile: maybe a plain lock() on ours.
+                if (Monitor.LockContentionCount != contention)
+                    _offerHolds = OfferHoldsAfterContention;
+
+                if (offset >= data.Length)
+                {
+                    _chunkInProgress = false;
+                    Monitor.PulseAll(_lock); // AtChunkBoundary
+                }
+
+                if (_pendingEvents.Count > 0)
+                {
+                    (events ??= []).AddRange(_pendingEvents);
+                    _pendingEvents.Clear();
+                }
             }
 
-            if (_pendingEvents.Count > 0)
-            {
-                events = _pendingEvents.ToArray();
-                _pendingEvents.Clear();
-            }
+            if (offset < data.Length)
+                StepAsideForReaders();
         }
+        while (offset < data.Length);
 
         if (events == null)
             return;
@@ -375,6 +448,80 @@ public sealed class TerminalSession : IDisposable
         }
     }
 
+    /// <summary>
+    /// Between parse slices and chunks (lock released): lets a waiting reader take the lock
+    /// before this thread re-takes it. <see cref="TerminalBuffer.LockForRead"/> and
+    /// <see cref="AtChunkBoundary"/> readers say when they got it; a plain <c>lock</c> waiter is
+    /// only suspected (see <see cref="_offerHolds"/>), so offer the lock for a few microseconds,
+    /// until someone else holds it.
+    /// </summary>
+    private void StepAsideForReaders()
+    {
+        if (Buffer.HasWaitingReaders || (!_chunkInProgress && Volatile.Read(ref _boundaryWaiters) > 0))
+        {
+            SpinWhile(() => Buffer.HasWaitingReaders || (!_chunkInProgress && Volatile.Read(ref _boundaryWaiters) > 0), MaxReaderWait);
+            return;
+        }
+
+        if (_offerHolds <= 0)
+            return;
+        _offerHolds--;
+
+        long start = Stopwatch.GetTimestamp();
+        while (Stopwatch.GetElapsedTime(start) < BlockedWaiterGrace)
+        {
+            if (!Monitor.TryEnter(_lock))
+            {
+                _offerHolds = 0; // a waiter got it
+                return;
+            }
+            Monitor.Exit(_lock);
+            Thread.SpinWait(20);
+        }
+    }
+
+    private static void SpinWhile(Func<bool> condition, TimeSpan max)
+    {
+        long start = Stopwatch.GetTimestamp();
+        var spin = new SpinWait();
+        while (condition() && Stopwatch.GetElapsedTime(start) < max)
+            spin.SpinOnce(sleep1Threshold: -1);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="read"/> under <see cref="SyncRoot"/> between output chunks, never
+    /// while the parser is between the slices of one chunk, so the result reflects whole chunks
+    /// (e.g. a snapshot that must match a count of chunks parsed). Waits at most ~2 s for a
+    /// boundary. Don't call it from inside the parser (event handlers raised after the lock are
+    /// fine).
+    /// </summary>
+    public T AtChunkBoundary<T>(Func<T> read)
+    {
+        bool waiting = true;
+        Interlocked.Increment(ref _boundaryWaiters);
+        try
+        {
+            using (Buffer.LockForRead())
+            {
+                long start = Stopwatch.GetTimestamp();
+                while (_chunkInProgress)
+                {
+                    var left = MaxBoundaryWait - Stopwatch.GetElapsedTime(start);
+                    if (left <= TimeSpan.Zero || !Monitor.Wait(_lock, left))
+                        break;
+                }
+                waiting = false;
+                Interlocked.Decrement(ref _boundaryWaiters);
+                return read();
+            }
+        }
+        finally
+        {
+            if (waiting)
+                Interlocked.Decrement(ref _boundaryWaiters);
+        }
+    }
+
     /// <summary>Queues an event raised from inside the parser (lock held) for after the lock.</summary>
     private void QueueEvent(Action raise) => _pendingEvents.Add(raise);
 
@@ -382,21 +529,19 @@ public sealed class TerminalSession : IDisposable
     /// Copies the visible viewport (plus cursor state) into <paramref name="target"/> under the
     /// buffer lock. See <see cref="TerminalBuffer.CopyViewport"/>.
     /// </summary>
-    public void CopyViewport(TerminalViewport target, int scrollOffset, int viewRows, int viewCols)
-    {
-        lock (_lock)
-        {
-            Buffer.CopyViewport(target, scrollOffset, viewRows, viewCols);
-        }
-    }
+    public void CopyViewport(TerminalViewport target, int scrollOffset, int viewRows, int viewCols) =>
+        Buffer.CopyViewport(target, scrollOffset, viewRows, viewCols);
 
-    public TerminalBufferSnapshot CreateBufferSnapshot(int maxScrollbackLines = 3000)
-    {
-        lock (_lock)
-        {
-            return Buffer.CreateSnapshot(maxScrollbackLines);
-        }
-    }
+    /// <summary>
+    /// Takes <see cref="SyncRoot"/> like <c>lock</c>, but the output thread yields to this reader
+    /// between parse slices (see <see cref="TerminalBuffer.LockForRead"/>):
+    /// <c>using (session.LockForRead()) { ... }</c>.
+    /// </summary>
+    public TerminalBuffer.ReadLock LockForRead() => Buffer.LockForRead();
+
+    /// <summary>Snapshot of the buffer taken between output chunks (see <see cref="AtChunkBoundary"/>).</summary>
+    public TerminalBufferSnapshot CreateBufferSnapshot(int maxScrollbackLines = 3000) =>
+        AtChunkBoundary(() => Buffer.CreateSnapshot(maxScrollbackLines));
 
     public void RestoreBufferSnapshot(TerminalBufferSnapshot snapshot)
     {
