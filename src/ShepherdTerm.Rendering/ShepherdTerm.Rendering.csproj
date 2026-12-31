@@ -7,7 +7,7 @@
     and AtlasRenderer draws the frame as a handful of instanced-quad draws (sk_canvas_draw_atlas).
   -->
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>ShepherdTerm.Rendering</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
