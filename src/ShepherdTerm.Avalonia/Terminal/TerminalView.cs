@@ -243,9 +243,31 @@ public sealed class TerminalView : Control
         BuildAndSendFrame();
     }
 
-    // Render thread → UI thread: the in-flight frame (or a later one) has been drawn.
-    private void OnFrameDrawn(long sequence)
+    // Latency probe (perf harness): the first frame built after a timestamp, then when it's drawn.
+    private sealed class FrameProbe(long since, Action<long, long> done)
     {
+        public readonly long Since = since;
+        public readonly Action<long, long> Done = done;
+        public long Sequence;
+        public long BuiltTs;
+    }
+
+    private FrameProbe? _probe;
+
+    /// <summary>
+    /// Calls <paramref name="done"/>(builtTimestamp, drawnTimestamp) for the first frame whose build
+    /// starts at or after <paramref name="since"/> (a Stopwatch timestamp), once the render thread has drawn it.
+    /// </summary>
+    public void ProbeFrameAfter(long since, Action<long, long> done) => Volatile.Write(ref _probe, new FrameProbe(since, done));
+
+    // Render thread → UI thread: the in-flight frame (or a later one) has been drawn.
+    private void OnFrameDrawn(long sequence, long drawnTs)
+    {
+        if (Volatile.Read(ref _probe) is { Sequence: > 0 } probe && sequence >= probe.Sequence)
+        {
+            _probe = null;
+            probe.Done(probe.BuiltTs, drawnTs);
+        }
         if (sequence >= Volatile.Read(ref _inFlightSequence))
             Dispatcher.UIThread.Post(_onFrameDrawnUi, DispatcherPriority.Render);
     }
@@ -266,7 +288,13 @@ public sealed class TerminalView : Control
             return;
 
         long t0 = Stopwatch.GetTimestamp();
+        var probe = Volatile.Read(ref _probe);
         var frame = BuildFrame();
+        if (probe is { Sequence: 0 } && t0 >= probe.Since)
+        {
+            probe.BuiltTs = Stopwatch.GetTimestamp();
+            Volatile.Write(ref probe.Sequence, frame.Sequence);
+        }
         frame.ChangeTimestamp = changeTs;
         Stats.OnFrameBuilt(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
         LastBuiltSequence = frame.Sequence;

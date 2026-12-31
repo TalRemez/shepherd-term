@@ -21,7 +21,8 @@ public sealed class TerminalFonts
 
     private readonly SKTypeface[] _faces = new SKTypeface[4];
     private readonly Dictionary<int, SKTypeface> _fallback = [];
-    private readonly SKTypeface? _nerd;
+    private SKTypeface? _nerd;
+    private bool _nerdResolved;
 
     public string Requested { get; }
     /// <summary>The family actually used for regular text.</summary>
@@ -31,14 +32,43 @@ public sealed class TerminalFonts
     {
         Requested = requested;
         var mgr = SKFontManager.Default;
-        var family = PickPrimary(requested, Installed, OperatingSystem.IsWindows() ? WindowsMonospace : OperatingSystem.IsMacOS() ? MacMonospace : LinuxMonospace);
+        var fallbacks = OperatingSystem.IsWindows() ? WindowsMonospace : OperatingSystem.IsMacOS() ? MacMonospace : LinuxMonospace;
+        // Fast path: ask for the families directly; enumerating every installed family (slow at
+        // startup) is only needed for Windows Terminal's "NF" abbreviations and the Nerd Font search.
+        var family = FirstMatching(requested.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            ?? PickPrimary(requested, Installed, fallbacks);
         PrimaryFamily = family;
         _faces[0] = mgr.MatchFamily(family, SKFontStyle.Normal) ?? SKTypeface.Default;
         _faces[(int)GlyphStyle.Bold] = mgr.MatchFamily(family, SKFontStyle.Bold) ?? _faces[0];
         _faces[(int)GlyphStyle.Italic] = mgr.MatchFamily(family, SKFontStyle.Italic) ?? _faces[0];
         _faces[(int)(GlyphStyle.Bold | GlyphStyle.Italic)] = mgr.MatchFamily(family, SKFontStyle.BoldItalic) ?? _faces[(int)GlyphStyle.Bold];
-        if (_nerdFont != null)
-            _nerd = mgr.MatchFamily(_nerdFont, SKFontStyle.Normal);
+    }
+
+    /// <summary>First name the font manager resolves to that very family (not a substitute).</summary>
+    private static string? FirstMatching(IEnumerable<string> names)
+    {
+        foreach (var name in names)
+        {
+            using var tf = SKFontManager.Default.MatchFamily(name);
+            if (tf != null && string.Equals(tf.FamilyName, name, StringComparison.OrdinalIgnoreCase))
+                return tf.FamilyName;
+        }
+        return null;
+    }
+
+    /// <summary>The installed Nerd Font (Mono preferred), resolved on the first Private Use Area miss.</summary>
+    private SKTypeface? Nerd
+    {
+        get
+        {
+            if (!_nerdResolved)
+            {
+                _ = Installed;
+                _nerd = _nerdFont != null ? SKFontManager.Default.MatchFamily(_nerdFont, SKFontStyle.Normal) : null;
+                _nerdResolved = true;
+            }
+            return _nerd;
+        }
     }
 
     public static TerminalFonts Get(string? requested)
@@ -74,8 +104,8 @@ public sealed class TerminalFonts
                 return cached;
 
             SKTypeface? face = null;
-            if (IsPrivateUse(codePoint) && _nerd != null && _nerd.ContainsGlyph(codePoint))
-                face = _nerd;
+            if (IsPrivateUse(codePoint) && Nerd is { } nerd && nerd.ContainsGlyph(codePoint))
+                face = nerd;
             face ??= MatchCharacter(codePoint, style);
             face ??= primary;
             _fallback[key] = face;

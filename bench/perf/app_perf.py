@@ -34,10 +34,10 @@ def pipe_exists(name):
     return os.path.exists(PIPE_ROOT + name)
 
 
-def find_bins(arg):
+def find_bins(arg, app_name="ShepherdTerm.exe"):
     if arg:
         d = Path(arg)
-        return d / "ShepherdTerm.exe", d / "sterm-daemon.exe"
+        return d / app_name, d / "sterm-daemon.exe"
     app = sorted((REPO / "src" / "ShepherdTerm" / "bin" / "Release").glob("*/ShepherdTerm.exe"))
     daemon = sorted((REPO / "src" / "ShepherdTerm.Daemon" / "bin" / "Release").glob("*/sterm-daemon.exe"))
     if not app or not daemon:
@@ -116,7 +116,7 @@ class Instance:
 
     def kill_all(self):
         self.kill_app() if self.app else None
-        for pid, path in our_processes(["sterm-daemon.exe", "ShepherdTerm.exe"]):
+        for pid, path in our_processes(["sterm-daemon.exe", self.app_exe.name]):
             if Path(path).resolve() in (self.daemon_exe.resolve(), self.app_exe.resolve()):
                 subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
         wait(lambda: not pipe_exists(DAEMON_PIPE), 10, "daemon pipe gone")
@@ -240,8 +240,10 @@ def main():
     ap.add_argument("--skip-throughput", action="store_true")
     ap.add_argument("--agent-chat", action="store_true", help="Agent Chat (WebView2) visible on startup, the default setting")
     ap.add_argument("--profile", action="store_true", help="only sample CPU per process/thread while `type` streams")
+    ap.add_argument("--app", default="ShepherdTerm.exe", help="app exe name in --bin (ShepherdTermX.exe = the Avalonia app)")
+    ap.add_argument("--startup-only", action="store_true", help="cold and warm-daemon startup only (no splits/restore; the Avalonia preview has one pane)")
     a = ap.parse_args()
-    app_exe, daemon_exe = find_bins(a.bin)
+    app_exe, daemon_exe = find_bins(a.bin, a.app)
     for p in (APP_PIPE, DAEMON_PIPE):
         if pipe_exists(p):
             sys.exit(f"{PIPE_ROOT}{p} exists: another perf instance is running")
@@ -258,6 +260,15 @@ def main():
 
         if a.profile:
             profile_type(inst, a.lines)
+            return
+
+        if a.startup_only:
+            # Warm: daemon still running, app restarted (a fresh pane in the running daemon).
+            for i in range(3):
+                inst.kill_app()
+                t0 = time.monotonic(); inst.start_app()
+                t_pipe, first, _, n = time_to_prompts(t0, 1)
+                log(f"[startup warm daemon #{i + 1}] app pipe {t_pipe*1000:.0f} ms, first prompt {first*1000:.0f} ms ({n} pane)")
             return
 
         # 2. Output throughput inside a pane (includes rendering).

@@ -14,7 +14,7 @@ namespace ShepherdTerm.Avalonia.Terminal;
 /// (GPU-backed: ANGLE/D3D11 on Windows, Metal on macOS, OpenGL on Linux). The UI thread never
 /// waits for drawing; replaced frames go back to the pane's pool for reuse.
 /// </summary>
-internal sealed class TerminalVisualHandler(ConcurrentQueue<TerminalFrame> pool, RenderStats stats, Action<long> drawn) : CompositionCustomVisualHandler
+internal sealed class TerminalVisualHandler(ConcurrentQueue<TerminalFrame> pool, RenderStats stats, Action<long, long> drawn) : CompositionCustomVisualHandler
 {
     private readonly AtlasRenderer _renderer = new();
     private TerminalFrame? _frame;
@@ -52,7 +52,7 @@ internal sealed class TerminalVisualHandler(ConcurrentQueue<TerminalFrame> pool,
         {
             _drawnSequence = frame.Sequence;
             stats.OnFrameDrawn(frame, Stopwatch.GetElapsedTime(t0, t1).TotalMilliseconds, t1, _renderer.LastDrawCalls);
-            drawn(frame.Sequence);
+            drawn(frame.Sequence, t1);
         }
     }
 
@@ -99,7 +99,17 @@ public sealed class RenderStats
         Volatile.Write(ref LastDrawnTimestamp, timestamp);
         Volatile.Write(ref LastDrawnSequence, frame.Sequence);
         Interlocked.Exchange(ref _drawnSignal, null)?.TrySetResult(frame.Sequence);
+        if (_firstFrameAfter is { } probe && probe.Since() is var since && since != 0 && frame.ChangeTimestamp >= since)
+        {
+            _firstFrameAfter = null;
+            probe.Then();
+        }
     }
+
+    private (Func<long> Since, Action Then)? _firstFrameAfter;
+
+    /// <summary>Runs <paramref name="then"/> (render thread) once a frame showing a change at or after <paramref name="since"/>'s timestamp is drawn.</summary>
+    public void FirstFrameAfter(Func<long> since, Action then) => _firstFrameAfter = (since, then);
 
     private TaskCompletionSource<long>? _drawnSignal;
 

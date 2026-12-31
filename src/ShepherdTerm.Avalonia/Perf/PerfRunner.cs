@@ -86,7 +86,8 @@ public sealed class PerfRunner(MainWindow window, PerfOptions options)
             if (s.Contains("scroll")) await Scroll();
             if (s.Contains("drag")) await Drag();
             if (s.Contains("echo")) await Echo();
-            if (s.Contains("shell")) await ShellLatency();
+            if (s.Contains("shell")) await ShellLatency(daemon: true);
+            if (s.Contains("shell-local")) await ShellLatency(daemon: false);
             if (s.Contains("screenshot")) await Screenshot();
             if (s.Contains("memory")) Memory();
         }
@@ -372,65 +373,97 @@ public sealed class PerfRunner(MainWindow window, PerfOptions options)
         {
             await Task.Delay(20);
             _view.HandleTextInput("a");
-            long seqBefore = _view.LastBuiltSequence;
-            long t0 = 0;
+            long t0 = 0, fed = 0;
+            // The echo arrives on another thread, like the daemon listener / ConPTY reader.
             var feeder = new Thread(() =>
             {
                 t0 = Stopwatch.GetTimestamp();
                 Feed(session, "a");
+                fed = Stopwatch.GetTimestamp();
             });
             feeder.Start();
             feeder.Join();
-            var sw = Stopwatch.StartNew();
-            while (Volatile.Read(ref _view.Stats.LastDrawnSequence) <= seqBefore && sw.ElapsedMilliseconds < 500)
-                await WaitDrawn(500);
-            built.Add(_view.LastBuiltSequence > seqBefore ? Stopwatch.GetElapsedTime(t0, _view.LastBuildTimestamp).TotalMilliseconds : double.NaN);
-            drawn.Add(Volatile.Read(ref _view.Stats.LastDrawnSequence) > seqBefore
-                ? Stopwatch.GetElapsedTime(t0, Volatile.Read(ref _view.Stats.LastDrawnTimestamp)).TotalMilliseconds : double.NaN);
+            var done = new TaskCompletionSource<(long Built, long Drawn)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _view.ProbeFrameAfter(fed, (b, d) => done.TrySetResult((b, d)));
+            await Task.WhenAny(done.Task, Task.Delay(500));
+            if (done.Task.IsCompleted)
+            {
+                var (b, d) = done.Task.Result;
+                built.Add(Stopwatch.GetElapsedTime(t0, b).TotalMilliseconds);
+                drawn.Add(Stopwatch.GetElapsedTime(t0, d).TotalMilliseconds);
+            }
         }
         Report($"[typing] echo FeedOutput → frame built (UI) {Fmt(built)}; echo FeedOutput → frame drawn (render thread) {Fmt(drawn)}");
     }
 
-    /// <summary>Keystroke → daemon → real shell echo → frame drawn (cmd.exe; no profile).</summary>
-    private async Task ShellLatency()
+    /// <summary>
+    /// Keystroke → real shell echo → frame built (UI) / drawn (render thread), with cmd.exe and no
+    /// profile; through the daemon (the app's normal path) or a local ConPTY session (the same
+    /// setup as the WPF ShellLatencyPerfTests).
+    /// </summary>
+    private async Task ShellLatency(bool daemon)
     {
         string shell = OperatingSystem.IsWindows() ? "cmd.exe /Q /K prompt $G" : "/bin/sh";
-        var session = App.Sessions.Start("perf-" + Guid.NewGuid().ToString("N")[..8], "perf", "perf", Math.Max(20, _view.Columns), Math.Max(5, _view.VisibleRows), shell: shell);
+        int cols = Math.Max(20, _view.Columns), rows = Math.Max(5, _view.VisibleRows);
+        TerminalSession session;
+        if (daemon)
+        {
+            session = App.Sessions.Start("perf-" + Guid.NewGuid().ToString("N")[..8], "perf", "perf", cols, rows, shell: shell);
+        }
+        else
+        {
+            session = new TerminalSession("perf-local", cols, rows);
+            session.Start(command: shell);
+        }
         _view.AttachSession(session);
-        long outputTs = 0;
+        long outputTs = 0, parsedTs = 0;
         session.RawOutputReceived += _ => Interlocked.CompareExchange(ref outputTs, Stopwatch.GetTimestamp(), 0);
+        session.OutputReceived += () => Interlocked.CompareExchange(ref parsedTs, Stopwatch.GetTimestamp(), 0);
         var wait = Stopwatch.StartNew();
         while (Interlocked.Read(ref outputTs) == 0 && wait.ElapsedMilliseconds < 10000)
             await Task.Delay(10);
-        await Task.Delay(1500);
+        await Task.Delay(2000);
         await Settle();
 
         var keyToOutput = new List<double>();
+        var keyToBuilt = new List<double>();
         var keyToDrawn = new List<double>();
         for (int i = 0; i < 40; i++)
         {
+            await Task.Delay(60);
             Interlocked.Exchange(ref outputTs, 0);
-            long seqBefore = _view.LastBuiltSequence;
+            Interlocked.Exchange(ref parsedTs, 0);
             long t0 = Stopwatch.GetTimestamp();
             _view.HandleTextInput("x");
             var sw = Stopwatch.StartNew();
-            while (Interlocked.Read(ref outputTs) == 0 && sw.ElapsedMilliseconds < 1000)
+            while (Interlocked.Read(ref parsedTs) == 0 && sw.ElapsedMilliseconds < 1000)
                 await Task.Delay(1);
-            long ots = Interlocked.Read(ref outputTs);
-            while (sw.ElapsedMilliseconds < 1000)
+            long ots = Interlocked.Read(ref outputTs), pts = Interlocked.Read(ref parsedTs);
+            if (pts == 0)
             {
-                long built = _view.LastBuildTimestamp;
-                if (ots != 0 && built > ots && Volatile.Read(ref _view.Stats.LastDrawnSequence) >= _view.LastBuiltSequence)
-                    break;
-                await Task.Delay(1);
+                keyToOutput.Add(double.NaN);
+                keyToBuilt.Add(double.NaN);
+                keyToDrawn.Add(double.NaN);
+                continue;
             }
-            keyToOutput.Add(ots != 0 ? Stopwatch.GetElapsedTime(t0, ots).TotalMilliseconds : double.NaN);
-            keyToDrawn.Add(ots != 0 ? Stopwatch.GetElapsedTime(t0, Volatile.Read(ref _view.Stats.LastDrawnTimestamp)).TotalMilliseconds : double.NaN);
-            await Task.Delay(60);
+            var done = new TaskCompletionSource<(long Built, long Drawn)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _view.ProbeFrameAfter(pts, (b, d) => done.TrySetResult((b, d)));
+            _view.RequestRender();
+            await Task.WhenAny(done.Task, Task.Delay(1000));
+            keyToOutput.Add(Stopwatch.GetElapsedTime(t0, ots).TotalMilliseconds);
+            if (done.Task.IsCompleted)
+            {
+                var (b, d) = done.Task.Result;
+                keyToBuilt.Add(Stopwatch.GetElapsedTime(t0, b).TotalMilliseconds);
+                keyToDrawn.Add(Stopwatch.GetElapsedTime(t0, d).TotalMilliseconds);
+            }
         }
         session.Write("\u0003");
-        Report($"[shell input latency, daemon + cmd.exe] key → echo output arrives {Fmt(keyToOutput)}; key → echo frame drawn {Fmt(keyToDrawn)}");
-        App.Sessions.Close(session.PaneId, session);
+        Report($"[shell input latency, {(daemon ? "daemon" : "local ConPTY")} + cmd.exe] key → echo output arrives {Fmt(keyToOutput)}; key → echo frame built (UI) {Fmt(keyToBuilt)}; key → echo frame drawn (render thread) {Fmt(keyToDrawn)}");
+        if (daemon)
+            App.Sessions.Close(session.PaneId, session);
+        else
+            session.Dispose();
     }
 
     private async Task Startup()

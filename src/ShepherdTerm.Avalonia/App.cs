@@ -15,6 +15,7 @@ public sealed class App : Application
 
     public override void Initialize()
     {
+        StartupLog.Mark("App.Initialize");
         Styles.Add(new FluentTheme());
         RequestedThemeVariant = ThemeVariant.Dark;
     }
@@ -23,6 +24,7 @@ public sealed class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            StartupLog.Mark("framework initialized");
             var perf = Perf.PerfOptions.Parse(Args);
             Sessions = new SessionFactory(Instance, useDaemon: perf == null || perf.UseDaemon);
             var window = new MainWindow(perf);

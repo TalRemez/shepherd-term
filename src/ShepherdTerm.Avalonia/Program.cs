@@ -8,8 +8,10 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        Services.StartupLog.Mark("Main");
         // First, before anything creates files in the data folder (same rule as the WPF app).
         ShepherdPaths.EnsureMigrated();
+        Services.StartupLog.Mark("data folder ready");
         App.Args = args;
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }

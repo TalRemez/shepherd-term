@@ -29,6 +29,7 @@ public sealed class SessionFactory : IDisposable
             ? Task.Run(() =>
             {
                 var ok = Daemon.ConnectOrStartDaemon(300);
+                StartupLog.Mark($"daemon connect done (connected={ok})");
                 DaemonClient.LogDaemon($"[Avalonia] Daemon connected={ok}");
                 if (ok) Daemon.RaiseConnected();
                 return ok;
