@@ -80,6 +80,8 @@ public sealed partial class TerminalView : Control
             ? GhosttyConfigReader.ReadConfig()
             : ToGhosttyTheme(TerminalThemes.GetEffective(settings), settings.FontFamily, settings.FontSize);
         _builder = new FrameBuilder(_theme) { Highlighting = HighlightRuleSet.FromSettings(settings) };
+        _blocks.Options = BlockOptions.FromSettings(settings);
+        ClipboardWriter = WriteClipboardAsync;
         _cursorStyle = settings.CursorStyle;
         _cursorBlink = settings.CursorBlink;
         _metrics = CellMetrics.For(new FontMetricsKey(_theme.FontFamily, _theme.FontSize, 1.0));
@@ -209,7 +211,8 @@ public sealed partial class TerminalView : Control
     {
         if (Bounds.Width <= 0 || Bounds.Height <= 0)
             return;
-        int cols = Math.Max(1, (int)(Bounds.Width / _metrics.CellWidth));
+        // The cell grid starts right of the command-block gutter.
+        int cols = Math.Max(1, (int)((Bounds.Width - GridLeft) / _metrics.CellWidth));
         int rows = Math.Max(1, (int)(Bounds.Height / _metrics.CellHeight));
         if (cols != _cols || rows != _rows)
         {
@@ -345,7 +348,11 @@ public sealed partial class TerminalView : Control
         using (session.LockForRead())
         {
             UpdateScrollFollow(session.Buffer.ScrollbackCount);
-            session.Buffer.CopyViewport(_viewport, _scrollOffset, _rows, _cols);
+            // Copies the viewport (remapping rows when collapsed command blocks are in view) and
+            // snapshots the visible blocks, in the same lock.
+            _scrollOffset = _blocks.Prepare(session, _viewport, _scrollOffset, _rows, _cols);
+            _atPrompt = _blocks.Active && _hoverBlock != null && session.Blocks.IsAtPrompt;
+            MapSearchHighlights();
         }
 
         if (!_framePool.TryDequeue(out var frame))
@@ -358,6 +365,22 @@ public sealed partial class TerminalView : Control
             CursorStyleSetting = _cursorStyle,
             CursorBlinkSetting = _cursorBlink,
             BellFlash = DateTime.UtcNow < _bellUntil,
+            Metrics = _metrics,
+            Width = Bounds.Width,
+            Height = Bounds.Height,
+            GridLeft = GridLeft,
+            Blocks = _blocks,
+            HoverBlock = _hoverBlock,
+            NavBlock = _navBlock,
+            HoverButton = _hoverButton,
+            AtPrompt = _atPrompt,
+            SearchMatches = _searchSet.Count > 0 ? _searchSet : null,
+            CurrentSearchMatch = _currentSet.Count > 0 ? _currentSet : null,
+            HoveredUrl = _hoveredUrl is { } url ? (url.Row, url.StartCol, url.EndCol) : null,
+            HoveredPath = _hoveredPath is { } path ? (path.Row, path.Match.StartCol, path.Match.EndCol, path.Target?.Exists == true) : null,
+            LinkCaption = _linkCaption,
+            LinkCaptionAt = _hoveredUrl is { } u ? (u.Row, u.StartCol) : _hoveredPath is { } p ? (p.Row, p.Match.StartCol) : null,
+            Toast = _toastText,
         };
         _builder.Build(frame, _viewport, _cols, _rows, state);
         frame.Font = _metrics.Key;
@@ -425,11 +448,15 @@ public sealed partial class TerminalView : Control
         // Alt+F4, and Cmd on macOS. Terminal Ctrl keys still go to the shell.
         if (meta && OperatingSystem.IsMacOS())
         {
+            // Cmd+Shift+Up/Down: previous/next command block (falls through without blocks).
+            if (shift && key is (Key.Up or Key.Down) && NavigateBlocks(key == Key.Up ? -1 : 1)) return true;
             if (key == Key.C) { _ = CopySelectionAsync(); return true; }
             if (key == Key.V) { _ = PasteAsync(); return true; }
             return false;
         }
         if (ctrl && alt) return false;
+        // Ctrl+Shift+Up/Down: previous/next command block (Windows/Linux; Cmd on macOS above).
+        if (ctrl && shift && !OperatingSystem.IsMacOS() && key is (Key.Up or Key.Down) && NavigateBlocks(key == Key.Up ? -1 : 1)) return true;
         if (ctrl && shift) return false;
         if (ctrl && key == Key.Tab) return false;
         if (alt && key == Key.F4) return false;
@@ -529,6 +556,7 @@ public sealed partial class TerminalView : Control
     private void WriteUserInput(string data)
     {
         if (_session == null) return;
+        _navBlock = null;
         _session.Write(data);
         UserInputWritten?.Invoke();
     }
@@ -549,9 +577,8 @@ public sealed partial class TerminalView : Control
     {
         if (_session == null || !_selection.HasSelection || Clipboard is not { } clipboard)
             return;
-        string text;
-        using (_session.LockForRead())
-            text = _selection.GetSelectedText(_session.Buffer, _scrollOffset);
+        // Through the block row map: copies what is shown (placeholders, not hidden lines).
+        string text = GetSelectedTextLocked();
         _selection.ClearSelection();
         if (!string.IsNullOrEmpty(text))
             await clipboard.SetTextAsync(text);
@@ -571,9 +598,10 @@ public sealed partial class TerminalView : Control
 
     // --- Mouse ---
 
-    private (int Row, int Col) CellFromPoint(Point p) => (
+    /// <summary>The cell under a point (pane coordinates). The only point → cell conversion: it accounts for the gutter.</summary>
+    public (int Row, int Col) CellFromPoint(Point p) => (
         Math.Clamp((int)(p.Y / _metrics.CellHeight), 0, Math.Max(0, _rows - 1)),
-        Math.Clamp((int)(p.X / _metrics.CellWidth), 0, Math.Max(0, _cols - 1)));
+        Math.Clamp((int)Math.Floor((p.X - GridLeft) / _metrics.CellWidth), 0, Math.Max(0, _cols - 1)));
 
     private bool MouseTracking => _session?.Buffer.MouseEnabled == true;
 
@@ -607,25 +635,34 @@ public sealed partial class TerminalView : Control
         }
         if (!point.Properties.IsLeftButtonPressed)
             return;
-        HandleLeftButtonDown(point.Position, e.ClickCount);
-        e.Pointer.Capture(this);
+        if (HandleLeftButtonDown(point.Position, e.ClickCount, e.KeyModifiers))
+            e.Pointer.Capture(this);
         e.Handled = true;
     }
 
-    public void HandleLeftButtonDown(Point pos, int clickCount)
+    /// <summary>Left click at a point (pane coordinates); also driven by tests. True when the pointer should be captured (selection/mouse report).</summary>
+    public bool HandleLeftButtonDown(Point pos, int clickCount, KeyModifiers modifiers = KeyModifiers.None)
     {
-        if (_session == null || _cols <= 0) return;
+        if (_session == null || _cols <= 0) return false;
         var (row, col) = CellFromPoint(pos);
+
+        // Block toolbar, collapsed-output placeholder, sticky header.
+        if (TryHandleBlockClick(pos, row))
+            return false;
+        // primary+click on a URL or file path.
+        if (Shortcuts.HasPrimary(modifiers) && TryOpenHoveredLink())
+            return false;
+
         if (MouseTracking)
         {
             SendMouseReport(0, col, row, true);
             _mouseDown = true;
-            return;
+            return true;
         }
         if (clickCount == 2)
         {
             using (_session.LockForRead())
-                _selection.SelectWord(_session.Buffer, row, col, _scrollOffset);
+                _selection.SelectWord(_session.Buffer, row, col, ScrollOffsetForRow(row));
         }
         else if (clickCount == 3)
         {
@@ -636,18 +673,38 @@ public sealed partial class TerminalView : Control
             _selection.StartSelection(row, col);
             _mouseDown = true;
         }
+        return true;
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        HandleMouseMoveAt(e.GetPosition(this));
+        HandleMouseMoveAt(e.GetPosition(this), e.KeyModifiers);
     }
 
-    public void HandleMouseMoveAt(Point pos)
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        base.OnPointerExited(e);
+        ClearBlockHover();
+        ClearLinkHover();
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        base.OnKeyUp(e);
+        // Releasing Ctrl (Cmd) ends the link hover.
+        if (!Shortcuts.HasPrimary(e.KeyModifiers))
+            ClearLinkHover();
+    }
+
+    /// <summary>Pointer moved to a point (pane coordinates); also driven by tests and the perf harness.</summary>
+    public void HandleMouseMoveAt(Point pos, KeyModifiers modifiers = KeyModifiers.None)
     {
         if (_session == null || _cols <= 0) return;
         var (row, col) = CellFromPoint(pos);
+        if (!_mouseDown)
+            UpdateBlockHover(pos, row);
+        UpdateLinkHover(row, col, Shortcuts.HasPrimary(modifiers));
         if (MouseTracking)
         {
             var buf = _session.Buffer;
@@ -701,7 +758,8 @@ public sealed partial class TerminalView : Control
         using (_session.LockForRead())
         {
             int scrollback = _session.Buffer.ScrollbackCount;
-            _scrollOffset = Math.Clamp(_scrollOffset + lines, -scrollback, 0);
+            // A collapsed block's placeholder counts as one row.
+            _scrollOffset = _blocks.ScrollBy(_session, _scrollOffset, lines);
             _followOutput = _scrollOffset == 0;
             _lastScrollbackCount = scrollback;
         }
