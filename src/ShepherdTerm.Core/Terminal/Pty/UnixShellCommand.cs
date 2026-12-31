@@ -19,10 +19,11 @@ public static class UnixShellCommand
     /// program; otherwise split with POSIX quoting (<see cref="Split"/>). A bare program name is looked up
     /// on the <c>PATH</c> of <paramref name="environment"/> (the shell's environment, not ours).
     /// </summary>
-    public static UnixCommand Resolve(string? commandLine, OsKind os, Func<string, string?> environment, Func<string, bool> fileExists)
+    /// <param name="run">Runs <c>dscl</c> for the login shell when <c>$SHELL</c> is missing (macOS); null = don't.</param>
+    public static UnixCommand Resolve(string? commandLine, OsKind os, Func<string, string?> environment, Func<string, bool> fileExists, CommandRunner? run = null)
     {
         if (string.IsNullOrWhiteSpace(commandLine))
-            return ShellDetector.DefaultUnixShell(os, environment, fileExists);
+            return ShellDetector.DefaultUnixShell(os, environment, fileExists, run);
 
         var trimmed = commandLine.Trim();
         if (trimmed.StartsWith('/') && fileExists(trimmed))
@@ -30,7 +31,7 @@ public static class UnixShellCommand
 
         var parts = Split(trimmed);
         if (parts.Count == 0)
-            return ShellDetector.DefaultUnixShell(os, environment, fileExists);
+            return ShellDetector.DefaultUnixShell(os, environment, fileExists, run);
 
         var program = FindProgram(parts[0], environment("PATH"), fileExists) ?? parts[0];
         var command = new UnixCommand(program, parts.Skip(1).ToList());
