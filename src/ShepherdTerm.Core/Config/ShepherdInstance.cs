@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using ShepherdTerm.Core.Platform;
 
 namespace ShepherdTerm.Core.Config;
 
@@ -6,6 +7,9 @@ namespace ShepherdTerm.Core.Config;
 /// Which Shepherd Term instance this process belongs to: its data folder (<see cref="Home"/>) and its pipe
 /// and mutex names. The default instance uses <c>%LOCALAPPDATA%\ShepherdTerm</c>, the app pipe
 /// <c>sterm</c>, the daemon pipe <c>sterm-daemon</c> and the mutex <c>Global\StermDaemon</c>.
+/// On macOS the data folder is <c>~/Library/Application Support/ShepherdTerm</c>, on Linux
+/// <c>$XDG_DATA_HOME/ShepherdTerm</c> (default <c>~/.local/share/ShepherdTerm</c>): the folder .NET
+/// reports as <see cref="Environment.SpecialFolder.LocalApplicationData"/> there.
 /// <para>
 /// A separate instance (demos, testing next to the real one) is selected with
 /// <c>STERM_INSTANCE=&lt;name&gt;</c> / <c>--instance &lt;name&gt;</c>: it suffixes the app pipe
@@ -41,32 +45,47 @@ public sealed partial record ShepherdInstance(string? Name, string Home)
     public const string DefaultDaemonPipeName = "sterm-daemon";
     public const string DefaultDaemonMutexName = @"Global\StermDaemon";
 
-    /// <summary>The default instance's data folder: <c>%LOCALAPPDATA%\ShepherdTerm</c>.</summary>
+    /// <summary>The default instance's data folder: <c>%LOCALAPPDATA%\ShepherdTerm</c> (see the class for macOS/Linux).</summary>
     public static string DefaultHome => Path.Combine(LocalAppData, "ShepherdTerm");
 
-    /// <summary>The cmux-era default data folder: <c>%LOCALAPPDATA%\cmux</c>.</summary>
+    /// <summary>The cmux-era default data folder: <c>%LOCALAPPDATA%\cmux</c> (Windows only; there was no cmux elsewhere).</summary>
     public static string LegacyDefaultHome => Path.Combine(LocalAppData, "cmux");
 
     private static string LocalAppData => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
+    /// <summary>The OS this instance was resolved for: the host's, or an injected one in tests.</summary>
+    public OsKind Os { get; init; } = HostOs.Current;
+
+    /// <summary>The folder that holds the default data folders (<c>%LOCALAPPDATA%</c>, <c>~/Library/Application Support</c>, <c>~/.local/share</c>).</summary>
+    public string DataRoot { get; init; } = LocalAppData;
+
+    private string InstanceDefaultHome => HostOs.Join(Os, DataRoot, "ShepherdTerm");
+
     /// <summary>
     /// The folder the cmux build of this instance used: <c>%LOCALAPPDATA%\cmux</c> for the default
     /// folder, <c>%LOCALAPPDATA%\cmux-&lt;name&gt;</c> for a named instance's default folder; null for
-    /// a home given explicitly (<c>--home</c> / <c>STERM_HOME</c>: nothing to migrate).
+    /// a home given explicitly (<c>--home</c> / <c>STERM_HOME</c>: nothing to migrate), and always null
+    /// off Windows (cmux only ever shipped for Windows).
     /// </summary>
     public string? LegacyHome =>
-        SamePath(Home, DefaultHome) ? LegacyDefaultHome
-        : Name != null && SamePath(Home, Path.Combine(LocalAppData, $"ShepherdTerm-{Name}")) ? Path.Combine(LocalAppData, $"cmux-{Name}")
+        Os != OsKind.Windows ? null
+        : SamePath(Home, InstanceDefaultHome) ? HostOs.Join(Os, DataRoot, "cmux")
+        : Name != null && SamePath(Home, HostOs.Join(Os, DataRoot, $"ShepherdTerm-{Name}")) ? HostOs.Join(Os, DataRoot, $"cmux-{Name}")
         : null;
 
-    private static bool SamePath(string a, string b) =>
-        string.Equals(Path.TrimEndingDirectorySeparator(a), Path.TrimEndingDirectorySeparator(b), StringComparison.OrdinalIgnoreCase);
+    // Windows and macOS file systems are case-insensitive by default, Linux's aren't.
+    private bool SamePath(string a, string b) =>
+        string.Equals(TrimEnd(a), TrimEnd(b), Os == OsKind.Linux ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+
+    private string TrimEnd(string path) =>
+        (Os == OsKind.Windows) == OperatingSystem.IsWindows() ? Path.TrimEndingDirectorySeparator(path)
+        : path.Length > 1 ? path.TrimEnd('/', '\\') : path;
 
     /// <summary>True for the normal, unnamed instance (default pipes and mutex).</summary>
     public bool IsDefaultInstance => Name == null;
 
-    /// <summary>True when the data folder is <see cref="DefaultHome"/>.</summary>
-    public bool IsDefaultHome => SamePath(Home, DefaultHome);
+    /// <summary>True when the data folder is the default one (<see cref="DefaultHome"/> for the host).</summary>
+    public bool IsDefaultHome => SamePath(Home, InstanceDefaultHome);
 
     /// <summary>The app's CLI pipe: <c>sterm</c> or <c>sterm-&lt;name&gt;</c>.</summary>
     public string AppPipeName => AppPipeNameFor(Name);
@@ -78,7 +97,7 @@ public sealed partial record ShepherdInstance(string? Name, string Home)
     public string DaemonMutexName => DaemonMutexNameFor(DaemonPipeName);
 
     /// <summary>A path inside <see cref="Home"/>.</summary>
-    public string PathFor(params string[] parts) => Path.Combine([Home, .. parts]);
+    public string PathFor(params string[] parts) => HostOs.Join(Os, [Home, .. parts]);
 
     public static string AppPipeNameFor(string? tag) => string.IsNullOrEmpty(tag) ? DefaultAppPipeName : $"{DefaultAppPipeName}-{tag}";
 
@@ -97,7 +116,35 @@ public sealed partial record ShepherdInstance(string? Name, string Home)
     /// <see cref="ArgumentException"/> for an invalid instance name: silently falling back to the
     /// default instance would make a "separate" instance talk to the real one.
     /// </summary>
-    public static ShepherdInstance Resolve(IReadOnlyList<string> args, Func<string, string?> environment)
+    public static ShepherdInstance Resolve(IReadOnlyList<string> args, Func<string, string?> environment) =>
+        Resolve(args, environment, HostOs.Current, LocalAppData);
+
+    /// <summary>
+    /// <see cref="Resolve(IReadOnlyList{string}, Func{string, string?})"/> for an injected OS, with the data
+    /// root taken from <paramref name="environment"/> only (<see cref="DataRootFor"/>), so the macOS and
+    /// Linux layouts are testable on Windows.
+    /// </summary>
+    public static ShepherdInstance Resolve(IReadOnlyList<string> args, Func<string, string?> environment, OsKind os) =>
+        Resolve(args, environment, os, DataRootFor(os, environment));
+
+    /// <summary>
+    /// The default data root of <paramref name="os"/> from environment variables: Windows
+    /// <c>%LOCALAPPDATA%</c>; macOS <c>$HOME/Library/Application Support</c>; Linux <c>$XDG_DATA_HOME</c>
+    /// when it is an absolute path, else <c>$HOME/.local/share</c> (the XDG base directory rules .NET
+    /// follows for <see cref="Environment.SpecialFolder.LocalApplicationData"/>).
+    /// </summary>
+    public static string DataRootFor(OsKind os, Func<string, string?> environment)
+    {
+        if (os == OsKind.Windows)
+            return Blank(environment("LOCALAPPDATA")) ?? "";
+        var home = Blank(environment("HOME")) ?? "/";
+        if (os == OsKind.MacOS)
+            return HostOs.Join(os, home, "Library", "Application Support");
+        var xdg = Blank(environment("XDG_DATA_HOME"));
+        return xdg != null && xdg.StartsWith('/') ? xdg : HostOs.Join(os, home, ".local", "share");
+    }
+
+    private static ShepherdInstance Resolve(IReadOnlyList<string> args, Func<string, string?> environment, OsKind os, string dataRoot)
     {
         var options = ReadGlobalOptions(args);
         var name = Blank(options.Instance) ?? ReadVariable(environment, InstanceVariable);
@@ -108,12 +155,21 @@ public sealed partial record ShepherdInstance(string? Name, string Home)
 
         string resolvedHome;
         if (home != null)
-            resolvedHome = Path.GetFullPath(Environment.ExpandEnvironmentVariables(home));
+            resolvedHome = HostOs.FullPath(os, ExpandHome(Environment.ExpandEnvironmentVariables(home), os, environment));
         else if (name != null)
-            resolvedHome = Path.Combine(LocalAppData, $"ShepherdTerm-{name}");
+            resolvedHome = HostOs.Join(os, dataRoot, $"ShepherdTerm-{name}");
         else
-            resolvedHome = DefaultHome;
-        return new ShepherdInstance(name, resolvedHome);
+            resolvedHome = HostOs.Join(os, dataRoot, "ShepherdTerm");
+        return new ShepherdInstance(name, resolvedHome) { Os = os, DataRoot = dataRoot };
+    }
+
+    /// <summary>macOS/Linux: a leading <c>~/</c> in <c>--home</c> / <c>STERM_HOME</c> means <c>$HOME/</c> (no shell expanded it).</summary>
+    private static string ExpandHome(string path, OsKind os, Func<string, string?> environment)
+    {
+        if (os == OsKind.Windows || !(path == "~" || path.StartsWith("~/", StringComparison.Ordinal)))
+            return path;
+        var userHome = Blank(environment("HOME")) ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return path == "~" ? userHome : HostOs.Join(os, userHome, path[2..]);
     }
 
     /// <summary>

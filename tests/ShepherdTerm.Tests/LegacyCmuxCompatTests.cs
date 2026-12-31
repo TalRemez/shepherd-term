@@ -64,8 +64,10 @@ public sealed class LegacyCmuxCompatTests : IDisposable
     // ── Data folder migration ───────────────────────────────────
 
     [Fact]
+    [Trait("OS", "Windows")]
     public void Migrate_NewFolderMissing_CopiesStateAndKeepsTheOldFolderUnchanged()
     {
+        if (!OperatingSystem.IsWindows()) return; // the cmux migration exists only on Windows
         SeedLegacyFolder();
         var before = Directory.GetFiles(_legacy, "*", SearchOption.AllDirectories)
             .ToDictionary(f => f, File.ReadAllText);
@@ -121,8 +123,10 @@ public sealed class LegacyCmuxCompatTests : IDisposable
     }
 
     [Fact]
+    [Trait("OS", "Windows")]
     public void Migrate_NewFolderHoldsOnlyLogs_MigratesAndKeepsTheLogs()
     {
+        if (!OperatingSystem.IsWindows()) return; // the cmux migration exists only on Windows
         // The real upgrade that was skipped: a test run (or an early start) had written a debug log,
         // logs and an agent folder into the new home before the first real start.
         SeedLegacyFolder();
@@ -157,8 +161,10 @@ public sealed class LegacyCmuxCompatTests : IDisposable
     }
 
     [Fact]
+    [Trait("OS", "Windows")]
     public void Migrate_NewFolderWithLogsAndOtherFiles_NeverReplacesAnExistingFile()
     {
+        if (!OperatingSystem.IsWindows()) return; // the cmux migration exists only on Windows
         SeedLegacyFolder();
         WriteHome("daemon-debug.log", "noise");
         WriteHome(@"agent\conversations.json", "[\"new\"]");
@@ -175,8 +181,10 @@ public sealed class LegacyCmuxCompatTests : IDisposable
     [InlineData("session.json")]
     [InlineData("pane-agents.json")]
     [InlineData(@"layouts\mine.json")]
+    [Trait("OS", "Windows")]
     public void Migrate_NewFolderHasUserState_IsNotTouched(string stateItem)
     {
+        if (!OperatingSystem.IsWindows()) return; // the cmux migration exists only on Windows
         SeedLegacyFolder();
         WriteHome("daemon-debug.log", "noise");
         WriteHome(stateItem, "mine");
@@ -248,8 +256,10 @@ public sealed class LegacyCmuxCompatTests : IDisposable
     }
 
     [Fact]
+    [Trait("OS", "Windows")]
     public void LegacyHome_DefaultAndNamedInstances_PointAtTheCmuxFolders_ExplicitHomeHasNone()
     {
+        if (!OperatingSystem.IsWindows()) return; // the cmux migration exists only on Windows
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         ShepherdInstance.Resolve([], Env()).LegacyHome.Should().Be(Path.Combine(local, "cmux"));
         ShepherdInstance.Resolve([], Env(("STERM_INSTANCE", "demo"))).LegacyHome.Should().Be(Path.Combine(local, "cmux-demo"));
