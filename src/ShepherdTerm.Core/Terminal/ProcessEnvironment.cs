@@ -117,6 +117,61 @@ public static class ProcessEnvironment
     }
 
     /// <summary>
+    /// Inherited variables a pseudo terminal must not pass on: <c>COLUMNS</c>/<c>LINES</c> from the
+    /// terminal that started the daemon would override the pty's real size in many programs.
+    /// </summary>
+    private static readonly string[] UnixDroppedVariables = ["COLUMNS", "LINES"];
+
+    /// <summary>
+    /// The environment (<c>NAME=value</c> entries) for a shell in a Unix pseudo terminal: the current
+    /// environment (names are case-sensitive there) minus a parent agent session
+    /// (<see cref="RemoveParentAgentSession"/>) and <c>COLUMNS</c>/<c>LINES</c>, then
+    /// <see cref="StermPaneEnvironment.TerminalIdentity"/> (<c>TERM=xterm-256color</c>,
+    /// <c>COLORTERM=truecolor</c>, always: a daemon started by launchd/systemd has no TERM), then
+    /// <paramref name="overrides"/> (pane ids, instance), exactly as on Windows.
+    /// </summary>
+    public static List<string> BuildUnixEnvironment(IReadOnlyDictionary<string, string>? overrides, IDictionary? current = null)
+    {
+        var merged = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (DictionaryEntry entry in current ?? Environment.GetEnvironmentVariables())
+        {
+            var name = entry.Key?.ToString();
+            if (string.IsNullOrEmpty(name) || name.Contains('=', StringComparison.Ordinal) || name.Contains('\0', StringComparison.Ordinal))
+                continue;
+            merged[name] = (entry.Value?.ToString() ?? "").Replace("\0", "", StringComparison.Ordinal);
+        }
+        RemoveParentAgentSession(merged);
+        foreach (var name in UnixDroppedVariables)
+            merged.Remove(name);
+
+        foreach (var (name, value) in StermPaneEnvironment.TerminalIdentity)
+            merged[name] = value;
+        if (overrides != null)
+        {
+            foreach (var (name, value) in overrides)
+            {
+                if (string.IsNullOrEmpty(name) || name.Contains('=', StringComparison.Ordinal) || name.Contains('\0', StringComparison.Ordinal))
+                    continue;
+                merged[name] = (value ?? "").Replace("\0", "", StringComparison.Ordinal);
+            }
+        }
+        return merged.Select(kv => kv.Key + "=" + kv.Value).ToList();
+    }
+
+    /// <summary>A lookup over <c>NAME=value</c> entries (exact, case-sensitive names).</summary>
+    public static Func<string, string?> Lookup(IReadOnlyList<string> entries)
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in entries)
+        {
+            var eq = entry.IndexOf('=', StringComparison.Ordinal);
+            if (eq > 0)
+                map[entry[..eq]] = entry[(eq + 1)..];
+        }
+        return name => map.TryGetValue(name, out var value) ? value : null;
+    }
+
+    /// <summary>
     /// The block CreateProcess expects: sorted (case-insensitively, as Windows requires)
     /// <c>NAME=value</c> strings, each NUL-terminated, plus a final NUL.
     /// </summary>

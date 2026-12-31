@@ -1,8 +1,10 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 
 namespace ShepherdTerm.Core.Terminal;
 
+[SupportedOSPlatform("windows")]
 internal static partial class ConPtyInterop
 {
     internal const uint PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
