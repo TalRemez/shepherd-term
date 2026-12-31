@@ -138,6 +138,12 @@ public sealed class DaemonPipeServer : IDisposable
         PipeEndpoint.RemoveStaleSocket(PipeName);
         LogDaemon($"[PipeServer] Listening on {PipeEndpoint.Describe(PipeName)}");
         int consecutiveErrors = 0;
+        // Unix: .NET shares one listening socket between all server instances of a name and closes
+        // (and unlinks) it when the last instance is disposed. A client that connects and vanishes
+        // can be disposed before the next instance exists, which would drop the listener and reset
+        // connections waiting in its backlog. This anchor instance never accepts; it keeps the
+        // listening socket alive for the server's lifetime.
+        using var anchor = OperatingSystem.IsWindows() ? null : CreatePipe();
 
         while (!token.IsCancellationRequested)
         {
