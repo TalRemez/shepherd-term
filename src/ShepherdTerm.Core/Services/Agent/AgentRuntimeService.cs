@@ -19,7 +19,7 @@ namespace ShepherdTerm.Core.Services.Agent;
 /// sterm_* tools run the same commands as <c>sterm …</c>); <see cref="RuntimeUpdated"/> fires on worker
 /// threads. API keys come from <see cref="SecretStoreService"/> and are never logged.
 /// </summary>
-public sealed class AgentRuntimeService : IDisposable
+public sealed class AgentRuntimeService : IAgentChatRuntime, IDisposable
 {
     private readonly HttpClient _httpClient;
     private readonly AgentConversationStoreService _store;

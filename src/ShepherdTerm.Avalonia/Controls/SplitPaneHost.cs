@@ -298,6 +298,7 @@ public sealed class SplitPaneHost : ContentControl
             Terminal.GotFocus += (_, _) => _surface.FocusPane(_paneId);
             Terminal.UserInputWritten += () => _host.RaiseLocalInput(_paneId);
             Terminal.CommandSubmitted += command => _surface.RegisterCommandSubmission(_paneId, command);
+            Terminal.CommandInterceptRequested += command => _surface.TryHandlePaneCommand(_paneId, command);
             Terminal.SplitRequested += dir =>
             {
                 _surface.FocusPane(_paneId);

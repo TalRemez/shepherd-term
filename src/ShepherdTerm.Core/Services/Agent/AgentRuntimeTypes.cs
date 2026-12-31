@@ -43,5 +43,15 @@ public sealed class AgentRuntimeUpdate
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
+/// <summary>What a chat panel needs from the runtime (tests pass a fake: no provider, no network).</summary>
+public interface IAgentChatRuntime
+{
+    /// <summary>Raised on worker threads.</summary>
+    event Action<AgentRuntimeUpdate>? RuntimeUpdated;
+    bool TrySendChatPrompt(string prompt, AgentPaneContext context, string? threadId = null);
+    string? GetActiveThreadId(string workspaceId, string surfaceId, string paneId);
+    void SetActiveThreadId(string workspaceId, string surfaceId, string paneId, string threadId);
+}
+
 /// <summary>The app's CLI pipe command handler (same signature as <c>NamedPipeServer.OnCommand</c>).</summary>
 public delegate Task<string> AgentPipeCommandHandler(string command, Dictionary<string, string> args);
