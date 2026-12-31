@@ -483,7 +483,7 @@ public class UpdateServiceTests
     // ── Scheduling ──────────────────────────────────────────────
 
     [Fact]
-    public async Task IsCheckDue_30sAfterStartup_ThenEvery24h()
+    public async Task IsCheckDue_30sAfterStartup_ThenEvery4h()
     {
         var h = new Harness();
         h.Service.IsCheckDue().Should().BeFalse();
@@ -495,7 +495,7 @@ public class UpdateServiceTests
         h.Handler.Enqueue(HttpStatusCode.OK, ShepherdReleaseJson("v1.0.6"));
         await h.Service.CheckAsync();
         h.Service.IsCheckDue().Should().BeFalse();
-        h.Now += TimeSpan.FromHours(23);
+        h.Now += TimeSpan.FromHours(3);
         h.Service.IsCheckDue().Should().BeFalse();
         h.Now += TimeSpan.FromHours(1);
         h.Service.IsCheckDue().Should().BeTrue();

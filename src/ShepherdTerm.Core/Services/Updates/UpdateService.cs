@@ -26,14 +26,14 @@ public sealed record UpdateCheckResult(UpdateCheckStatus Status, ReleaseInfo? Re
 /// <summary>
 /// Asks GitHub for the latest release and compares it with the running version. Never throws and
 /// never updates anything by itself: it only reports, the user decides. Automatic checks run 30 s
-/// after startup and then every 24 h (<see cref="IsCheckDue"/>); a 403/429 rate-limit response
+/// after startup and then every 4 h (<see cref="IsCheckDue"/>); a 403/429 rate-limit response
 /// pauses checks until GitHub's reset time.
 /// </summary>
 public sealed partial class UpdateService
 {
     public const string DefaultRepository = "TalRemez/shepherd-term";
     public static readonly TimeSpan StartupDelay = TimeSpan.FromSeconds(30);
-    public static readonly TimeSpan CheckInterval = TimeSpan.FromHours(24);
+    public static readonly TimeSpan CheckInterval = TimeSpan.FromHours(4);
     /// <summary>Back-off after a network error or a bad response.</summary>
     public static readonly TimeSpan FailureRetry = TimeSpan.FromHours(1);
 

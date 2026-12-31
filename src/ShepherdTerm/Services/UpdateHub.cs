@@ -13,7 +13,7 @@ namespace ShepherdTerm.Services;
 
 /// <summary>
 /// App glue for the update check: runs <see cref="UpdateService"/> on a timer (30 s after startup,
-/// then every 24 h, only when "Check for updates automatically" is on), shows the
+/// then every 4 h, only when "Check for updates automatically" is on), shows the
 /// <see cref="UpdateBanner"/> over the main window, and on the user's "Update" downloads and
 /// verifies the release, settles the daemon question and hands over to the generated updater
 /// script. Nothing is ever installed without the user clicking Update.
@@ -51,7 +51,7 @@ public static class UpdateHub
         _window = window;
         if (_timer != null)
             return;
-        // IsCheckDue holds the 30 s startup delay, the 24 h interval and rate-limit back-off.
+        // IsCheckDue holds the 30 s startup delay, the 4 h interval and rate-limit back-off.
         _timer = new DispatcherTimer(DispatcherPriority.Background, window.Dispatcher) { Interval = TimeSpan.FromSeconds(30) };
         _timer.Tick += async (_, _) =>
         {
