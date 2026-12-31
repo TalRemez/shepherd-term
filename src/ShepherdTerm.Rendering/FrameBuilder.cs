@@ -18,6 +18,30 @@ public struct FrameState
     public bool CursorBlinkSetting;
     public bool BellFlash;
     public bool HasNotification;
+
+    /// <summary>Cell metrics and pane size in DIPs (overlay layout: toolbar, captions, toasts).</summary>
+    public CellMetrics? Metrics;
+    public double Width, Height;
+    /// <summary>Left offset of the cell grid in DIPs (command-block gutter).</summary>
+    public double GridLeft;
+
+    /// <summary>Command-block snapshot of this frame (taken with the viewport copy), or null.</summary>
+    public BlockLayout? Blocks;
+    public CommandBlock? HoverBlock;
+    /// <summary>Block highlighted by Ctrl+Shift+Up/Down navigation.</summary>
+    public CommandBlock? NavBlock;
+    /// <summary>Hovered toolbar button index (-1 = none).</summary>
+    public int HoverButton;
+    /// <summary>The shell is at a prompt (enables Re-run).</summary>
+    public bool AtPrompt;
+
+    /// <summary>Ctrl+hovered file path (dashed when the file doesn't exist).</summary>
+    public (int Row, int StartCol, int EndCol, bool Exists)? HoveredPath;
+    /// <summary>Tooltip for the hovered link, anchored at a cell.</summary>
+    public string? LinkCaption;
+    public (int Row, int Col)? LinkCaptionAt;
+    /// <summary>Small message at the bottom of the pane.</summary>
+    public string? Toast;
 }
 
 /// <summary>
@@ -29,7 +53,7 @@ public struct FrameState
 /// nothing allocates per cell. Wide/surrogate/combining cells become one glyph each at their
 /// grid column; continuation cells draw nothing.
 /// </summary>
-public sealed class FrameBuilder
+public sealed partial class FrameBuilder
 {
     private GhosttyTheme _theme;
     private uint _themeBg, _themeFg;
@@ -41,6 +65,7 @@ public sealed class FrameBuilder
     private uint[] _rowFg = [];
     private uint[] _rowBg = [];
     private bool[] _rowHasBg = [];
+    private (int Offset, int Count, string Text) _indicator = (0, 0, "");
 
     public static readonly uint FallbackBackground = Argb.FromRgb(30, 30, 30);
     public static readonly uint FallbackForeground = Argb.FromRgb(204, 204, 204);
@@ -158,6 +183,7 @@ public sealed class FrameBuilder
         frame.Cols = cols;
         frame.Rows = rows;
         frame.Background = _themeBg;
+        frame.GridLeft = state.GridLeft;
 
         if (_rowCells.Length < cols)
         {
@@ -250,6 +276,9 @@ public sealed class FrameBuilder
 
             if (state.HoveredUrl is { } url && url.Row == row)
                 frame.AddDecoration(row, url.StartCol, url.EndCol - url.StartCol + 1, UrlColor, RectKind.Underline);
+            if (state.HoveredPath is { } path && path.Row == row)
+                frame.AddDecoration(row, path.StartCol, path.EndCol - path.StartCol + 1,
+                    path.Exists ? FileLinkColor : BlockNeutralColor, path.Exists ? RectKind.Underline : RectKind.DashedUnderline);
 
             // Pass 2: one glyph per drawn cell; decorations as runs.
             int decoStart = -1;
@@ -293,15 +322,31 @@ public sealed class FrameBuilder
                 EmitDecorations(frame, row, decoStart, cols - decoStart, decoColor, decoFlags);
         }
 
+        if (state.Blocks is { Active: true } layout)
+        {
+            AddBlocks(frame, view, cols, rows, layout, state);
+        }
+        else
+        {
+            _toolbar.Clear();
+            StickyBlock = null;
+        }
+
         bool scrolledBack = view.ScrollOffset < 0;
         if (!scrolledBack && view.CursorVisible)
             AddCursor(frame, view, cols, rows, state);
 
         if (scrolledBack)
-            frame.ScrollIndicator = $"[{-view.ScrollOffset}/{view.ScrollbackCount}]";
+        {
+            // Cached: a frame while scrolled back (block hover, blink) doesn't allocate.
+            if (_indicator.Offset != view.ScrollOffset || _indicator.Count != view.ScrollbackCount)
+                _indicator = (view.ScrollOffset, view.ScrollbackCount, $"[{-view.ScrollOffset}/{view.ScrollbackCount}]");
+            frame.ScrollIndicator = _indicator.Text;
+        }
         frame.BellFlash = state.BellFlash;
         frame.NotificationRing = state.HasNotification;
         frame.FocusRing = state.PaneFocused;
+        AddCaptions(frame, rows, state);
     }
 
     private static void EmitDecorations(TerminalFrame frame, int row, int col, int span, uint argb, CellFlags flags)
