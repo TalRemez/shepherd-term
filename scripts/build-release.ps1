@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Publishes the desktop app (ShepherdTerm.exe), the CLI (sterm.exe) and the session daemon
-    (sterm-daemon.exe) self-contained for win-x64 (users don't need .NET) into one folder,
+    (sterm-daemon.exe) self-contained and ReadyToRun for win-x64 (users don't need .NET) into one folder,
     plus the deprecated cmux.exe (a copy of sterm.exe for agent hooks written before the rename;
     the CLI project's publish adds it), adds README.md, LICENSE, the Teams flow package and install-release.ps1, zips the folder
     (files at the zip root) and writes the SHA-256 in sha256sum format ("<hash>  <file>").
@@ -40,8 +40,11 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 
 $projects = 'src\ShepherdTerm\ShepherdTerm.csproj', 'src\ShepherdTerm.Cli\ShepherdTerm.Cli.csproj', 'src\ShepherdTerm.Daemon\ShepherdTerm.Daemon.csproj'
 foreach ($project in $projects) {
-    Write-Host "Publishing $project $Version (self-contained win-x64)..."
-    dotnet publish (Join-Path $repo $project) -c Release -r win-x64 --self-contained true "-p:Version=$Version" -o $stage --nologo
+    # ReadyToRun: our assemblies ship precompiled (the runtime's already are), so the app, the
+    # CLI (run by every agent hook) and the daemon skip most JIT work at startup. Still a normal
+    # multi-file publish (never single-file: the daemon build id hashes the dlls).
+    Write-Host "Publishing $project $Version (self-contained win-x64, ReadyToRun)..."
+    dotnet publish (Join-Path $repo $project) -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true "-p:Version=$Version" -o $stage --nologo
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for $project" }
 }
 

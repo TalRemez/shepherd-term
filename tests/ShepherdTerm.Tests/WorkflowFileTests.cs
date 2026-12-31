@@ -93,6 +93,8 @@ public class WorkflowFileTests
         var script = Read("scripts/build-release.ps1");
 
         script.Should().Contain("--self-contained true").And.Contain("-r win-x64").And.Contain("-p:Version=$Version");
+        script.Should().Contain("-p:PublishReadyToRun=true", "app, CLI and daemon ship precompiled for a faster start");
+        script.Should().NotContain("PublishSingleFile", "the daemon build id hashes the dlls next to the exe");
         foreach (var project in new[] { @"src\ShepherdTerm\ShepherdTerm.csproj", @"src\ShepherdTerm.Cli\ShepherdTerm.Cli.csproj", @"src\ShepherdTerm.Daemon\ShepherdTerm.Daemon.csproj" })
         {
             script.Should().Contain(project);

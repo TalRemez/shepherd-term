@@ -485,10 +485,11 @@ public class DaemonIpcServerTests
         await client.CreateSessionAsync("p", 80, 24);
         int outputs = 0;
         var bad = 0;
+        // The writer merges adjacent chunks of a pane into one event, but always whole chunks.
         client.RawOutputReceived += (_, data) =>
         {
-            if (data.Length != 300 || data.Any(b => b != data[0])) Interlocked.Increment(ref bad);
-            Interlocked.Increment(ref outputs);
+            if (data.Length % 300 != 0 || data.Chunk(300).Any(c => c.Any(b => b != c[0]))) Interlocked.Increment(ref bad);
+            Interlocked.Add(ref outputs, data.Length / 300);
         };
 
         var producers = Enumerable.Range(0, 4).Select(t => Task.Run(() =>
