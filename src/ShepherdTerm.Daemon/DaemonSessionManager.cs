@@ -11,10 +11,12 @@ public sealed class DaemonSessionManager : IDaemonSessionHost, IDisposable
     private readonly ConcurrentDictionary<string, OutputProgress> _progress = new();
 
     /// <summary>
-    /// Chunks forwarded to the app vs. chunks the daemon's own session has parsed. A snapshot waits
-    /// until every chunk already forwarded is parsed, so it never misses output the app was sent
-    /// before it (which the app's restore would otherwise overwrite), whether the read loop
-    /// forwards before or after parsing.
+    /// Chunks forwarded to the app vs. chunks the daemon's own session has parsed. The read loop
+    /// forwards each chunk before parsing it (<c>TerminalSession.ProcessReadChunk</c>), so a
+    /// snapshot first waits until every chunk already forwarded is parsed: it never misses output
+    /// the app was sent before it (which the app's restore would otherwise overwrite). The
+    /// snapshot itself is taken at a chunk boundary (<c>CreateBufferSnapshot</c> →
+    /// <c>AtChunkBoundary</c>), so it holds whole chunks only.
     /// </summary>
     internal sealed class OutputProgress
     {
@@ -73,7 +75,7 @@ public sealed class DaemonSessionManager : IDaemonSessionHost, IDisposable
 
         var progress = new OutputProgress();
         _progress[paneId] = progress;
-        // RawOutputReceived = forwarded to the app (the read loop raises it per chunk), OutputReceived =
+        // RawOutputReceived = forwarded to the app (raised per chunk before the parse), OutputReceived =
         // parsed (raised after the chunk went through the parser). Both handlers stay O(1).
         session.RawOutputReceived += data =>
         {

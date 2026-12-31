@@ -125,6 +125,7 @@ public class DaemonOutputForwardingTests
     public void ConnectOrStartDaemon_PipeExists_ConnectsWithoutLaunching()
     {
         using var d = new InProcDaemon();
+        WaitUntil(() => NamedPipeClient.PipeNameExists(d.PipeName)).Should().BeTrue("the accept loop starts on its own thread");
         bool launched = false;
         using var c = new DaemonClient(d.PipeName)
         {
@@ -136,10 +137,8 @@ public class DaemonOutputForwardingTests
         launched.Should().BeFalse();
     }
 
-    // Needs TerminalSession.ReadLoop to raise RawOutputReceived before ParseLocked (TerminalSession.cs,
-    // owned by the buffer work); until then the daemon parses each chunk before forwarding it.
+    // The daemon's read loop is TerminalSession.ProcessReadChunk: RawOutputReceived (forward) before the parse.
     [Trait("Category", "Live")]
-    [Trait("Status", "KnownBug")]
     [Fact]
     public void RealShell_DaemonForwardsOutputBeforeParsingIt()
     {

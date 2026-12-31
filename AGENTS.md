@@ -104,7 +104,7 @@ Toolchain: .NET 10 SDK, C# 14 (`LangVersion 14`), nullable enabled, implicit usi
 **Daemon-backed sessions**
 - The UI-side `TerminalSession` mirrors output the daemon's own session also parses. Only the daemon may answer terminal queries (CPR `CSI 6n`, DA, DSR…). When `DaemonWrite != null`, the UI session must **not** reply, or the shell receives duplicate replies.
 - The daemon outlives the app. After changing daemon or Core code, a running `sterm-daemon.exe` keeps the old code until it's stopped.
-- The daemon's ConPTY read thread only queues output for the owner (`ClientState.SendOutput`); base64/JSON encoding happens in the client's writer task, which merges adjacent chunks of one pane up to `MaxCoalescedOutputBytes` (64 KB) without reordering other events. `SESSION_SNAPSHOT` waits (bounded) until every chunk already forwarded has been parsed (`DaemonSessionManager.OutputProgress`), so a snapshot never misses output the app was sent before it.
+- The daemon's ConPTY read thread only queues output for the owner (`ClientState.SendOutput`); base64/JSON encoding happens in the client's writer task, which merges adjacent chunks of one pane up to `MaxCoalescedOutputBytes` (64 KB) without reordering other events. `SESSION_SNAPSHOT` waits (bounded) until every chunk already forwarded has been parsed (`DaemonSessionManager.OutputProgress`, since forwarding comes before the parse), then snapshots at a chunk boundary, so a snapshot never misses output the app was sent before it.
 
 **Cells and text**
 - A wide character occupies a `Width = 2` cell followed by a `Width = 0` continuation cell whose `Character` is `'\0'`. Never split a pair. Erase/insert/delete/resize must blank both halves.
