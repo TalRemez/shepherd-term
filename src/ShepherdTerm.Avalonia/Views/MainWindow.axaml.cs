@@ -73,8 +73,22 @@ public partial class MainWindow : Window
             DispatcherTimer.RunOnce(() => StartupLog.MarkMemory("after 20 s"), TimeSpan.FromSeconds(20));
         };
         Closing += OnClosing;
+        MarkFirstShellOutput();
         InitializeFeatures();
         StartupLog.Mark("window: constructed");
+    }
+
+    /// <summary>Startup log: when the focused pane's shell first printed something.</summary>
+    private void MarkFirstShellOutput()
+    {
+        if (CurrentSurface is not { FocusedPaneId: { } paneId } surface || surface.GetSession(paneId) is not { } session)
+            return;
+        int seen = 0;
+        session.RawOutputReceived += _ =>
+        {
+            if (Interlocked.Exchange(ref seen, 1) == 0)
+                StartupLog.Mark("first shell output");
+        };
     }
 
     // Feature partials hook in here (each partial implements its part; empty by default).
@@ -304,6 +318,7 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
+        StartupLog.Flush();
         var b = CurrentBounds();
         ViewModel.SaveSession(b.X, b.Y, b.Width, b.Height, b.IsMaximized);
         AppServices.IsShuttingDown = true;
