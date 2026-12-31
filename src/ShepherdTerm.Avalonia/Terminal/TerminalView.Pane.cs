@@ -127,6 +127,7 @@ public sealed partial class TerminalView
         _builder.Highlighting = HighlightRuleSet.FromSettings(settings);
         _cursorStyle = settings.CursorStyle;
         _cursorBlink = settings.CursorBlink;
+        RefreshBlockOptions();
         UpdateMetrics();
         RequestRender();
     }

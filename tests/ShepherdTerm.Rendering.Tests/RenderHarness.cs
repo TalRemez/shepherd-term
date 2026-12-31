@@ -24,9 +24,14 @@ internal sealed class RenderHarness : IDisposable
     public int Cols { get; }
     public int Rows { get; }
     public FrameState State;
+    /// <summary>Command blocks (off unless the constructor's <c>blocks</c> turns them on).</summary>
+    public BlockLayout Blocks { get; } = new();
+    /// <summary>Scroll offset the last <see cref="Build"/> showed.</summary>
+    public int ShownScrollOffset { get; private set; }
 
-    public RenderHarness(int cols = 40, int rows = 6, GhosttyTheme? theme = null, double scale = 1.0, double fontSize = 14)
+    public RenderHarness(int cols = 40, int rows = 6, GhosttyTheme? theme = null, double scale = 1.0, double fontSize = 14, BlockOptions? blocks = null)
     {
+        Blocks.Options = blocks ?? BlockOptions.Off;
         Cols = cols;
         Rows = rows;
         theme ??= new GhosttyTheme
@@ -49,21 +54,32 @@ internal sealed class RenderHarness : IDisposable
 
     public TerminalFrame Build(int scrollOffset = 0)
     {
-        Session.Buffer.CopyViewport(View, scrollOffset, Rows, Cols);
+        // Same as the pane: viewport copy + block snapshot in one lock.
+        using (Session.LockForRead())
+            ShownScrollOffset = Blocks.Prepare(Session, View, scrollOffset, Rows, Cols);
+        State.Metrics = Metrics;
+        State.GridLeft = GridLeft;
+        State.Width = Cols * Metrics.CellWidth + GridLeft;
+        State.Height = Rows * Metrics.CellHeight;
+        State.Blocks = Blocks.Options.Enabled ? Blocks : null;
         Builder.Build(Frame, View, Cols, Rows, State);
         Frame.Font = Metrics.Key;
-        Frame.Width = Cols * Metrics.CellWidth;
-        Frame.Height = Rows * Metrics.CellHeight;
+        Frame.Width = State.Width;
+        Frame.Height = State.Height;
         return Frame;
     }
 
-    public int WidthPx => Cols * Metrics.CellWidthPx;
+    /// <summary>Gutter width (DIPs / device pixels): whole cells, so the grid stays on the pixel grid.</summary>
+    public double GridLeft => Blocks.Options.GutterCells * Metrics.CellWidth;
+    public int GutterPx => Blocks.Options.GutterCells * Metrics.CellWidthPx;
+
+    public int WidthPx => Cols * Metrics.CellWidthPx + GutterPx;
     public int HeightPx => Rows * Metrics.CellHeightPx;
 
     /// <summary>Builds and draws the current screen; returns BGRA-agnostic ARGB pixels.</summary>
-    public Pixels Render()
+    public Pixels Render(int scrollOffset = 0)
     {
-        Build();
+        Build(scrollOffset);
         return RenderFrame();
     }
 
@@ -85,8 +101,12 @@ internal sealed class RenderHarness : IDisposable
 
     /// <summary>Pixel rectangle of cells, inset to avoid neighbour bleed.</summary>
     public (int X0, int Y0, int X1, int Y1) CellRect(int row, int col, int cols = 1, int inset = 1) =>
-        (col * Metrics.CellWidthPx + inset, row * Metrics.CellHeightPx + inset,
-         (col + cols) * Metrics.CellWidthPx - inset, (row + 1) * Metrics.CellHeightPx - inset);
+        (GutterPx + col * Metrics.CellWidthPx + inset, row * Metrics.CellHeightPx + inset,
+         GutterPx + (col + cols) * Metrics.CellWidthPx - inset, (row + 1) * Metrics.CellHeightPx - inset);
+
+    /// <summary>Pixel rectangle of the gutter on a row, right of the status bar.</summary>
+    public (int X0, int Y0, int X1, int Y1) GutterRect(int row) =>
+        (4, row * Metrics.CellHeightPx + 1, GutterPx - 1, (row + 1) * Metrics.CellHeightPx - 1);
 
     public void Dispose()
     {

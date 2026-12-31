@@ -17,6 +17,9 @@ public sealed class AtlasRenderer : IDisposable
     private readonly QuadBatch _rects = new() { Solid = true };
     private readonly QuadBatch[] _glyphs = Enumerable.Range(0, 8).Select(_ => new QuadBatch()).ToArray();
     private readonly QuadBatch _cursorGlyph = new();
+    private readonly QuadBatch[] _topGlyphs = Enumerable.Range(0, 8).Select(_ => new QuadBatch()).ToArray();
+    private readonly UiText _ui = new();
+    private readonly SKPaint _shapePaint = new() { IsAntialias = true };
     private readonly QuadBatch _deco = new() { Solid = true };
     private readonly SKPaint _atlasPaint = new() { IsAntialias = false, Color = SKColors.Black };
     private readonly SKPaint _overlay = new() { IsAntialias = true };
@@ -55,6 +58,7 @@ public sealed class AtlasRenderer : IDisposable
         _rects.Clear();
         foreach (var b in _glyphs) b.Clear();
         _cursorGlyph.Clear();
+        foreach (var b in _topGlyphs) b.Clear();
         var white = atlas.WhiteBlock;
 
         // Pane background (opaque).
@@ -100,6 +104,15 @@ public sealed class AtlasRenderer : IDisposable
             }
         }
 
+        // Layer 5: glyphs over the decorations (sticky command header; rare).
+        for (int i = 0; i < frame.TopGlyphCount; i++)
+        {
+            ref var g = ref frame.TopGlyphs[i];
+            if (atlas.Get(g.CodePoint, g.Combining, g.Style, g.Span) is not { Empty: false } e)
+                continue;
+            _topGlyphs[e.Page].Add(e.Src, gridLeft + g.Col * cw + e.OffsetX, g.Row * ch + e.OffsetY, e.IsColor ? Argb.WithAlpha(0xFFFFFFFF, Argb.A(g.Argb)) : g.Argb);
+        }
+
         int calls = 0;
         // Raster canvas (software rendering, tests): Skia's CPU drawAtlas with per-sprite colors
         // is a slow general path (~100 ms for a full screen), so blit the same batches directly.
@@ -113,6 +126,8 @@ public sealed class AtlasRenderer : IDisposable
             SoftwareBlitter.Blit(pixmap, clip, atlas.PagePixmap(0), deco);
             if (_cursorGlyph.Count > 0)
                 SoftwareBlitter.Blit(pixmap, clip, atlas.PagePixmap(_cursorGlyph.Page), _cursorGlyph);
+            for (int p = 0; p < atlas.PageCount && p < _topGlyphs.Length; p++)
+                SoftwareBlitter.Blit(pixmap, clip, atlas.PagePixmap(p), _topGlyphs[p]);
         }
         else
         {
@@ -122,6 +137,8 @@ public sealed class AtlasRenderer : IDisposable
             calls += Draw(canvas, atlas.PageImage(0), deco);
             if (_cursorGlyph.Count > 0)
                 calls += Draw(canvas, atlas.PageImage(_cursorGlyph.Page), _cursorGlyph);
+            for (int p = 0; p < atlas.PageCount && p < _topGlyphs.Length; p++)
+                calls += Draw(canvas, atlas.PageImage(p), _topGlyphs[p]);
         }
 
         DrawOverlays(canvas, frame, widthPx, heightPx, scale);
@@ -169,15 +186,64 @@ public sealed class AtlasRenderer : IDisposable
             _overlay.Color = new SKColor(0x81, 0x8C, 0xF8, 160);
             canvas.DrawText(text, x + 6 * s, 8 * s - _indicatorFont.Metrics.Ascent, SKTextAlign.Left, _indicatorFont, _overlay);
         }
+        if (frame.ShapeCount > 0)
+            DrawShapes(canvas, frame, s);
+    }
+
+    /// <summary>Toolbar, exit codes, captions and toasts (DIPs → device pixels). Only while one is shown.</summary>
+    private void DrawShapes(SKCanvas canvas, TerminalFrame frame, float s)
+    {
+        for (int i = 0; i < frame.ShapeCount; i++)
+        {
+            ref var shape = ref frame.Shapes[i];
+            var rect = SKRect.Create(shape.X * s, shape.Y * s, shape.W * s, shape.H * s);
+            switch (shape.Kind)
+            {
+                case ShapeKind.Panel:
+                    _shapePaint.Style = SKPaintStyle.Fill;
+                    _shapePaint.Color = new SKColor(shape.Fill);
+                    canvas.DrawRoundRect(rect, shape.Radius * s, shape.Radius * s, _shapePaint);
+                    if (Argb.A(shape.Stroke) != 0)
+                    {
+                        _shapePaint.Style = SKPaintStyle.Stroke;
+                        _shapePaint.StrokeWidth = s;
+                        _shapePaint.Color = new SKColor(shape.Stroke);
+                        rect.Inflate(-s / 2, -s / 2);
+                        canvas.DrawRoundRect(rect, shape.Radius * s, shape.Radius * s, _shapePaint);
+                    }
+                    break;
+                case ShapeKind.Text when shape.Text != null:
+                    _shapePaint.Style = SKPaintStyle.Fill;
+                    _shapePaint.Color = new SKColor(shape.Fill);
+                    if (shape.W > 0)
+                    {
+                        canvas.Save();
+                        canvas.ClipRect(SKRect.Create(shape.X * s, shape.Y * s - s, shape.W * s, 1000 * s));
+                    }
+                    _ui.Draw(canvas, shape.Text, shape.X * s, shape.Y * s, shape.FontSize * s, shape.Bold, _shapePaint);
+                    if (shape.W > 0)
+                        canvas.Restore();
+                    break;
+            }
+        }
     }
 
     private static void AddCellRect(QuadBatch batch, SKRect white, in FrameRect r, int gridLeft, int cw, int ch, int line)
     {
         int x = gridLeft + r.Col * cw, y = r.Row * ch, w = r.Span * cw;
+        int rowsH = Math.Max(1, (int)r.RowSpan) * ch;
         switch (r.Kind)
         {
             case RectKind.Cell:
-                AddRect(batch, white, x, y, w, ch, r.Argb);
+                AddRect(batch, white, x, y, w, rowsH, r.Argb);
+                break;
+            case RectKind.DashedUnderline:
+                for (int c = 0; c < r.Span; c++)
+                    AddRect(batch, white, x + c * cw, y + ch - line, Math.Max(1, (cw + 1) / 2), line, r.Argb);
+                break;
+            case RectKind.GutterBar:
+                // Left edge of the gutter, inset by a line at the block's top and bottom.
+                AddRect(batch, white, line, y + line, 2 * line, Math.Max(1, rowsH - 2 * line), r.Argb);
                 break;
             case RectKind.Underline:
                 AddRect(batch, white, x, y + ch - line, w, line, r.Argb);
@@ -234,6 +300,8 @@ public sealed class AtlasRenderer : IDisposable
     {
         _atlasPaint.Dispose();
         _overlay.Dispose();
+        _shapePaint.Dispose();
+        _ui.Dispose();
         _indicatorFont?.Dispose();
     }
 

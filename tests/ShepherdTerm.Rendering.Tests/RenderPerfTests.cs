@@ -64,6 +64,21 @@ public class RenderPerfTests(ITestOutputHelper output)
         return sb.ToString();
     }
 
+    private static string Osc(string body) => $"\u001b]{body}\u0007";
+
+    /// <summary>Coloured output as shell-integrated commands: prompt + command, 7 output rows, exit code (every 3rd fails).</summary>
+    private static string BlockScreen(int lines, int cols, int offset = 0)
+    {
+        var sb = new StringBuilder();
+        for (int b = 0; b * 8 < lines; b++)
+        {
+            sb.Append(Osc("133;A")).Append("PS> ").Append(Osc("133;B")).Append("build step ").Append(b + offset).Append("\r\n").Append(Osc("133;C"));
+            sb.Append(ColouredScreen(7, cols, offset + b));
+            sb.Append(Osc($"133;D;{((b + offset) % 3 == 0 ? 1 : 0)}"));
+        }
+        return sb.ToString();
+    }
+
     private static List<double> Time(int n, Action body, Action? before = null)
     {
         var xs = new List<double>(n);
@@ -104,6 +119,37 @@ public class RenderPerfTests(ITestOutputHelper output)
             using var surface = SkiaSharp.SKSurface.Create(new SkiaSharp.SKImageInfo(h.WidthPx, h.HeightPx, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Premul));
             var raster = Time(20, () => h.Renderer.Render(surface.Canvas, null, h.Frame, surface));
             Report($"[headless {Cols}x{Rows}] {name}: UI copy+build {Fmt(build)}; CPU-raster draw {Fmt(raster)}");
+        }
+
+        // Command blocks: the same coloured output split into OSC 133 blocks (a block every 8 rows),
+        // built through the pane's path (viewport copy + block snapshot in one lock, then the frame).
+        foreach (var (name, blocks, hover, scroll) in new (string, BlockOptions, bool, int)[]
+        {
+            ("blocks OFF", BlockOptions.Off, false, 0),
+            ("blocks ON", BlockOptions.AllOn, false, 0),
+            ("blocks ON, hovered block + toolbar", BlockOptions.AllOn, true, 0),
+            ("blocks ON, scrolled back (sticky header)", BlockOptions.AllOn, false, -30),
+        })
+        {
+            using var h = new RenderHarness(Cols, Rows, blocks: blocks);
+            h.Feed(BlockScreen(Rows * 2, Cols));
+            h.Build(scroll);
+            if (hover)
+            {
+                h.State.HoverBlock = h.Blocks.Blocks.Count > 0 ? h.Blocks.Blocks[^1].Block : null;
+                h.State.HoverButton = 1;
+                h.State.AtPrompt = true;
+            }
+            var build = Time(60, () => h.Build(scroll));
+            Report($"[headless {Cols}x{Rows}] 16-colour words in OSC 133 blocks, {name}: UI copy+build {Fmt(build)}");
+        }
+        foreach (var (name, blocks) in new[] { ("blocks OFF", BlockOptions.Off), ("blocks ON", BlockOptions.AllOn) })
+        {
+            using var h = new RenderHarness(Cols, Rows, blocks: blocks);
+            h.Feed(BlockScreen(Rows, Cols));
+            int k = 0;
+            var build = Time(30, () => h.Build(), () => h.Feed(BlockScreen(Rows, Cols, offset: 1000 * ++k)));
+            Report($"[headless {Cols}x{Rows}] streaming new blocks, {name}: UI copy+build {Fmt(build)}");
         }
 
         foreach (var (name, highlight) in new[] { ("highlight off", (HighlightRuleSet?)null), ("highlight ON (cache misses)", hl) })
