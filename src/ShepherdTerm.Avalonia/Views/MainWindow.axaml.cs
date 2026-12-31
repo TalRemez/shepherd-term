@@ -226,6 +226,9 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
+        // Windows/Linux: Ctrl+letter in a focused terminal is shell input (Ctrl+D, Ctrl+W…), as in WPF.
+        if (e.Source is TerminalView && Shortcuts.TerminalKeepsKey(e.Key, e.KeyModifiers, Shortcuts.IsMac))
+            return;
         var (primary, shift, alt) = Shortcuts.Split(e.KeyModifiers);
         if (TryFeatureShortcut(e.Key, primary, shift, alt))
         {

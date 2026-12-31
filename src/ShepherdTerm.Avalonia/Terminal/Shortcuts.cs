@@ -21,6 +21,18 @@ public static class Shortcuts
     public static (bool Primary, bool Shift, bool Alt) Split(KeyModifiers m) =>
         (HasPrimary(m), (m & KeyModifiers.Shift) != 0, (m & KeyModifiers.Alt) != 0);
 
+    /// <summary>
+    /// True when a focused terminal keeps this key instead of the window's shortcut table: on
+    /// Windows/Linux, Ctrl+letter without Shift/Alt is a shell control character (Ctrl+D end of input,
+    /// Ctrl+W delete word, Ctrl+B/F/N/T readline…), so it goes to the shell, as in the WPF app; the
+    /// window's Ctrl+letter shortcuts work when focus is elsewhere. Ctrl+Shift/Ctrl+Alt chords, Ctrl+Tab
+    /// and Ctrl+digit/punctuation stay app shortcuts. On macOS app shortcuts use Cmd, never Ctrl.
+    /// </summary>
+    public static bool TerminalKeepsKey(Key key, KeyModifiers modifiers, bool isMac) =>
+        !isMac
+        && (modifiers & (KeyModifiers.Control | KeyModifiers.Shift | KeyModifiers.Alt | KeyModifiers.Meta)) == KeyModifiers.Control
+        && key is >= Key.A and <= Key.Z;
+
     /// <summary>A menu/tooltip gesture with the platform's primary modifier.</summary>
     public static KeyGesture Gesture(string key, bool shift = false, bool alt = false, bool terminalCopy = false)
     {
