@@ -129,6 +129,45 @@ public class ShepherdSettingsConfigTests
         LoadLike("{\"fontSize\": 20, \"removedSetting\": {\"x\": [1,2]}}").FontSize.Should().Be(20);
     }
 
+    [Fact]
+    public void Load_SettingsFromBeforeTheTeamsRemoval_StillLoad()
+    {
+        // The Microsoft Teams integration was removed in 1.2.0 (kept on branch teams-experimental).
+        // A settings.json written by 1.1.x still carries its keys: they must be ignored, not reset
+        // the other settings, and not be written back.
+        const string json = """
+            {
+              "fontSize": 17,
+              "themeName": "Nord",
+              "attentionFromNotifications": false,
+              "attentionFromTeamsQuestions": true,
+              "teamsNotificationsEnabled": true,
+              "showExperimentalFeatures": true,
+              "teamsOnlyWhenInactive": true,
+              "teamsQuestionIdleSeconds": 60,
+              "teamsFollowUpSeconds": 8,
+              "teamsOnlyAgentNotifications": false,
+              "teamsMinIntervalSeconds": 10,
+              "teamsIncludeWorkingDirectory": true,
+              "teamsAway": true,
+              "teamsAwayAutoOff": false,
+              "teamsTwoWayReplies": true,
+              "teamsAnswersFolder": "C:\\Users\\Public\\OneDrive\\cmux\\answers",
+              "teamsQuestionLifetimeHours": 24,
+              "teamsMessageCardEnabled": true,
+              "teamsRecipient": "someone@example.invalid"
+            }
+            """;
+
+        var s = SettingsService.Deserialize(json, out var recovered);
+
+        recovered.Should().BeFalse();
+        s.FontSize.Should().Be(17);
+        s.ThemeName.Should().Be("Nord");
+        s.AttentionFromNotifications.Should().BeFalse();
+        JsonSerializer.Serialize(s, Options).Should().NotContainEquivalentOf("teams").And.NotContainEquivalentOf("experimental");
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("{")]

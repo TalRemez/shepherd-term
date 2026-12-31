@@ -494,8 +494,6 @@ public partial class MainViewModel : ObservableObject
         var body = args.GetValueOrDefault("body", "");
         var subtitle = args.GetValueOrDefault("subtitle");
         var ask = string.Equals(args.GetValueOrDefault("ask"), "true", StringComparison.OrdinalIgnoreCase);
-        var options = TeamsCardBuilder.ParseOptions(args.GetValueOrDefault("options"));
-        var menu = TeamsCardBuilder.ParseOptions(args.GetValueOrDefault("menu"));
 
         // STERM_PANE_ID (set by Shepherd Term in every shell) ties the call to the pane it ran in.
         string? workspaceId = null, surfaceId = null, paneId = null;
@@ -514,7 +512,7 @@ public partial class MainViewModel : ObservableObject
             workspaceId = SelectedWorkspace?.Workspace.Id ?? "";
             var surface = SelectedWorkspace?.SelectedSurface;
             surfaceId = surface?.Surface.Id ?? "";
-            // A question needs a pane to answer into; outside Shepherd Term, use the focused one.
+            // A question is about a pane; outside Shepherd Term, use the focused one.
             if (ask)
                 paneId = surface?.FocusedPaneId;
         }
@@ -523,9 +521,7 @@ public partial class MainViewModel : ObservableObject
             workspaceId!, surfaceId!, paneId,
             title, subtitle, body,
             NotificationSource.Cli,
-            options,
             ask,
-            menu,
             update: IsUpdateNotification(args));
 
         return JsonSerializer.Serialize(new { ok = true, paneId });

@@ -43,8 +43,7 @@ public class CliNotifyEndToEndIpcTests : IDisposable
             args.GetValueOrDefault("paneId"),
             args.GetValueOrDefault("title", "Terminal"), args.GetValueOrDefault("subtitle"),
             args.GetValueOrDefault("body", ""), NotificationSource.Cli,
-            TeamsCardBuilder.ParseOptions(args.GetValueOrDefault("options")),
-            args.GetValueOrDefault("ask") == "true");
+            ask: args.GetValueOrDefault("ask") == "true");
         return JsonSerializer.Serialize(new { ok = true });
     }
 
@@ -101,7 +100,7 @@ public class CliNotifyEndToEndIpcTests : IDisposable
     }
 
     [Fact]
-    public void Ask_FromInsideAPane_CarriesPaneIdsOptionsAndAskFlag()
+    public void Ask_FromInsideAPane_CarriesPaneIdsAndAskFlag_IgnoresOldOptions()
     {
         var saved = new[] { "STERM_PANE_ID", "STERM_SURFACE_ID", "STERM_WORKSPACE_ID" }
             .ToDictionary(n => n, Environment.GetEnvironmentVariable);
@@ -126,7 +125,7 @@ public class CliNotifyEndToEndIpcTests : IDisposable
         n.PaneId.Should().Be("pane-7");
         n.SurfaceId.Should().Be("surface-7");
         n.WorkspaceId.Should().Be("ws-7");
-        n.Options.Should().Equal("Yes", "Yes don't ask again", "No");
+        _lastArgs.Should().NotContainKey("options", "--options is ignored now; old scripts may still pass it");
     }
 
     [Fact]

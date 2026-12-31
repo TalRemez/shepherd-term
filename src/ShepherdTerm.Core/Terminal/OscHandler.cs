@@ -26,7 +26,7 @@ public class OscHandler
     /// The shell drew a prompt: OSC 133;A / 633;A (FinalTerm / VS Code prompt start), OSC 9;12
     /// (ConEmu/Windows Terminal prompt mark) or OSC 9;9 (cwd, which oh-my-posh with
     /// <c>"pwd": "osc99"</c> and Windows Terminal's PowerShell integration emit on every prompt).
-    /// Used to tell that the program a Teams question came from has exited.
+    /// Used to tell that the agent the shell was running has exited (status colors, resume).
     /// </summary>
     public event Action? PromptDrawn;
 

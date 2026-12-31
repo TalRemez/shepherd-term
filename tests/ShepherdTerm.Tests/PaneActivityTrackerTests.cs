@@ -117,15 +117,6 @@ public class PaneActivityTrackerTests
     }
 
     [Fact]
-    public void NeedsInput_ClearedByAnswerDelivered()
-    {
-        var h = new Harness();
-        h.Tracker.OnAttention(Pane);
-        h.Tracker.OnAnswerDelivered(Pane);
-        h.State().Should().Be(PaneActivity.Idle);
-    }
-
-    [Fact]
     public void NeedsInput_OutlivesOutput()
     {
         var h = new Harness();
@@ -540,7 +531,7 @@ public class AgentStatusSettingsTests
     public void OldSettingsFile_WithoutTheNewKeys_GetsThemOn()
     {
         // A settings.json written before agent status existed (and one that turned other bools off).
-        const string json = """{ "fontFamily": "Consolas", "bellSound": false, "teamsAway": false }""";
+        const string json = """{ "fontFamily": "Consolas", "bellSound": false }""";
         var s = SettingsService.Deserialize(json, out var recovered);
         recovered.Should().BeFalse();
         s.FontFamily.Should().Be("Consolas");

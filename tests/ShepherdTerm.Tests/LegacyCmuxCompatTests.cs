@@ -13,7 +13,7 @@ namespace ShepherdTerm.Tests;
 
 /// <summary>
 /// Shepherd Term was called cmux: the first-run copy of the cmux data folder, the CMUX_* variables,
-/// cmux-era agent hooks, the old webhook variable / env file and the old update repository. Temp
+/// cmux-era agent hooks and the old update repository. Temp
 /// folders and files only; never %LOCALAPPDATA%\cmux, %LOCALAPPDATA%\ShepherdTerm or ~/.claude.
 /// </summary>
 public sealed class LegacyCmuxCompatTests : IDisposable
@@ -52,10 +52,9 @@ public sealed class LegacyCmuxCompatTests : IDisposable
         Write("settings.json", """{ "fontSize": 15, "updateRepository": "TalRemez/cmux_windows" }""");
         Write("session.json", """{ "workspaces": [] }""");
         Write("pane-agents.json", "{}");
-        Write("teams-ask-state.json", "{}");
         Write(@"layouts\3 agents.json", """{ "name": "3 agents" }""");
         Write(@"agent\conversations.json", "[]");
-        Write("cmux.env", "CMUX_TEAMS_WEBHOOK_URL=https://example.invalid/hook\n");
+        Write("cmux.env", "EXAMPLE_KEY=1\n");
         Write("daemon-debug.log", "noise");
         Write(@"logs\restore.log", "noise");
         Write(@"logs\terminal\2026-12-29\x.txt", "transcript");
@@ -77,7 +76,6 @@ public sealed class LegacyCmuxCompatTests : IDisposable
         File.ReadAllText(Path.Combine(_home, "settings.json")).Should().Contain("\"fontSize\": 15");
         File.Exists(Path.Combine(_home, "session.json")).Should().BeTrue();
         File.Exists(Path.Combine(_home, "pane-agents.json")).Should().BeTrue();
-        File.Exists(Path.Combine(_home, "teams-ask-state.json")).Should().BeTrue();
         File.Exists(Path.Combine(_home, "layouts", "3 agents.json")).Should().BeTrue();
         File.Exists(Path.Combine(_home, "agent", "conversations.json")).Should().BeTrue();
         File.Exists(Path.Combine(_home, LegacyDataMigration.MarkerFileName)).Should().BeTrue();
@@ -88,7 +86,7 @@ public sealed class LegacyCmuxCompatTests : IDisposable
     }
 
     [Fact]
-    public void Migrate_SkipsLogs_AndCopiesCmuxEnvAsStermEnv()
+    public void Migrate_SkipsLogs_CopiesOtherFilesAsTheyAre()
     {
         SeedLegacyFolder();
 
@@ -96,8 +94,8 @@ public sealed class LegacyCmuxCompatTests : IDisposable
 
         Directory.Exists(Path.Combine(_home, "logs")).Should().BeFalse();
         File.Exists(Path.Combine(_home, "daemon-debug.log")).Should().BeFalse();
-        File.Exists(Path.Combine(_home, "cmux.env")).Should().BeFalse();
-        File.ReadAllText(Path.Combine(_home, "sterm.env")).Should().Contain("CMUX_TEAMS_WEBHOOK_URL=");
+        File.ReadAllText(Path.Combine(_home, "cmux.env")).Should().Be("EXAMPLE_KEY=1\n");
+        File.Exists(Path.Combine(_home, "sterm.env")).Should().BeFalse("nothing reads an env file any more: it is copied untouched");
     }
 
     [Fact]
@@ -140,7 +138,7 @@ public sealed class LegacyCmuxCompatTests : IDisposable
         File.Exists(Path.Combine(_home, "pane-agents.json")).Should().BeTrue();
         File.Exists(Path.Combine(_home, "layouts", "3 agents.json")).Should().BeTrue();
         File.Exists(Path.Combine(_home, "agent", "conversations.json")).Should().BeTrue();
-        File.ReadAllText(Path.Combine(_home, "sterm.env")).Should().Contain("CMUX_TEAMS_WEBHOOK_URL=");
+        File.Exists(Path.Combine(_home, "cmux.env")).Should().BeTrue();
         File.Exists(Path.Combine(_home, LegacyDataMigration.MarkerFileName)).Should().BeTrue();
 
         // The new folder's own logs are untouched; the old logs are not copied over them.
@@ -426,31 +424,7 @@ public sealed class LegacyCmuxCompatTests : IDisposable
         installer.GetStatus(StermExe).State.Should().Be(CodexNotifyState.Installed);
     }
 
-    // ── Teams webhook, updates ──────────────────────────────────
-
-    [Fact]
-    public void Webhook_LegacyKeyInEnvFile_LegacyEnvFile_AndLegacyVariable_AreRead()
-    {
-        var envFile = Path.Combine(_root, "sterm.env");
-        File.WriteAllText(envFile, "CMUX_TEAMS_WEBHOOK_URL=https://example.invalid/a\n");
-        new TeamsWebhookUrlResolver(envFile, null, null, null).Resolve().Url.Should().Be("https://example.invalid/a");
-
-        File.Delete(envFile);
-        File.WriteAllText(Path.Combine(_root, "cmux.env"), "CMUX_TEAMS_WEBHOOK_URL=https://example.invalid/b\n");
-        new TeamsWebhookUrlResolver(envFile, null, null, null).Resolve().Url.Should().Be("https://example.invalid/b");
-
-        File.Delete(Path.Combine(_root, "cmux.env"));
-        new TeamsWebhookUrlResolver(envFile, Env(("CMUX_TEAMS_WEBHOOK_URL", "https://example.invalid/c")), null, null)
-            .Resolve().Url.Should().Be("https://example.invalid/c");
-    }
-
-    [Fact]
-    public void Webhook_NewKeyWinsOverTheLegacyOne()
-    {
-        var envFile = Path.Combine(_root, "sterm.env");
-        File.WriteAllText(envFile, "CMUX_TEAMS_WEBHOOK_URL=https://example.invalid/old\nSTERM_TEAMS_WEBHOOK_URL=https://example.invalid/new\n");
-        new TeamsWebhookUrlResolver(envFile, null, null, null).Resolve().Url.Should().Be("https://example.invalid/new");
-    }
+    // ── Updates ─────────────────────────────────────────────────
 
     [Fact]
     public void Updates_SavedLegacyRepository_ChecksTheRenamedOne()
