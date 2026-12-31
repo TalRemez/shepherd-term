@@ -252,9 +252,14 @@ public sealed class LayoutPresetStore
     /// <summary>File used for a preset name (invalid file-name characters replaced).</summary>
     public string PathFor(string name) => Path.Combine(Directory, SafeFileName(name) + ".json");
 
+    // Windows' invalid file-name characters on every OS, so a preset file can be copied between
+    // machines (macOS/Linux would otherwise allow ':' '*' '?' '"' '<' '>' '|' '\').
+    private static readonly char[] PortableInvalidFileNameChars =
+        ['"', '<', '>', '|', ':', '*', '?', '\\', '/', .. Enumerable.Range(0, 32).Select(i => (char)i)];
+
     public static string SafeFileName(string name)
     {
-        var invalid = Path.GetInvalidFileNameChars();
+        var invalid = PortableInvalidFileNameChars;
         var sb = new StringBuilder(name.Trim().Length);
         foreach (var c in name.Trim())
             sb.Append(invalid.Contains(c) ? '_' : c);

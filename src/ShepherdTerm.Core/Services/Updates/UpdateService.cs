@@ -19,6 +19,8 @@ public enum UpdateCheckStatus
     RateLimited,
     /// <summary>Network error, timeout, bad JSON, invalid repository setting…</summary>
     Failed,
+    /// <summary>Updates aren't available on this OS yet (macOS/Linux): nothing was checked.</summary>
+    Unsupported,
 }
 
 public sealed record UpdateCheckResult(UpdateCheckStatus Status, ReleaseInfo? Release = null, string? Message = null, DateTimeOffset? RetryAfter = null);
@@ -49,6 +51,13 @@ public sealed partial class UpdateService
     public UpdateCheckResult? LastResult { get; private set; }
     /// <summary>Per-request timeout (10 s).</summary>
     public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// False off Windows: releases ship only the win-x64 zip and the updater is a PowerShell script, so
+    /// checks are a no-op there (<see cref="IsCheckDue"/> false, <see cref="CheckAsync"/> returns
+    /// <see cref="UpdateCheckStatus.Unsupported"/> without a request). Settable for tests.
+    /// </summary>
+    public bool IsSupported { get; init; } = OperatingSystem.IsWindows();
 
     public UpdateService(HttpClient http, SemVersion currentVersion, Func<ShepherdSettings> settings, Func<DateTimeOffset>? clock = null)
     {
@@ -81,7 +90,7 @@ public sealed partial class UpdateService
     /// <summary>True when an automatic check should run now.</summary>
     public bool IsCheckDue()
     {
-        if (!_settings().CheckForUpdatesAutomatically)
+        if (!IsSupported || !_settings().CheckForUpdatesAutomatically)
             return false;
         var now = _clock();
         if (now < StartedAt + StartupDelay)
@@ -104,6 +113,9 @@ public sealed partial class UpdateService
 
     private async Task<UpdateCheckResult> CheckCoreAsync(bool manual, CancellationToken cancellationToken)
     {
+        if (!IsSupported)
+            return new UpdateCheckResult(UpdateCheckStatus.Unsupported, Message: "Updates are only available on Windows for now.");
+
         var settings = _settings();
         var now = _clock();
         if (NotBefore is { } nb && now < nb && LastResult?.Status == UpdateCheckStatus.RateLimited)

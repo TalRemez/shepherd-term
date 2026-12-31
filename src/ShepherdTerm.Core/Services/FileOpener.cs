@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using ShepherdTerm.Core.Platform;
 using ShepherdTerm.Core.Terminal;
 
 namespace ShepherdTerm.Core.Services;
@@ -49,6 +50,16 @@ public static class FileOpenerCommandBuilder
         ".lnk", ".scr", ".hta", ".cpl", ".jar", ".reg", ".pif", ".url", ".appref-ms", ".application", ".msc", ".scf",
     };
 
+    // macOS/Linux: files the default app would run rather than show: they are revealed in the folder instead.
+    private static readonly HashSet<string> UnixExecutableExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".app", ".command", ".tool", ".sh", ".bash", ".zsh", ".fish", ".pkg", ".mpkg", ".dmg", ".terminal",
+        ".workflow", ".scpt", ".jar", ".desktop", ".appimage", ".run", ".bin", ".deb", ".rpm",
+    };
+
+    /// <summary>The program that opens files with their default app: <c>open</c> on macOS, <c>xdg-open</c> on Linux.</summary>
+    public static string UnixOpener(OsKind os) => os == OsKind.MacOS ? "/usr/bin/open" : "xdg-open";
+
     // cmd.exe re-parses the arguments of a batch file: never hand it terminal text containing these.
     private static readonly char[] CmdMetaCharacters = ['&', '|', '<', '>', '^', '%', '!', '"', '(', ')', '\r', '\n'];
 
@@ -58,48 +69,74 @@ public static class FileOpenerCommandBuilder
     /// </summary>
     /// <param name="findOnPath">Finds an executable by name on PATH (".exe", ".cmd", ".bat"); default <see cref="FindOnPath"/>.</param>
     /// <param name="fileExists">For locating an editor's real executable next to its PATH shim.</param>
+    /// <param name="os">The OS whose openers to use (default: this one); injectable for tests.</param>
     public static FileOpenCommand? Build(string? mode, string? customTemplate, FileLinkTarget target,
-        Func<string, string?>? findOnPath = null, Func<string, bool>? fileExists = null)
+        Func<string, string?>? findOnPath = null, Func<string, bool>? fileExists = null, OsKind? os = null)
     {
-        findOnPath ??= FindOnPath;
+        var kind = os ?? HostOs.Current;
+        findOnPath ??= name => FindOnPath(name, kind);
         fileExists ??= File.Exists;
 
         if (target.IsDirectory)
-            return new FileOpenCommand("explorer.exe", [target.FullPath], false);
+            return kind == OsKind.Windows
+                ? new FileOpenCommand("explorer.exe", [target.FullPath], false)
+                : new FileOpenCommand(UnixOpener(kind), [target.FullPath], false);
 
         switch (mode ?? FileOpenerModes.Auto)
         {
             case FileOpenerModes.Custom when !string.IsNullOrWhiteSpace(customTemplate):
                 return BuildCustom(customTemplate, target);
             case FileOpenerModes.Cursor:
-                return BuildEditor("cursor", "Cursor.exe", target, findOnPath, fileExists) ?? BuildSystem(target);
+                return BuildEditor("cursor", "Cursor.exe", target, findOnPath, fileExists, kind) ?? BuildSystem(target, kind);
             case FileOpenerModes.System:
-                return BuildSystem(target);
+                return BuildSystem(target, kind);
             case FileOpenerModes.VSCode:
             case FileOpenerModes.Auto:
             default:
-                return BuildEditor("code", "Code.exe", target, findOnPath, fileExists) ?? BuildSystem(target);
+                return BuildEditor("code", "Code.exe", target, findOnPath, fileExists, kind) ?? BuildSystem(target, kind);
         }
     }
 
     /// <summary>Opens with the file's associated app; executables are only selected in Explorer.</summary>
-    public static FileOpenCommand BuildSystem(FileLinkTarget target)
+    public static FileOpenCommand BuildSystem(FileLinkTarget target) => BuildSystem(target, HostOs.Current);
+
+    /// <summary>
+    /// Opens with the file's associated app. Windows: ShellExecute, executables only selected in Explorer.
+    /// macOS: <c>open file</c>, executables/installers/scripts revealed in Finder (<c>open -R</c>). Linux:
+    /// <c>xdg-open file</c>, executables/scripts: <c>xdg-open</c> on their folder. Never through a shell.
+    /// </summary>
+    public static FileOpenCommand BuildSystem(FileLinkTarget target, OsKind os)
     {
-        if (ExecutableExtensions.Contains(Path.GetExtension(target.FullPath)))
-            return new FileOpenCommand("explorer.exe", ["/select,", target.FullPath], false);
-        return new FileOpenCommand(target.FullPath, [], true);
+        var extension = Path.GetExtension(target.FullPath);
+        if (os == OsKind.Windows)
+        {
+            if (ExecutableExtensions.Contains(extension))
+                return new FileOpenCommand("explorer.exe", ["/select,", target.FullPath], false);
+            return new FileOpenCommand(target.FullPath, [], true);
+        }
+
+        var risky = UnixExecutableExtensions.Contains(extension) || ExecutableExtensions.Contains(extension);
+        if (os == OsKind.MacOS)
+            return new FileOpenCommand(UnixOpener(os), risky ? ["-R", target.FullPath] : [target.FullPath], false);
+        if (risky)
+        {
+            var slash = target.FullPath.LastIndexOf('/');
+            var folder = slash > 0 ? target.FullPath[..slash] : "/";
+            return new FileOpenCommand(UnixOpener(os), [folder], false);
+        }
+        return new FileOpenCommand(UnixOpener(os), [target.FullPath], false);
     }
 
     /// <summary>VS Code / Cursor: <c>-g file:line:col</c>. Prefers the real .exe over the PATH .cmd shim.</summary>
     private static FileOpenCommand? BuildEditor(string name, string exeName, FileLinkTarget target,
-        Func<string, string?> findOnPath, Func<string, bool> fileExists)
+        Func<string, string?> findOnPath, Func<string, bool> fileExists, OsKind os)
     {
         var found = findOnPath(name);
         if (string.IsNullOrEmpty(found))
             return null;
 
         var exe = found;
-        if (!found.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        if (os == OsKind.Windows && !found.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {
             // <install>\bin\code.cmd -> <install>\Code.exe; Cursor: <install>\resources\app\bin\cursor.cmd -> <install>\Cursor.exe
             var dir = Path.GetDirectoryName(found);
@@ -181,15 +218,18 @@ public static class FileOpenerCommandBuilder
 
     private static bool HasCmdMeta(string arg) => arg.IndexOfAny(CmdMetaCharacters) >= 0;
 
-    /// <summary>First <c>name.exe</c>, <c>name.cmd</c> or <c>name.bat</c> on PATH, or null.</summary>
-    public static string? FindOnPath(string name)
+    /// <summary>First <c>name.exe</c>, <c>name.cmd</c> or <c>name.bat</c> on PATH (macOS/Linux: <c>name</c>), or null.</summary>
+    public static string? FindOnPath(string name) => FindOnPath(name, HostOs.Current);
+
+    private static string? FindOnPath(string name, OsKind os)
     {
         var path = Environment.GetEnvironmentVariable("PATH");
         if (string.IsNullOrEmpty(path))
             return null;
-        foreach (var dir in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        string[] extensions = os == OsKind.Windows ? [".exe", ".cmd", ".bat"] : [""];
+        foreach (var dir in path.Split(HostOs.PathListSeparator(os), StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            foreach (var ext in new[] { ".exe", ".cmd", ".bat" })
+            foreach (var ext in extensions)
             {
                 try
                 {

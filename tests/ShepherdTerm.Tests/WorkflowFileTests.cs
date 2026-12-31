@@ -23,7 +23,10 @@ public class WorkflowFileTests
         throw new InvalidOperationException("ShepherdTerm.sln not found above " + AppContext.BaseDirectory);
     }
 
-    private static string Read(string relative) => File.ReadAllText(Path.Combine(Root, relative));
+    private static string Read(string relative) => File.ReadAllText(Path.Combine(Root, Native(relative)));
+
+    // The scripts name files with backslashes; the repository checkout may be on macOS/Linux.
+    private static string Native(string relative) => relative.Replace('\\', Path.DirectorySeparatorChar);
 
     /// <summary>Minimal YAML sanity: no tabs, even indentation, top-level keys present.</summary>
     private static void ShouldBeSaneYaml(string yaml, params string[] topLevelKeys)
@@ -98,12 +101,12 @@ public class WorkflowFileTests
         foreach (var project in new[] { @"src\ShepherdTerm\ShepherdTerm.csproj", @"src\ShepherdTerm.Cli\ShepherdTerm.Cli.csproj", @"src\ShepherdTerm.Daemon\ShepherdTerm.Daemon.csproj" })
         {
             script.Should().Contain(project);
-            File.Exists(Path.Combine(Root, project)).Should().BeTrue(project);
+            File.Exists(Path.Combine(Root, Native(project))).Should().BeTrue(project);
         }
         foreach (var file in new[] { "README.md", "LICENSE", @"docs\teams-flow\sterm-teams-flow.zip", @"scripts\install-release.ps1" })
         {
             script.Should().Contain(file);
-            File.Exists(Path.Combine(Root, file)).Should().BeTrue(file);
+            File.Exists(Path.Combine(Root, Native(file))).Should().BeTrue(file);
         }
         script.Should().Contain("\"ShepherdTerm-$Version-win-x64\"").And.Contain("$zip.sha256");
     }

@@ -190,8 +190,10 @@ public class LayoutPresetTests : IDisposable
     }
 
     [Fact]
+    [Trait("OS", "Windows")]
     public void Save_WhileTargetIsLockedForReading_FailsWithoutCorruptingIt()
     {
+        if (!OperatingSystem.IsWindows()) return; // mandatory file locks (FileShare) are Windows semantics
         var preset = new LayoutPreset { Name = "Locked", Surfaces = [new LayoutPresetSurface { Root = LayoutPresetNode.Leaf(new LayoutPresetPane { StartupCommand = "v1" }) }] };
         Store.Save(preset);
         var path = Path.Combine(_dir, "Locked.json");

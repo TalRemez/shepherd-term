@@ -1,3 +1,4 @@
+using ShepherdTerm.Core.Platform;
 using ShepherdTerm.Core.Config;
 using ShepherdTerm.Core.Services;
 using ShepherdTerm.Core.Services.Integration;
@@ -329,9 +330,9 @@ public class AgentAttentionTests
     {
         var devDir = @"C:\src\ShepherdTerm\src\ShepherdTerm\bin\Debug\net10.0-windows10.0.17763.0";
         var installed = @"C:\Users\me\AppData\Local\Programs\ShepherdTerm\sterm.exe";
-        var exists = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.Combine(devDir, "sterm.exe"), installed };
+        var exists = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { HostOs.Join(OsKind.Windows, devDir, "sterm.exe"), installed };
 
-        StermExeLocator.Find(devDir, n => n == "LOCALAPPDATA" ? @"C:\Users\me\AppData\Local" : null, exists.Contains)
+        StermExeLocator.Find(OsKind.Windows, devDir, n => n == "LOCALAPPDATA" ? @"C:\Users\me\AppData\Local" : null, exists.Contains)
             .Should().Be(installed);
     }
 
@@ -339,7 +340,7 @@ public class AgentAttentionTests
     public void Locator_UsesTheAppFolder_WhenItIsAnInstall()
     {
         var appDir = @"D:\Tools\ShepherdTerm";
-        StermExeLocator.Find(appDir, n => n == "LOCALAPPDATA" ? @"C:\Users\me\AppData\Local" : null, p => p.StartsWith(appDir, StringComparison.OrdinalIgnoreCase))
+        StermExeLocator.Find(OsKind.Windows, appDir, n => n == "LOCALAPPDATA" ? @"C:\Users\me\AppData\Local" : null, p => p.StartsWith(appDir, StringComparison.OrdinalIgnoreCase))
             .Should().Be(@"D:\Tools\ShepherdTerm\sterm.exe");
     }
 
@@ -353,10 +354,10 @@ public class AgentAttentionTests
             "PATH" => @"C:\Windows;E:\bin",
             _ => null,
         };
-        StermExeLocator.Find(devDir, env, p => p is @"E:\bin\sterm.exe" || p.StartsWith(devDir, StringComparison.Ordinal))
+        StermExeLocator.Find(OsKind.Windows, devDir, env, p => p is @"E:\bin\sterm.exe" || p.StartsWith(devDir, StringComparison.Ordinal))
             .Should().Be(@"E:\bin\sterm.exe");
-        StermExeLocator.Find(devDir, env, p => p.StartsWith(devDir, StringComparison.Ordinal))
-            .Should().Be(Path.Combine(devDir, "sterm.exe"));
-        StermExeLocator.Find(devDir, env, _ => false).Should().BeNull();
+        StermExeLocator.Find(OsKind.Windows, devDir, env, p => p.StartsWith(devDir, StringComparison.Ordinal))
+            .Should().Be(HostOs.Join(OsKind.Windows, devDir, "sterm.exe"));
+        StermExeLocator.Find(OsKind.Windows, devDir, env, _ => false).Should().BeNull();
     }
 }

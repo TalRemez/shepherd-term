@@ -554,8 +554,10 @@ public class TeamsAnswerWatcherTests : IDisposable
     [InlineData("", null, "C:\\OD", "C:\\OD\\cmux\\answers")]
     [InlineData("", null, null, null)]
     [InlineData("%OneDrive%\\custom", null, "C:\\OD", "C:\\OD\\custom")]
+    [Trait("OS", "Windows")]
     public void ResolveAnswersFolder(string configured, string? commercial, string? personal, string? expected)
     {
+        if (!OperatingSystem.IsWindows()) return; // OneDrive folders with Windows paths
         var env = new Dictionary<string, string?> { ["OneDriveCommercial"] = commercial, ["OneDrive"] = personal };
         TeamsAskOptions.ResolveAnswersFolder(configured, n => env.GetValueOrDefault(n)).Should().Be(expected);
     }

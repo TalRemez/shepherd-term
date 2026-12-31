@@ -99,8 +99,41 @@ public class FilePathDetectorTests
     [InlineData("/usr/bin/env", @"D:\w", @"D:\usr\bin\env")]
     [InlineData("~/notes.md", null, @"C:\Users\test\notes.md")]
     [InlineData("./src/", @"C:\r", @"C:\r\src")]
-    public void Resolve_AgainstWorkingDirectory(string path, string? cwd, string expected) =>
+    [Trait("OS", "Windows")]
+    public void Resolve_AgainstWorkingDirectory(string path, string? cwd, string expected)
+    {
+        if (!OperatingSystem.IsWindows()) return; // Windows paths (drive letters, Git Bash/WSL forms)
         FilePathDetector.Resolve(path, cwd, homeDirectory: @"C:\Users\test").Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("src/foo.cs", "/Users/me/repo", "/Users/me/repo/src/foo.cs")]
+    [InlineData("../lib/a.cs", "/home/me/repo/", "/home/me/lib/a.cs")]
+    [InlineData("/usr/bin/env", "/home/me", "/usr/bin/env")]
+    [InlineData("/c/Users/me/x.py", null, "/c/Users/me/x.py")]
+    [InlineData("~/notes.md", null, "/home/test/notes.md")]
+    [InlineData("./src/", "/r", "/r/src")]
+    [InlineData("a/./b/../c.txt", "/w", "/w/a/c.txt")]
+    public void Resolve_Unix_KeepsPosixPaths(string path, string? cwd, string expected)
+    {
+        FilePathDetector.Resolve(path, cwd, homeDirectory: "/home/test", os: ShepherdTerm.Core.Platform.OsKind.Linux).Should().Be(expected);
+        FilePathDetector.Resolve(path, cwd, homeDirectory: "/home/test", os: ShepherdTerm.Core.Platform.OsKind.MacOS).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Resolve_Unix_RelativeWithoutAbsoluteCwd_IsNull()
+    {
+        FilePathDetector.Resolve("src/foo.cs", null, os: ShepherdTerm.Core.Platform.OsKind.Linux).Should().BeNull();
+        FilePathDetector.Resolve("src/foo.cs", "relative", os: ShepherdTerm.Core.Platform.OsKind.Linux).Should().BeNull();
+    }
+
+    [Fact]
+    public void ResolveTarget_Unix_ReportsExistence()
+    {
+        var match = new FilePathMatch(0, 9, "src/a.cs", 4, 2);
+        FilePathDetector.ResolveTarget(match, "/r", p => p == "/r/src/a.cs", _ => false, os: ShepherdTerm.Core.Platform.OsKind.MacOS)
+            .Should().Be(new FileLinkTarget("/r/src/a.cs", 4, 2, Exists: true, IsDirectory: false));
+    }
 
     [Theory]
     [InlineData("src/foo.cs", null)]
@@ -109,8 +142,10 @@ public class FilePathDetectorTests
         FilePathDetector.Resolve(path, cwd).Should().BeNull();
 
     [Fact]
+    [Trait("OS", "Windows")]
     public void ResolveTarget_ReportsExistence()
     {
+        if (!OperatingSystem.IsWindows()) return; // Windows paths (drive letters, Git Bash/WSL forms)
         var match = new FilePathMatch(0, 9, "src/a.cs", 4, 2);
         var file = FilePathDetector.ResolveTarget(match, @"C:\r", p => p == @"C:\r\src\a.cs", _ => false)!;
         file.Should().Be(new FileLinkTarget(@"C:\r\src\a.cs", 4, 2, Exists: true, IsDirectory: false));
@@ -131,8 +166,10 @@ public class FileOpenerCommandTests
         name => entries.FirstOrDefault(e => e.Name == name).Path;
 
     [Fact]
+    [Trait("OS", "Windows")]
     public void VSCode_UsesTheRealExeNextToTheCmdShim_WithGotoArgument()
     {
+        if (!OperatingSystem.IsWindows()) return; // the .cmd shim to Code.exe lookup works on Windows paths
         var cmd = FileOpenerCommandBuilder.Build(FileOpenerModes.VSCode, null, Target,
             OnPath(("code", @"C:\VS Code\bin\code.cmd")), p => p == @"C:\VS Code\Code.exe")!;
 
@@ -153,15 +190,17 @@ public class FileOpenerCommandTests
     [Fact]
     public void Auto_WithoutCode_FallsBackToTheDefaultApp()
     {
-        var cmd = FileOpenerCommandBuilder.Build(FileOpenerModes.Auto, null, Target, _ => null, _ => false)!;
+        var cmd = FileOpenerCommandBuilder.Build(FileOpenerModes.Auto, null, Target, _ => null, _ => false, ShepherdTerm.Core.Platform.OsKind.Windows)!;
         cmd.FileName.Should().Be(Target.FullPath);
         cmd.Arguments.Should().BeEmpty();
         cmd.UseShellExecute.Should().BeTrue();
     }
 
     [Fact]
+    [Trait("OS", "Windows")]
     public void Cursor_FindsCursorExeAboveItsShim()
     {
+        if (!OperatingSystem.IsWindows()) return; // the .cmd shim to Code.exe lookup works on Windows paths
         var cmd = FileOpenerCommandBuilder.Build(FileOpenerModes.Cursor, null, Target,
             OnPath(("cursor", @"C:\Cursor\resources\app\bin\cursor.cmd")), p => p == @"C:\Cursor\Cursor.exe")!;
         cmd.FileName.Should().Be(@"C:\Cursor\Cursor.exe");
@@ -171,9 +210,9 @@ public class FileOpenerCommandTests
     [Fact]
     public void System_OpensDocumentsWithShellExecute_ButOnlySelectsExecutables()
     {
-        FileOpenerCommandBuilder.Build(FileOpenerModes.System, null, Target)!.UseShellExecute.Should().BeTrue();
+        FileOpenerCommandBuilder.Build(FileOpenerModes.System, null, Target, os: ShepherdTerm.Core.Platform.OsKind.Windows)!.UseShellExecute.Should().BeTrue();
 
-        var exe = FileOpenerCommandBuilder.Build(FileOpenerModes.System, null, Target with { FullPath = @"C:\Downloads\setup.exe" })!;
+        var exe = FileOpenerCommandBuilder.Build(FileOpenerModes.System, null, Target with { FullPath = @"C:\Downloads\setup.exe" }, os: ShepherdTerm.Core.Platform.OsKind.Windows)!;
         exe.FileName.Should().Be("explorer.exe");
         exe.Arguments.Should().Equal("/select,", @"C:\Downloads\setup.exe");
         exe.UseShellExecute.Should().BeFalse("an executable is never run by a click");
@@ -182,7 +221,8 @@ public class FileOpenerCommandTests
     [Fact]
     public void Directory_OpensExplorer()
     {
-        var cmd = FileOpenerCommandBuilder.Build(FileOpenerModes.VSCode, null, new FileLinkTarget(@"C:\repo\src", null, null, true, true))!;
+        var cmd = FileOpenerCommandBuilder.Build(FileOpenerModes.VSCode, null, new FileLinkTarget(@"C:\repo\src", null, null, true, true),
+            os: ShepherdTerm.Core.Platform.OsKind.Windows)!;
         cmd.FileName.Should().Be("explorer.exe");
         cmd.Arguments.Should().Equal(@"C:\repo\src");
     }
@@ -233,12 +273,14 @@ public class FileOpenerCommandTests
         FileOpenerCommandBuilder.Build(FileOpenerModes.Custom, @"C:\tools\open.cmd {file}", target).Should().BeNull();
 
         // VS Code reachable only through code.cmd: fall back to the default app instead of cmd.exe parsing.
-        var cmd = FileOpenerCommandBuilder.Build(FileOpenerModes.VSCode, null, target, OnPath(("code", @"C:\c\bin\code.cmd")), _ => false)!;
+        var cmd = FileOpenerCommandBuilder.Build(FileOpenerModes.VSCode, null, target, OnPath(("code", @"C:\c\bin\code.cmd")), _ => false,
+            ShepherdTerm.Core.Platform.OsKind.Windows)!;
         cmd.UseShellExecute.Should().BeTrue();
         cmd.FileName.Should().Be(target.FullPath);
 
         // Safe paths may use the shim.
-        FileOpenerCommandBuilder.Build(FileOpenerModes.VSCode, null, Target, OnPath(("code", @"C:\c\bin\code.cmd")), _ => false)!
+        FileOpenerCommandBuilder.Build(FileOpenerModes.VSCode, null, Target, OnPath(("code", @"C:\c\bin\code.cmd")), _ => false,
+                ShepherdTerm.Core.Platform.OsKind.Windows)!
             .FileName.Should().Be(@"C:\c\bin\code.cmd");
     }
 

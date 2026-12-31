@@ -122,6 +122,9 @@ public sealed class ClaudeSettingsInstaller(string settingsPath, Func<DateTime>?
         return c.Contains("sterm.exe\" hook", StringComparison.OrdinalIgnoreCase)
             || c.Contains("sterm.exe hook", StringComparison.OrdinalIgnoreCase)
             || c.Contains("sterm hook", StringComparison.OrdinalIgnoreCase)
+            // macOS/Linux: the quoted app host has no extension ("/…/MacOS/sterm" hook).
+            || c.Contains("/sterm\" hook", StringComparison.OrdinalIgnoreCase)
+            || c.TrimStart().StartsWith("\"sterm\" hook", StringComparison.OrdinalIgnoreCase)
             || IsLegacyHookCommand(command);
     }
 

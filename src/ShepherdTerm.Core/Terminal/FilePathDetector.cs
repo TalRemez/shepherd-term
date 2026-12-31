@@ -118,11 +118,15 @@ public static partial class FilePathDetector
     /// <c>/mnt/c/x</c> become <c>C:\x</c>, <c>~</c> is the user profile, relative paths are resolved
     /// against <paramref name="workingDirectory"/> (the pane's cwd from OSC 7 / 9;9, itself possibly
     /// in Git Bash form). Null when it can't be resolved (relative path, unknown cwd; invalid path).
+    /// On macOS/Linux (<paramref name="os"/>, default this OS) paths stay POSIX paths: <c>~</c> is the
+    /// home folder, relative paths resolve against an absolute cwd, <c>.</c>/<c>..</c> are folded.
     /// </summary>
-    public static string? Resolve(string path, string? workingDirectory, string? homeDirectory = null)
+    public static string? Resolve(string path, string? workingDirectory, string? homeDirectory = null, Platform.OsKind? os = null)
     {
         if (string.IsNullOrWhiteSpace(path))
             return null;
+        if ((os ?? Platform.HostOs.Current) != Platform.OsKind.Windows)
+            return ResolveUnix(path.Trim(), workingDirectory?.Trim(), homeDirectory);
 
         try
         {
@@ -141,6 +145,39 @@ public static partial class FilePathDetector
         {
             return null;
         }
+    }
+
+    private static string? ResolveUnix(string p, string? cwd, string? home)
+    {
+        if (p == "~" || p.StartsWith("~/", StringComparison.Ordinal))
+        {
+            home ??= Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (string.IsNullOrEmpty(home))
+                return null;
+            p = home.TrimEnd('/') + (p.Length > 1 ? p[1..] : "");
+        }
+        if (!p.StartsWith('/'))
+        {
+            if (string.IsNullOrEmpty(cwd) || !cwd.StartsWith('/'))
+                return null;
+            p = cwd.TrimEnd('/') + "/" + p;
+        }
+
+        // Fold "." and ".." without touching the file system (symlinks stay as written).
+        var parts = new List<string>();
+        foreach (var part in p.Split('/'))
+        {
+            if (part.Length == 0 || part == ".")
+                continue;
+            if (part == "..")
+            {
+                if (parts.Count > 0)
+                    parts.RemoveAt(parts.Count - 1);
+                continue;
+            }
+            parts.Add(part);
+        }
+        return "/" + string.Join('/', parts);
     }
 
     private static string ToWindowsPath(string p, string? home)
@@ -187,9 +224,10 @@ public static partial class FilePathDetector
     /// are injectable for tests (default: <see cref="File.Exists"/> / <see cref="Directory.Exists"/>).
     /// </summary>
     public static FileLinkTarget? ResolveTarget(FilePathMatch match, string? workingDirectory,
-        Func<string, bool>? fileExists = null, Func<string, bool>? directoryExists = null, string? homeDirectory = null)
+        Func<string, bool>? fileExists = null, Func<string, bool>? directoryExists = null, string? homeDirectory = null,
+        Platform.OsKind? os = null)
     {
-        var full = Resolve(match.Path, workingDirectory, homeDirectory);
+        var full = Resolve(match.Path, workingDirectory, homeDirectory, os);
         if (full == null)
             return null;
         fileExists ??= File.Exists;
