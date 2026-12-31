@@ -139,6 +139,27 @@ public class CommandBlockUiTests
         h.Snapshot();
         h.Control.StickyHeaderBlock.Should().BeNull("not scrolled back");
     });
+
+    [Fact]
+    public void StickyHeader_FollowsThePaneHeaderColor() => Sta.Run(() =>
+    {
+        using var h = new TerminalHarness(width: 600, height: 200, blocks: BlockOptions.AllOn);
+        h.Feed(HideCursor + Run("build", string.Concat(Enumerable.Range(1, 40).Select(i => $"step {i}\r\n")), 0) + Prompt);
+        h.Snapshot();
+        h.Control.ScrollByLines(-15);
+        var probe = h.CellRect(0, 40, 5, inset: 2); // right of the command text
+
+        var themed = h.Snapshot();
+        var themedBg = Color.FromRgb((byte)(TerminalHarness.Bg.R + 18), (byte)(TerminalHarness.Bg.G + 18), (byte)(TerminalHarness.Bg.B + 22));
+        themed.CountNear(probe, themedBg, 6).Should().Be(probe.Width * probe.Height, "default: derived from the terminal background as before");
+
+        var custom = Color.FromRgb(0xFD, 0xE6, 0x8A);
+        h.Control.StickyHeaderColors = new PaneHeaderOptions { Background = custom };
+        var colored = h.Snapshot();
+        colored.CountNear(probe, custom, 6).Should().Be(probe.Width * probe.Height);
+        // Light background → dark command text.
+        colored.CountNear(h.CellRect(0, 2, 5), Color.FromRgb(0x11, 0x18, 0x27), 90).Should().BeGreaterThan(5);
+    });
 }
 
 /// <summary>Ctrl+hover / Ctrl+click on file paths (TerminalControl.FileLinks.cs).</summary>

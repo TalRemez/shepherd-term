@@ -77,6 +77,25 @@ public partial class TerminalControl
         }
     }
 
+    private PaneHeaderOptions _stickyHeaderColors = new();
+
+    /// <summary>
+    /// Pane header colors (Settings → Appearance → Pane header), also used by the sticky command
+    /// header. Default = derived from the terminal background as before.
+    /// </summary>
+    internal PaneHeaderOptions StickyHeaderColors
+    {
+        get => _stickyHeaderColors;
+        set
+        {
+            if (value == _stickyHeaderColors)
+                return;
+            _stickyHeaderColors = value;
+            if (_stickyBlock != null)
+                RequestRender();
+        }
+    }
+
     /// <summary>Width of the block gutter left of the cell grid (0 when off).</summary>
     internal double GridLeft => _gridLeft;
 
@@ -645,7 +664,9 @@ public partial class TerminalControl
                 continue;
 
             var bg = EffectiveBackground;
-            var headerBg = Color.FromRgb((byte)Math.Min(255, bg.R + 18), (byte)Math.Min(255, bg.G + 18), (byte)Math.Min(255, bg.B + 22));
+            var headerBg = _stickyHeaderColors.Background
+                ?? Color.FromRgb((byte)Math.Min(255, bg.R + 18), (byte)Math.Min(255, bg.G + 18), (byte)Math.Min(255, bg.B + 22));
+            var headerFg = _stickyHeaderColors.IsDefault ? EffectiveForeground : _stickyHeaderColors.TitleOn(headerBg);
             var color = StatusColor(f.Finished, f.ExitCode);
             _stickyRect = new Rect(_gridLeft, 0, gridWidth, _cellHeight);
             _stickyBlock = f.Block;
@@ -659,7 +680,7 @@ public partial class TerminalControl
             }
 
             var text = new FormattedText("❯ " + f.Command, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-                _typeface, _fontSize, GetCachedBrush(EffectiveForeground), dpi)
+                _typeface, _fontSize, GetCachedBrush(headerFg), dpi)
             {
                 MaxTextWidth = Math.Max(1, gridWidth - _cellWidth),
                 MaxLineCount = 1,
