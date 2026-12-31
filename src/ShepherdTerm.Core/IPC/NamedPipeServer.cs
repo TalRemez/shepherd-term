@@ -1,5 +1,4 @@
 using System.IO.Pipes;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 
@@ -8,7 +7,8 @@ namespace ShepherdTerm.Core.IPC;
 /// <summary>
 /// Named pipe server for Shepherd Term CLI/API communication.
 /// Windows equivalent of the Unix domain socket used by Shepherd Term on macOS.
-/// Pipe name: \\.\pipe\sterm (or \\.\pipe\sterm-{tag} for tagged instances).
+/// Pipe name: \\.\pipe\sterm (or \\.\pipe\sterm-{tag} for tagged instances); on macOS/Linux a Unix
+/// domain socket, see <see cref="PipeEndpoint"/>.
 ///
 /// Wire format (one request and one response per connection, UTF-8 without BOM):
 /// <list type="bullet">
@@ -54,6 +54,7 @@ public sealed class NamedPipeServer : IDisposable
 
     public void Start()
     {
+        PipeEndpoint.RemoveStaleSocket(_pipeName);
         _cts = new CancellationTokenSource();
         _listenTask = Task.Run(() => ListenLoop(_cts.Token));
     }
@@ -66,11 +67,11 @@ public sealed class NamedPipeServer : IDisposable
             try
             {
                 pipe = new NamedPipeServerStream(
-                    _pipeName,
+                    PipeEndpoint.StreamName(_pipeName),
                     PipeDirection.InOut,
                     NamedPipeServerStream.MaxAllowedServerInstances,
                     PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous);
+                    PipeEndpoint.Options(PipeOptions.Asynchronous));
 
                 await pipe.WaitForConnectionAsync(ct).ConfigureAwait(false);
 
@@ -336,7 +337,8 @@ public static class NamedPipeClient
 
         try
         {
-            using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            using var pipe = new NamedPipeClientStream(".", PipeEndpoint.StreamName(pipeName), PipeDirection.InOut,
+                PipeEndpoint.Options(PipeOptions.Asynchronous));
             await pipe.ConnectAsync(cts.Token).ConfigureAwait(false);
             connected = true;
 
@@ -359,25 +361,15 @@ public static class NamedPipeClient
     }
 
     /// <summary>
-    /// Is a server listening on the pipe? Answers immediately (WaitNamedPipe with a 1 ms wait): only
-    /// "no such pipe" is false, a pipe whose instances are all busy still exists. Lets agent hooks
-    /// return at once when Shepherd Term isn't running instead of waiting for a connect timeout.
+    /// Is a server listening on the pipe? Answers immediately (WaitNamedPipe with a 1 ms wait on
+    /// Windows, the socket file on Unix; <see cref="PipeEndpoint.Exists"/>): only "no such pipe" is
+    /// false, a pipe whose instances are all busy still exists. Lets agent hooks return at once when
+    /// Shepherd Term isn't running instead of waiting for a connect timeout.
     /// </summary>
     public static bool PipeExists(string? tag = null) => PipeNameExists(NamedPipeServer.PipeNameForTag(tag));
 
     /// <summary><see cref="PipeExists"/> for an exact pipe name.</summary>
-    public static bool PipeNameExists(string pipeName)
-    {
-        var path = @"\\.\pipe\" + pipeName;
-        if (WaitNamedPipe(path, 1))
-            return true;
-        return Marshal.GetLastWin32Error() != ErrorFileNotFound;
-    }
-
-    private const int ErrorFileNotFound = 2;
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "WaitNamedPipeW")]
-    private static extern bool WaitNamedPipe(string name, uint timeout);
+    public static bool PipeNameExists(string pipeName) => PipeEndpoint.Exists(pipeName);
 
     /// <summary>Serializes a request as one JSON line: {"command":..,"args":{..}}.</summary>
     public static string FormatRequest(string command, Dictionary<string, string>? args)

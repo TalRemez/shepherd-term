@@ -184,7 +184,7 @@ internal sealed class RawDaemon : IDisposable
     public RawDaemon(RawHelloMode mode = RawHelloMode.Modern)
     {
         Mode = mode;
-        _pipe = new NamedPipeServerStream(PipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        _pipe = new NamedPipeServerStream(PipeEndpoint.StreamName(PipeName), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
         _loop = Task.Run(LoopAsync);
     }
 

@@ -38,7 +38,7 @@ public class NamedPipeRoundTripIpcTests : IDisposable
     /// <summary>Raw client: writes one request line, then reads one response line (server sends no BOM).</summary>
     private static async Task<string?> RawRequest(string pipeName, string requestLine)
     {
-        using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        using var pipe = new NamedPipeClientStream(".", PipeEndpoint.StreamName(pipeName), PipeDirection.InOut, PipeOptions.Asynchronous);
         await pipe.ConnectAsync(5000);
         await pipe.WriteAsync(Encoding.UTF8.GetBytes(requestLine + "\n")).AsTask().WaitAsync(Timeout);
         using var reader = new StreamReader(pipe, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: true, bufferSize: 1024, leaveOpen: true);
@@ -51,7 +51,7 @@ public class NamedPipeRoundTripIpcTests : IDisposable
     private static async Task<(string? Line, string Response)> CaptureClientLine(string command, Dictionary<string, string>? args)
     {
         var tag = "test-" + Guid.NewGuid().ToString("N");
-        using var server = new NamedPipeServerStream("sterm-" + tag, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        using var server = new NamedPipeServerStream(PipeEndpoint.StreamName("sterm-" + tag), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
         var send = Task.Run(() => NamedPipeClient.SendCommand(command, args, tag, 5000));
         await server.WaitForConnectionAsync().WaitAsync(Timeout);
         using var reader = new StreamReader(server, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 1024, leaveOpen: true);

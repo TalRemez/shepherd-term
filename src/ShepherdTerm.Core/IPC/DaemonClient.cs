@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Win32.SafeHandles;
+using ShepherdTerm.Core.Platform;
 
 namespace ShepherdTerm.Core.IPC;
 
@@ -146,7 +147,8 @@ public sealed class DaemonClient : IDisposable
         try
         {
             // Asynchronous (overlapped) so the reader and writer can use the handle concurrently.
-            pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            pipe = new NamedPipeClientStream(".", PipeEndpoint.StreamName(PipeName), PipeDirection.InOut,
+                PipeEndpoint.Options(PipeOptions.Asynchronous));
             LogDaemon($"[Connect] Connecting to {PipeName} ({timeoutMs}ms)...");
             pipe.Connect(timeoutMs);
         }
@@ -412,13 +414,37 @@ public sealed class DaemonClient : IDisposable
         return exe == null ? null : DaemonBuildInfo.ComputeBuildId(Path.GetDirectoryName(exe));
     }
 
+    /// <summary>The daemon's executable file name: <c>sterm-daemon.exe</c> on Windows, <c>sterm-daemon</c> elsewhere.</summary>
+    public static string DaemonExecutableName(OsKind os) => HostOs.ExecutableName("sterm-daemon", os);
+
+    /// <summary>
+    /// Where an installed daemon sits relative to the app: next to it, and on macOS also in the
+    /// <c>Contents/MacOS</c> folder of the app bundle the app runs from.
+    /// </summary>
+    public static IReadOnlyList<string> InstalledDaemonCandidates(string appDir, OsKind os)
+    {
+        var name = DaemonExecutableName(os);
+        var list = new List<string> { HostOs.Join(os, appDir, name) };
+        if (os == OsKind.MacOS && ShepherdTerm.Core.Terminal.Pty.UnixPtySpawner.MacBundleExecutableDirectory(appDir) is { } macos)
+        {
+            var inBundle = HostOs.Join(os, macos, name);
+            if (!list.Contains(inBundle))
+                list.Add(inBundle);
+        }
+        return list;
+    }
+
     public static string? FindDaemonExecutable()
     {
         var appDir = AppContext.BaseDirectory;
+        var exeName = DaemonExecutableName(HostOs.Current);
 
-        // 1. Next to the current executable (deployed/published scenario)
-        var candidate = Path.Combine(appDir, "sterm-daemon.exe");
-        if (File.Exists(candidate)) return candidate;
+        // 1. Next to the current executable (deployed/published scenario; macOS: also inside the .app bundle)
+        foreach (var installed in InstalledDaemonCandidates(appDir, HostOs.Current))
+        {
+            if (File.Exists(installed)) return installed;
+        }
+        string candidate;
 
         // 2. Sibling project build output (dev build scenario)
         //    appDir is e.g. .../src/ShepherdTerm/bin/Debug/net10.0-windows10.0.17763.0/
@@ -440,12 +466,12 @@ public sealed class DaemonClient : IDisposable
                     {
                         foreach (var tfmDir in Directory.GetDirectories(configDir))
                         {
-                            candidate = Path.Combine(tfmDir, "sterm-daemon.exe");
+                            candidate = Path.Combine(tfmDir, exeName);
                             if (File.Exists(candidate)) return candidate;
                         }
                     }
 
-                    foreach (var exe in Directory.GetFiles(daemonBin, "sterm-daemon.exe", SearchOption.AllDirectories))
+                    foreach (var exe in Directory.GetFiles(daemonBin, exeName, SearchOption.AllDirectories))
                         return exe;
                 }
             }
@@ -463,6 +489,8 @@ public sealed class DaemonClient : IDisposable
 
     private static int? GetServerProcessId(Stream stream)
     {
+        // Unix: no such call for a socket here; the daemon reports its pid in HELLO (DaemonInfo.ProcessId).
+        if (!OperatingSystem.IsWindows()) return null;
         try
         {
             if (stream is not NamedPipeClientStream pipe) return null;
