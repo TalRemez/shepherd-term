@@ -56,9 +56,7 @@ jobs:
             $ns = @{ t = 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010' }
             Select-Xml -Xml $trx -XPath '//t:UnitTestResult[@outcome="Failed"]' -Namespace $ns | Select-Object -First 30 | ForEach-Object {
               $r = $_.Node
-              $msg = ($r.Output.ErrorInfo.Message -replace '
-?
-', ' ')
+              $msg = ($r.Output.ErrorInfo.Message -replace '\r?\n', ' ')
               if ($msg.Length -gt 400) { $msg = $msg.Substring(0, 400) + '…' }
               Write-Output "::error title=$($r.testName)::$msg"
             }
@@ -122,9 +120,7 @@ jobs:
             $ns = @{ t = 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010' }
             Select-Xml -Xml $trx -XPath '//t:UnitTestResult[@outcome="Failed"]' -Namespace $ns | Select-Object -First 30 | ForEach-Object {
               $r = $_.Node
-              $msg = ($r.Output.ErrorInfo.Message -replace '
-?
-', ' ')
+              $msg = ($r.Output.ErrorInfo.Message -replace '\r?\n', ' ')
               if ($msg.Length -gt 400) { $msg = $msg.Substring(0, 400) + '…' }
               Write-Output "::error title=$($r.testName)::$msg"
             }
