@@ -15,15 +15,24 @@ public interface IUrlOpener
 
 /// <summary>
 /// The OS default browser, never through a shell: Windows <c>UseShellExecute</c> on the URL itself,
-/// macOS <c>open</c>, Linux <c>xdg-open</c>, with the URL as a single ArgumentList entry.
+/// macOS <c>open</c>, Linux <c>xdg-open</c>, with the URL as a single ArgumentList entry. On
+/// macOS/Linux a <c>file://</c> URL goes through the file opener's system rule instead, so a
+/// script or app (<c>.command</c>, <c>.app</c>, <c>.sh</c>…) is revealed in its folder, not run.
 /// </summary>
 public sealed class SystemUrlOpener : IUrlOpener
 {
-    public static ProcessStartInfo StartInfo(string url)
+    public static ProcessStartInfo StartInfo(string url) => StartInfo(url, ShepherdTerm.Core.Platform.HostOs.Current);
+
+    internal static ProcessStartInfo StartInfo(string url, ShepherdTerm.Core.Platform.OsKind os)
     {
-        if (OperatingSystem.IsWindows())
+        if (os == ShepherdTerm.Core.Platform.OsKind.Windows)
             return new ProcessStartInfo(url) { UseShellExecute = true };
-        var psi = new ProcessStartInfo(OperatingSystem.IsMacOS() ? "/usr/bin/open" : "xdg-open") { UseShellExecute = false };
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IsFile)
+        {
+            var path = Uri.UnescapeDataString(uri.AbsolutePath);
+            return FileOpenerCommandBuilder.BuildSystem(new FileLinkTarget(path, null, null, true, false), os).ToStartInfo();
+        }
+        var psi = new ProcessStartInfo(FileOpenerCommandBuilder.UnixOpener(os)) { UseShellExecute = false };
         psi.ArgumentList.Add(url);
         return psi;
     }

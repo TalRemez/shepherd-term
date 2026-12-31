@@ -36,6 +36,20 @@ public class MacPlatformTests
     public void DockBadge_ClearsAtZero(int count, string? expected) =>
         PlatformIntegration.BadgeLabel(count).Should().Be(expected);
 
+    [Theory]
+    [InlineData(ShepherdTerm.Core.Platform.OsKind.MacOS, "https://example.com/a?b=1", "/usr/bin/open", new[] { "https://example.com/a?b=1" })]
+    [InlineData(ShepherdTerm.Core.Platform.OsKind.Linux, "https://example.com/", "xdg-open", new[] { "https://example.com/" })]
+    [InlineData(ShepherdTerm.Core.Platform.OsKind.MacOS, "file:///Users/me/notes%20today.txt", "/usr/bin/open", new[] { "/Users/me/notes today.txt" })]
+    [InlineData(ShepherdTerm.Core.Platform.OsKind.MacOS, "file:///Users/me/run.command", "/usr/bin/open", new[] { "-R", "/Users/me/run.command" })]
+    [InlineData(ShepherdTerm.Core.Platform.OsKind.Linux, "file:///home/me/install.sh", "xdg-open", new[] { "/home/me" })]
+    public void Urls_OpenWithTheSystemOpener_ScriptsAreRevealedNotRun(ShepherdTerm.Core.Platform.OsKind os, string url, string program, string[] args)
+    {
+        var psi = ShepherdTerm.Avalonia.Terminal.SystemUrlOpener.StartInfo(url, os);
+        psi.FileName.Should().Be(program);
+        psi.UseShellExecute.Should().BeFalse();
+        psi.ArgumentList.Should().Equal(args);
+    }
+
     [Fact]
     public void MacUserNotifications_OffMac_UsesTheScriptPathAndNeverTouchesObjectiveC() =>
         (OperatingSystem.IsMacOS() || MacUserNotifications.Current == MacNotifier.OsaScript).Should().BeTrue();

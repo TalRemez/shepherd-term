@@ -163,6 +163,45 @@ public class MacOSIntegrationTests
         vars["PATH"].Should().Be("/usr/bin:/bin");
     }
 
+    // ── File links: editors from their app bundle ─────────────────
+
+    private static readonly ShepherdTerm.Core.Terminal.FileLinkTarget MacSource = new("/Users/me/src/app.ts", 12, 5, true, false);
+
+    [Fact]
+    public void VSCode_NotOnPath_OpensWithTheBundlesCli_AtTheLine()
+    {
+        const string cli = "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code";
+        var cmd = FileOpenerCommandBuilder.Build(FileOpenerModes.Auto, null, MacSource, _ => null, Files(cli), OsKind.MacOS)!;
+        cmd.FileName.Should().Be(cli);
+        cmd.Arguments.Should().Equal("-g", "/Users/me/src/app.ts:12:5");
+        cmd.UseShellExecute.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Cursor_InTheUsersApplications_IsFound()
+    {
+        FileOpenerCommandBuilder.MacAppBundleCli("cursor", Files("/Users/me/Applications/Cursor.app/Contents/Resources/app/bin/cursor"), "/Users/me")
+            .Should().Be("/Users/me/Applications/Cursor.app/Contents/Resources/app/bin/cursor");
+        FileOpenerCommandBuilder.MacAppBundleCli("subl", _ => true, "/Users/me").Should().BeNull();
+    }
+
+    [Fact]
+    public void NoEditor_FallsBackToOpen()
+    {
+        var cmd = FileOpenerCommandBuilder.Build(FileOpenerModes.VSCode, null, MacSource, _ => null, _ => false, OsKind.MacOS)!;
+        cmd.FileName.Should().Be("/usr/bin/open");
+        cmd.Arguments.Should().Equal("/Users/me/src/app.ts");
+    }
+
+    [Fact]
+    public void CustomTemplate_OpenWithApp_KeepsThePathOneArgument()
+    {
+        var cmd = FileOpenerCommandBuilder.Build(FileOpenerModes.Custom, "open -a \"Sublime Text\" {file}",
+            MacSource with { FullPath = "/Users/me/a b; rm -rf ~.txt" }, os: OsKind.MacOS)!;
+        cmd.FileName.Should().Be("open");
+        cmd.Arguments.Should().Equal("-a", "Sublime Text", "/Users/me/a b; rm -rf ~.txt");
+    }
+
     [Theory]
     [InlineData(OsKind.Windows)]
     [InlineData(OsKind.Linux)]

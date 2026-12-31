@@ -132,6 +132,10 @@ public static class FileOpenerCommandBuilder
         Func<string, string?> findOnPath, Func<string, bool> fileExists, OsKind os)
     {
         var found = findOnPath(name);
+        // macOS: the editor's command-line tool often isn't on PATH ("Install 'code' command in
+        // PATH" is a manual step), but it is inside the app bundle.
+        if (string.IsNullOrEmpty(found) && os == OsKind.MacOS)
+            found = MacAppBundleCli(name, fileExists, Environment.GetEnvironmentVariable("HOME"));
         if (string.IsNullOrEmpty(found))
             return null;
 
@@ -157,6 +161,26 @@ public static class FileOpenerCommandBuilder
             location += ":" + line + (target.Column is { } col ? ":" + col : "");
         string[] args = ["-g", location];
         return IsBatchFile(exe) && args.Any(HasCmdMeta) ? null : new FileOpenCommand(exe, args, false);
+    }
+
+    /// <summary>
+    /// The CLI inside an installed macOS editor bundle (/Applications or ~/Applications):
+    /// <c>Visual Studio Code.app/Contents/Resources/app/bin/code</c>, <c>Cursor.app/…/bin/cursor</c>; null when not installed.
+    /// </summary>
+    public static string? MacAppBundleCli(string name, Func<string, bool> fileExists, string? home)
+    {
+        string? bundle = name switch
+        {
+            "code" => "Visual Studio Code.app",
+            "cursor" => "Cursor.app",
+            _ => null,
+        };
+        if (bundle == null)
+            return null;
+        var roots = new List<string> { "/Applications" };
+        if (!string.IsNullOrEmpty(home) && home.StartsWith('/'))
+            roots.Add(home.TrimEnd('/') + "/Applications");
+        return roots.Select(root => $"{root}/{bundle}/Contents/Resources/app/bin/{name}").FirstOrDefault(fileExists);
     }
 
     /// <summary>
