@@ -1383,7 +1383,7 @@ public partial class TerminalControl : FrameworkElement
         _selection.ClearSelection();
     }
 
-    /// <summary>Writes keyboard/paste input to the session and reports it (Teams cancels questions the user answered here).</summary>
+    /// <summary>Writes keyboard/paste input to the session and reports it (answers a pane that needs you).</summary>
     private void WriteUserInput(string data)
     {
         if (_session == null) return;

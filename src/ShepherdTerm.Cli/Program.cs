@@ -8,8 +8,8 @@ namespace ShepherdTerm.Cli;
 /// Communicates with the running Shepherd Term app via named pipes.
 ///
 /// Usage:
-///   sterm notify --title "Title" --body "Body" [--options "a,b,c" | --menu "a,b,c"]
-///   sterm ask --title "Title" --body "Question" [--options "a,b,c" | --menu "a,b,c"]
+///   sterm notify --title "Title" --body "Body" [--update]
+///   sterm ask --title "Title" --body "Question"
 ///   sterm state working|idle|needs-input|clear
 ///   sterm hook [--agent claude|codex] [--state working|idle|needs-input|clear]   (payload JSON on stdin)
 ///   sterm integrate claude [--bell|--no-bell] [--remove] [--status]   (standalone; no running Shepherd Term needed)
@@ -155,10 +155,7 @@ public static class Program
             ["body"] = body,
         };
         if (subtitle != null) cmdArgs["subtitle"] = subtitle;
-        if (parsed.TryGetValue("options", out var options) && !string.IsNullOrWhiteSpace(options) && options != "true")
-            cmdArgs["options"] = options;
-        if (parsed.TryGetValue("menu", out var menu) && !string.IsNullOrWhiteSpace(menu) && menu != "true")
-            cmdArgs["menu"] = menu;
+        // --options / --menu (answer hints in older versions) are accepted and ignored.
         if (ask) cmdArgs["ask"] = "true";
         else ApplyUpdateArgs(parsed, cmdArgs);
 
@@ -598,25 +595,14 @@ public static class Program
                 --title <text>      Notification title (default: "Terminal")
                 --body <text>       Notification body
                 --subtitle <text>   Notification subtitle
-                --options <a,b,c>   Expected answers, shown as a hint on the Teams card
-                --menu <a,b,c>      Numbered menu "1) a  2) b", shown as a hint on the Teams card
                 --update <text>     An update that doesn't wait for a reply (e.g. "tests passed,
-                                    starting the build"). The Teams card has an optional reply
-                                    box; a reply is typed into this pane. No "still waiting"
-                                    cards; rate limited like notifications. Title: "Update"
-                                    unless --title is given.
+                                    starting the build"): the pane is not marked as needing
+                                    you. Title: "Update" unless --title is given.
 
-              ask                   Ask a question that can be answered from Teams
+              ask                   Ask a question: marks this pane (or, outside Shepherd Term,
+                                    the focused one) as needing you
                 --title <text>      Question title (e.g. the agent name)
                 --body <text>       The question
-                --options <a,b,c>   Expected answers, shown as a hint: "Reply with one of: a · b"
-                --menu <a,b,c>      Numbered menu, shown as a hint: "Reply with the number:
-                                    1) a  2) b" (the digit selects in Claude Code / Codex
-                                    menus; the Enter after it is harmless)
-                                    The card has a text box and one Send button: Send types
-                                    the text + Enter; an empty box presses Enter alone.
-                                    If the agent is still waiting afterwards, Shepherd Term sends a
-                                    new card automatically.
 
               state <s>             Report this pane's agent state (for agent hooks):
                                     working | idle | needs-input | clear

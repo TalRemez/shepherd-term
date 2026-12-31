@@ -6,8 +6,8 @@
 
 Recording never touches your own Shepherd Term. It launches a separate, isolated instance from a build
 (`ShepherdTerm --instance demo --home %TEMP%\\sterm-demo-home` plus its own `sterm-daemon --instance demo`):
-other pipes (`sterm-demo`, `sterm-daemon-demo`), a fresh settings folder (Teams off, Agent Chat
-closed, demo font size), and only the demo workspaces. The demo scripts and neutral project
+other pipes (`sterm-demo`, `sterm-daemon-demo`), a fresh settings folder (Agent Chat closed,
+demo font size), and only the demo workspaces. The demo scripts and neutral project
 folders are copied to C:\\Users\\Public\\sterm-demo (no user name in any path), every pane runs a
 profile-less PowerShell with a generic prompt (`PS ~/shop-api> `), and the generated files are
 checked for your user name and profile path before anything starts (pane texts again while
@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 REPO = Path(__file__).resolve().parents[2]
 DEMO = REPO / "demo"
@@ -294,133 +294,8 @@ def card_placeholder(caption: str):
     return render
 
 
-# ── Teams on a phone (illustration, rendered from the question card's JSON layout) ──
-
-def teams_question_card(answer: str | None) -> dict:
-    """Same structure TeamsCardBuilder.BuildQuestion sends (Adaptive Card 1.4)."""
-    return {
-        "type": "AdaptiveCard",
-        "version": "1.4",
-        "body": [
-            {"type": "TextBlock", "text": "Claude Code (api)", "weight": "Bolder", "size": "Medium", "wrap": True},
-            {"type": "TextBlock", "text": "Permission needed: run npm install redis?", "wrap": True},
-            {"type": "TextBlock", "text": "Reply with one of: 1 · 2", "isSubtle": True, "wrap": True},
-            {"type": "TextBlock", "text": "Shepherd Term • Shepherd Term demo • api • 14:02", "isSubtle": True, "size": "Small", "spacing": "Medium"},
-            {"type": "Input.Text", "id": "answer", "placeholder": "Type your answer…", "value": answer or ""},
-            {"type": "ActionSet", "actions": [{"type": "Action.Submit", "title": "Send", "data": {"action": "text"}}]},
-        ],
-    }
-
-
-def render_adaptive_card(d: ImageDraw.ImageDraw, card: dict, x: int, y: int, width: int) -> int:
-    """Tiny Adaptive Card renderer: TextBlock, Input.Text, ActionSet. Returns the bottom y."""
-    for el in card["body"]:
-        kind = el["type"]
-        if kind == "TextBlock":
-            size = {"Small": 19, "Medium": 27}.get(el.get("size", ""), 23)
-            f = font("bold" if el.get("weight") == "Bolder" else "regular", size)
-            color = (110, 110, 120) if el.get("isSubtle") else (36, 36, 40)
-            y += 14 if el.get("spacing") == "Medium" else 6
-            for line in wrap(d, el["text"], f, width):
-                d.text((x, y), line, font=f, fill=color)
-                y += int(size * 1.35)
-        elif kind == "Input.Text":
-            y += 14
-            d.rounded_rectangle((x, y, x + width, y + 48), radius=6, fill=(255, 255, 255), outline=(190, 190, 200), width=2)
-            value = el.get("value")
-            f = font("regular", 22)
-            if value:
-                d.text((x + 14, y + 10), value, font=f, fill=(30, 30, 35))
-                vw, _ = text_size(d, value, f)
-                d.line((x + 16 + vw, y + 12, x + 16 + vw, y + 36), fill=(98, 100, 167), width=2)
-            else:
-                d.text((x + 14, y + 10), el.get("placeholder", ""), font=f, fill=(150, 150, 160))
-            y += 48
-        elif kind == "ActionSet":
-            y += 16
-            for action in el["actions"]:
-                f = font("semibold", 22)
-                d.rounded_rectangle((x, y, x + width, y + 48), radius=6, fill=(98, 100, 167))
-                tw, _ = text_size(d, action["title"], f)
-                d.text((x + (width - tw) // 2, y + 10), action["title"], font=f, fill=(255, 255, 255))
-                y += 48
-    return y
-
-
-_teams_cache: dict[tuple, Image.Image] = {}
-
-
-def card_teams(t: float) -> Image.Image:
-    # Only two things move: the typed answer and the "Sent" line fading in.
-    answer = "1" if t > 2.45 else None
-    sent = round(ease((t - 3.4) / 0.5), 1) if t > 3.4 else 0.0
-    key = (answer, sent)
-    if key not in _teams_cache:
-        _teams_cache[key] = _render_teams(answer, sent)
-    return _teams_cache[key].copy()
-
-
-def _render_teams(answer: str | None, sent_alpha: float) -> Image.Image:
-    img = background()
-    d = ImageDraw.Draw(img)
-    # Left: the message.
-    ft = font("bold", 66)
-    y = 300
-    for line in ["Answer agents from Teams —", "even from your phone"]:
-        d.text((170, y), line, font=ft, fill=(245, 246, 255))
-        y += 86
-    d.rectangle((172, y + 20, 312, y + 26), fill=ACCENT)
-    fb = font("regular", 34)
-    y += 70
-    for line in [
-        "When an agent needs you and you're away,",
-        "Shepherd Term posts the question to Microsoft Teams.",
-        "Your reply is typed into that pane.",
-    ]:
-        d.text((172, y), line, font=fb, fill=(190, 196, 228))
-        y += 50
-
-    # Right: the phone.
-    pw, ph = 470, 900
-    px, py = W - 220 - pw, (H - ph) // 2
-    shadow = Image.new("L", (W, H), 0)
-    ImageDraw.Draw(shadow).rounded_rectangle((px + 10, py + 24, px + pw + 10, py + ph + 24), radius=70, fill=150)
-    shadow = shadow.filter(ImageFilter.GaussianBlur(28))
-    img.paste((0, 0, 0), (0, 0), shadow)
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle((px, py, px + pw, py + ph), radius=66, fill=(14, 14, 18), outline=(70, 72, 90), width=3)
-    sx0, sy0, sx1, sy1 = px + 18, py + 18, px + pw - 18, py + ph - 18
-    d.rounded_rectangle((sx0, sy0, sx1, sy1), radius=52, fill=(243, 242, 247))
-    d.rounded_rectangle((px + pw // 2 - 60, py + 30, px + pw // 2 + 60, py + 58), radius=14, fill=(14, 14, 18))
-    # Teams-style header.
-    d.rectangle((sx0, sy0 + 60, sx1, sy0 + 150), fill=(70, 71, 117))
-    d.ellipse((sx0 + 22, sy0 + 78, sx0 + 76, sy0 + 132), fill=(98, 100, 167))
-    d.text((sx0 + 36, sy0 + 88), "W", font=font("bold", 28), fill=(255, 255, 255))
-    d.text((sx0 + 92, sy0 + 78), "Workflows", font=font("semibold", 28), fill=(255, 255, 255))
-    d.text((sx0 + 92, sy0 + 112), "Shepherd Term", font=font("regular", 20), fill=(210, 210, 235))
-    # The card bubble.
-    cx0, cy0, cx1 = sx0 + 22, sy0 + 190, sx1 - 22
-    card = teams_question_card(answer)
-    tmp = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-    bottom = render_adaptive_card(tmp, card, cx0 + 22, cy0 + 16, cx1 - cx0 - 44)
-    d.rounded_rectangle((cx0, cy0, cx1, bottom + 24), radius=14, fill=(255, 255, 255), outline=(225, 225, 235), width=2)
-    d.rectangle((cx0, cy0, cx0 + 6, bottom + 24), fill=(98, 100, 167))
-    render_adaptive_card(d, card, cx0 + 22, cy0 + 16, cx1 - cx0 - 44)
-    if sent_alpha > 0:
-        a = sent_alpha
-        sent = "✓ Sent to Shepherd Term"
-        f = font("symbol", 24)
-        col = tuple(int(243 * (1 - a) + c * a) for c in (35, 125, 60))
-        d.text((cx0 + 8, bottom + 44), sent, font=f, fill=col)
-    # "illustration" label.
-    fi = font("regular", 20)
-    d.text((px + pw - 120, py + ph + 14), "illustration", font=fi, fill=(130, 136, 170))
-    return img
-
-
 CARDS = {
     "title": card_title,
-    "teams": card_teams,
     "restore": card_restore,
     "outro": card_outro,
 }
@@ -454,7 +329,6 @@ CHAPTERS = [
     ("live", "Agent output, highlighted", None, 8.0),
     ("live", "Know who needs you", None, 7.0),
     ("live", "Agent dashboard", None, 9.0),
-    # The Teams card (card_teams) is left out while Teams is experimental; add it back when it ships.
     ("live", "Command blocks", None, 13.0),
     ("live", "Search every pane", None, 7.0),
     ("card", "Restart-proof: sessions resume", "restore", 5.0),
@@ -990,9 +864,9 @@ def find_binaries(args) -> dict[str, Path]:
 def demo_environment(home: Path, bins: dict[str, Path], agent_speed: float) -> dict[str, str]:
     """Environment for every process the recorder starts (app, daemon, CLI; the shells inherit it)."""
     env = dict(os.environ)
-    # Never inherit a webhook or a parent agent session into the demo (the demo has Teams off anyway).
+    # Never inherit a parent agent session into the demo.
     for name in list(env):
-        if name.upper() in {ENV + n for n in ("TEAMS_WEBHOOK_URL", "PANE_ID", "SURFACE_ID", "WORKSPACE_ID")}:
+        if name.upper() in {ENV + n for n in ("PANE_ID", "SURFACE_ID", "WORKSPACE_ID")}:
             env.pop(name)
     env[ENV + "INSTANCE"] = DEMO_INSTANCE
     env[ENV + "PIPE_TAG"] = DEMO_INSTANCE
@@ -1046,8 +920,6 @@ def prepare_home(home: Path, font_size: int) -> list[Path]:
     (home / HOME_MARKER).write_text("created by demo/record/record-teaser.py\n", encoding="utf-8")
 
     settings = {
-        "teamsNotificationsEnabled": False,          # nothing ever leaves the machine
-        "teamsMessageCardEnabled": False,
         "agentChatVisibleOnStartup": False,          # all width for the panes
         "restoreSessionOnStartup": False,
         "confirmOnClose": False,
@@ -1412,7 +1284,6 @@ def record(args, frames_dir: Path) -> list[Segment]:
         sterm.run("palette", "run", "Agent dashboard", check=False)
         sterm.run("palette", "run", "Toggle Sidebar", check=False)
         answerer.paused.clear()
-        # (Teams card chapter left out while Teams is experimental.)
 
         # 7. Command blocks: commands really run at a prompt with OSC 133 marks; wait for each to finish.
         ws2 = sterm.run("workspace", "create", "--name", DEMO_WORKSPACE_2, "--preset", DEMO_WORKSPACE_2)

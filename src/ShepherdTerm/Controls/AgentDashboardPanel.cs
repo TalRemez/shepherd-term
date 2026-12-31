@@ -11,7 +11,7 @@ namespace ShepherdTerm.Controls;
 
 /// <summary>
 /// Right-side agent dashboard: header counts and one row per agent pane (status badge, workspace /
-/// pane, agent and session, folder and branch, how long, last message, pending Teams question).
+/// pane, agent and session, folder and branch, how long, last message).
 /// Clicking a row (or Enter on it) jumps to the pane; each row has "Timeline" and "Copy resume
 /// command". Code-only so it renders without the app's theme resources (UI tests); theme brushes
 /// are used when present.
@@ -140,8 +140,6 @@ public sealed class AgentDashboardPanel : Border
         text.Children.Add(Line(row.Location, Fg, 12, FontWeights.SemiBold));
         var meta = $"{row.StatusLabel} · {row.DurationText} · {row.AgentText}";
         text.Children.Add(Line(meta, Fg, 11));
-        if (row.TeamsQuestionPending)
-            text.Children.Add(Line("⇗ Teams question pending", Theme("AccentBrush", Color.FromRgb(0x5B, 0x8D, 0xEF)), 11));
         if (row.Details != null)
             text.Children.Add(Line(row.Details, Dim, 10));
         if (row.LastMessage != null)

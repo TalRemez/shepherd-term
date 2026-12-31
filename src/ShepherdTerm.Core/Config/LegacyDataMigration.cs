@@ -12,7 +12,7 @@ public sealed record LegacyMigrationResult(LegacyMigrationOutcome Outcome, int F
 
 /// <summary>
 /// Shepherd Term was called cmux: its data lived in <c>%LOCALAPPDATA%\cmux</c> (settings, session and
-/// restore state, layout presets, snippets, Teams state, the webhook <c>cmux.env</c>, …). On the first
+/// restore state, layout presets, snippets, …). On the first
 /// run after the rename the old folder is <b>copied</b> into the new one. The old folder is never
 /// moved, changed or deleted: it stays as a backup, and an old cmux that is still installed keeps
 /// working with it.
@@ -26,8 +26,7 @@ public sealed record LegacyMigrationResult(LegacyMigrationOutcome Outcome, int F
 /// </para>
 /// <para>
 /// Copied: everything except the <c>logs</c> folder and <c>*.log</c> files at the top (transcripts
-/// and debug logs can be large and are history, not state). <c>cmux.env</c> is copied as
-/// <c>sterm.env</c> (its <c>CMUX_TEAMS_WEBHOOK_URL</c> key is still read). The copy goes to a staging
+/// and debug logs can be large and are history, not state). The copy goes to a staging
 /// folder next to the new one. If the new folder doesn't exist, the staging folder is renamed into
 /// place, so a process that starts at the same moment never sees a half-copied folder, and two
 /// processes migrating at once can't both win. If it exists (logs only), the staged items are moved
@@ -41,8 +40,6 @@ public static class LegacyDataMigration
 {
     /// <summary>Written into the new folder: where the data came from, when, and what was skipped.</summary>
     public const string MarkerFileName = "migrated-from-cmux.txt";
-    public const string LegacyEnvFileName = "cmux.env";
-    public const string EnvFileName = "sterm.env";
 
     /// <summary>
     /// Top-level items whose presence in the new folder means it holds real user data: it is then
@@ -216,10 +213,9 @@ public static class LegacyDataMigration
             var name = Path.GetFileName(file);
             if (topLevel && name.EndsWith(".log", StringComparison.OrdinalIgnoreCase))
                 continue;
-            var targetName = topLevel && string.Equals(name, LegacyEnvFileName, StringComparison.OrdinalIgnoreCase) ? EnvFileName : name;
             try
             {
-                CopyShared(file, Path.Combine(targetDir, targetName));
+                CopyShared(file, Path.Combine(targetDir, name));
                 copied++;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

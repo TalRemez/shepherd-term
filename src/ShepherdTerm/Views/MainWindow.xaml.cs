@@ -172,34 +172,14 @@ public partial class MainWindow : Window
         SizeChanged += (_, _) => UpdateWindowClip();
         StateChanged += (_, _) => UpdateWindowChrome();
         UpdateWindowClip();
-        ShepherdTerm.Services.TeamsNotificationBridge.AttachWindow(this);
         ShepherdTerm.Services.PaneActivityHub.AttachWindow(this);
         InitAgentDashboard();
         ShepherdTerm.Services.UpdateHub.AttachWindow(this);
-        // "Turn off Away when I return": any key or click in Shepherd Term (except on the Away pill itself).
-        PreviewKeyDown += (_, _) => ViewModel.TeamsAway.UserReturned();
-        PreviewMouseDown += (_, e) =>
-        {
-            if (e.OriginalSource is DependencyObject source && IsWithin(source, TeamsAwayToggleControl))
-                return;
-            ViewModel.TeamsAway.UserReturned();
-        };
 
         // Monitor daemon connection changes
         App.DaemonClient.Connected += () => Dispatcher.BeginInvoke(UpdateDaemonStatus);
         App.DaemonClient.Disconnected += () => Dispatcher.BeginInvoke(UpdateDaemonStatus);
         App.DaemonClient.StatusChanged += () => Dispatcher.BeginInvoke(UpdateDaemonStatus);
-    }
-
-    private static bool IsWithin(DependencyObject node, DependencyObject ancestor)
-    {
-        for (var current = node; current != null;
-             current = current is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(current) : LogicalTreeHelper.GetParent(current))
-        {
-            if (ReferenceEquals(current, ancestor))
-                return true;
-        }
-        return false;
     }
 
     private void UpdateDaemonStatus()
@@ -450,10 +430,6 @@ public partial class MainWindow : Window
                     return;
                 case Key.G: // Agent dashboard (Ctrl+Shift+G)
                     ToggleAgentDashboard();
-                    e.Handled = true;
-                    return;
-                case Key.Y: // Away from Shepherd Term (Ctrl+Shift+Y)
-                    ViewModel.TeamsAway.Toggle();
                     e.Handled = true;
                     return;
             }
@@ -1142,7 +1118,6 @@ public partial class MainWindow : Window
             new() { Id = "insert-last-command", Label = "Insert Last Command", Icon = "\uE8A7", Shortcut = "Ctrl+Shift+H", Category = "History", Execute = InsertLastCommandFromHistory },
             new() { Id = "copy-last-output", Label = "Copy Last Command Output", Description = "Output of the focused pane's last command (shell integration)", Icon = "\uE8C8", Category = "History", Execute = CopyLastCommandOutput },
             new() { Id = "search", Label = "Search", Icon = "\uE721", Shortcut = "Ctrl+Shift+F", Category = "View", Execute = () => ToggleSearch() },
-            new() { Id = "toggle-away", Label = "Toggle away from Shepherd Term", Icon = "\uE7EE", Shortcut = "Ctrl+Shift+Y", Category = "Teams", Execute = () => ViewModel.TeamsAway.Toggle() },
             new() { Id = "toggle-agent-chat", Label = "Toggle Agent Chat", Icon = "\uE11B", Shortcut = "Ctrl+Shift+A", Category = "View", Execute = ToggleAgentChat },
             new() { Id = "zoom-pane", Label = "Zoom Pane", Icon = "\uE740", Shortcut = "Ctrl+Shift+Z", Category = "Pane", Execute = () => ViewModel.SelectedWorkspace?.SelectedSurface?.ToggleZoom() },
             new() { Id = "focus-next", Label = "Focus Next Pane", Icon = "\uE76C", Shortcut = "Ctrl+Alt+Right", Category = "Pane", Execute = () => ViewModel.SelectedWorkspace?.SelectedSurface?.FocusNextPane() },

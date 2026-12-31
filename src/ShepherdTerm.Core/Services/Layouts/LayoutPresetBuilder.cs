@@ -117,7 +117,7 @@ public static class LayoutPresetBuilder
                 };
             }
 
-            var command = TeamsAnswerKeys.SanitizeTypedText(pane.StartupCommand);
+            var command = TypedText.Sanitize(pane.StartupCommand);
             if (command.Length > 0)
                 startups.Add(new PendingStartupCommand(surface.Id, paneId, command, pane.RunOnOpen));
             return leaf;
@@ -160,7 +160,7 @@ public static class LayoutStartupTyper
     public static async Task<StartupTypeOutcome> RunAsync(
         IStartupPane pane, string? command, bool runOnOpen, ResumeTimings timings, TimeSpan enterDelay, CancellationToken ct = default)
     {
-        var text = TeamsAnswerKeys.SanitizeTypedText(command);
+        var text = TypedText.Sanitize(command);
         if (text.Length == 0)
             return StartupTypeOutcome.NothingToType;
 

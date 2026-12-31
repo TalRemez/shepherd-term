@@ -67,7 +67,6 @@ public sealed class AgentTimelineLog
         Detail = e.Detail,
         Agent = e.Agent,
         Session = AgentTimelineText.SessionPrefix(e.Session),
-        Length = e.Length,
     }, JsonOptions);
 
     /// <summary>Parses one line written by <see cref="Serialize"/> (null when malformed).</summary>
@@ -79,7 +78,7 @@ public sealed class AgentTimelineLog
             return l == null ? null : new AgentTimelineEvent
             {
                 At = l.At, PaneId = l.Pane ?? "", Kind = l.Kind, State = l.State, Source = l.Source,
-                Title = l.Title, Detail = l.Detail, Agent = l.Agent, Session = l.Session, Length = l.Length,
+                Title = l.Title, Detail = l.Detail, Agent = l.Agent, Session = l.Session,
             };
         }
         catch (JsonException)
@@ -99,7 +98,6 @@ public sealed class AgentTimelineLog
         public string? Detail { get; set; }
         public string? Agent { get; set; }
         public string? Session { get; set; }
-        public int? Length { get; set; }
     }
 
     public void Append(AgentTimelineEvent e)

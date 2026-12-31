@@ -214,9 +214,6 @@ public class ShepherdInstanceTests
         SessionPersistenceService.DefaultStatePath.Should().Be(Path.Combine(root, "session.json"));
         LayoutPresetStore.DefaultDirectory.Should().Be(Path.Combine(root, "layouts"));
         PaneAgentSessionStore.DefaultPath.Should().Be(Path.Combine(root, "pane-agents.json"));
-        TeamsWebhookUrlResolver.DefaultEnvFilePath.Should().Be(Path.Combine(root, "sterm.env"));
-        TeamsQuestionStore.DefaultPath.Should().Be(Path.Combine(root, "teams-ask-state.json"));
-        TeamsAskLog.DefaultPath.Should().Be(Path.Combine(root, "logs", "teams-inbound.log"));
         RestoreLog.DefaultPath.Should().Be(Path.Combine(root, "logs", "restore.log"));
         AgentTimelineLog.DefaultDirectory.Should().Be(Path.Combine(root, "logs", "agent-timeline"));
     }

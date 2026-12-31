@@ -29,9 +29,7 @@ public class NotificationService
         string? subtitle,
         string body,
         NotificationSource source,
-        IReadOnlyList<string>? options = null,
         bool ask = false,
-        IReadOnlyList<string>? menu = null,
         bool update = false)
     {
         var notification = new TerminalNotification
@@ -43,8 +41,6 @@ public class NotificationService
             Subtitle = subtitle,
             Body = body,
             Source = source,
-            Options = options is { Count: > 0 } ? options : null,
-            Menu = menu is { Count: > 0 } ? menu : null,
             Ask = ask,
             IsUpdate = update && !ask,
             IsRead = false,
@@ -59,7 +55,7 @@ public class NotificationService
                 _notifications.RemoveAt(_notifications.Count - 1);
         }
 
-        // One failing subscriber (toast, panel, Teams bridge) must not starve the others.
+        // One failing subscriber (toast, panel, pane status, dashboard) must not starve the others.
         if (NotificationAdded is { } added)
         {
             foreach (var handler in added.GetInvocationList().Cast<Action<TerminalNotification>>())

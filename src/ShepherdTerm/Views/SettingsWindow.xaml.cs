@@ -19,7 +19,6 @@ public partial class SettingsWindow : Window
     private bool _clearOpenAiKey;
     private bool _clearAnthropicKey;
     private bool _clearExaKey;
-    private bool _clearTeamsWebhook;
     private readonly List<AgentCustomToolConfig> _customToolsDraft = [];
     private readonly List<AgentMcpServerConfig> _mcpServersDraft = [];
 
@@ -27,14 +26,6 @@ public partial class SettingsWindow : Window
     {
         InitializeComponent();
         WindowAppearance.Apply(this);
-        TeamsNotificationBridge.Service.StatusChanged += OnTeamsStatusChanged;
-        Closed += (_, _) => TeamsNotificationBridge.Service.StatusChanged -= OnTeamsStatusChanged;
-        TeamsNotificationBridge.Ask.Processor.StatusChanged += OnTeamsAnswerStatusChanged;
-        Closed += (_, _) =>
-        {
-            TeamsNotificationBridge.Ask.Processor.StatusChanged -= OnTeamsAnswerStatusChanged;
-            StopRoundTrip();
-        };
         PopulateThemes();
         LoadSettings();
         ShowSection(initialSection);
@@ -187,8 +178,7 @@ public partial class SettingsWindow : Window
         _clearAnthropicKey = false;
         _clearExaKey = false;
 
-        LoadTeamsSettings(s);
-        LoadExperimentalSettings(s);
+        AboutVersionText.Text = "v" + ShepherdTerm.Core.Services.Updates.SemVersion.CurrentText;
         LoadAgentStatusSettings(s);
         LoadIntegrationSettings();
         LoadHighlightSettings(s);
@@ -401,9 +391,6 @@ public partial class SettingsWindow : Window
         s.Agent = agent;
 
         SaveAgentStatusSettings(s);
-        SaveExperimentalSettings(s);
-        if (!SaveTeamsSettings(s))
-            return false;
 
         SaveHighlightSettings(s);
 
@@ -1106,7 +1093,6 @@ public partial class SettingsWindow : Window
         AttentionHookNotificationCheck.IsChecked = s.AttentionHookCreatesNotification;
         AttentionBellFocusedCheck.IsChecked = s.AttentionBellFromFocusedPane;
         AttentionBellDebounceBox.Text = PaneActivityOptions.FromSettings(s).BellDebounce.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        AttentionTeamsCheck.IsChecked = s.AttentionFromTeamsQuestions;
         AttentionSoundCheck.IsChecked = s.AttentionPlaySound;
         UpdateAttentionSubOptions();
         AgentStatusWorkingWindowBox.Text = Math.Clamp(s.AgentStatusWorkingWindowSeconds, 1, 60).ToString();
@@ -1137,7 +1123,6 @@ public partial class SettingsWindow : Window
         if (double.TryParse(AttentionBellDebounceBox.Text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var debounce)
             && double.IsFinite(debounce))
             s.AttentionBellDebounceSeconds = Math.Clamp(debounce, 0, 60);
-        s.AttentionFromTeamsQuestions = AttentionTeamsCheck.IsChecked == true;
         s.AttentionPlaySound = AttentionSoundCheck.IsChecked == true;
         if (int.TryParse(AgentStatusWorkingWindowBox.Text, out var window))
             s.AgentStatusWorkingWindowSeconds = Math.Clamp(window, 1, 60);
@@ -1213,210 +1198,5 @@ public partial class SettingsWindow : Window
         var picked = PickColor(box.Text);
         if (!string.Equals(picked, box.Text, StringComparison.OrdinalIgnoreCase))
             box.Text = NormalizeHexColor(picked) ?? box.Text; // TextChanged switches to Custom
-    }
-
-    // ── Teams ────────────────────────────────────────────────────
-
-    private TeamsRoundTripTest? _roundTrip;
-    private System.Windows.Threading.DispatcherTimer? _roundTripTimer;
-
-    private void LoadTeamsSettings(ShepherdSettings s)
-    {
-        TeamsEnabledCheck.IsChecked = s.TeamsNotificationsEnabled;
-        TeamsOnlyWhenInactiveCheck.IsChecked = s.TeamsOnlyWhenInactive;
-        TeamsQuestionIdleBox.Text = Math.Clamp(s.TeamsQuestionIdleSeconds, 5, 86_400).ToString();
-        TeamsOnlyAgentCheck.IsChecked = s.TeamsOnlyAgentNotifications;
-        TeamsAwayAutoOffCheck.IsChecked = s.TeamsAwayAutoOff;
-        TeamsMinIntervalBox.Text = Math.Clamp(s.TeamsMinIntervalSeconds, 0, 3600).ToString();
-        TeamsIncludeCwdCheck.IsChecked = s.TeamsIncludeWorkingDirectory;
-        TeamsTwoWayCheck.IsChecked = s.TeamsTwoWayReplies;
-        TeamsAnswersFolderBox.Text = s.TeamsAnswersFolder ?? "";
-        TeamsQuestionLifetimeBox.Text = Math.Clamp(s.TeamsQuestionLifetimeHours, 1, TeamsAskOptions.MaxQuestionLifetimeHours).ToString();
-        TeamsMessageCardCheck.IsChecked = s.TeamsMessageCardEnabled;
-        TeamsFollowUpBox.Text = Math.Clamp(s.TeamsFollowUpSeconds, 0, 600).ToString();
-        TeamsRecipientBox.Text = s.TeamsRecipient ?? "";
-
-        var hasUrl = !string.IsNullOrWhiteSpace(SecretStoreService.GetSecret(TeamsNotificationService.WebhookSecretName));
-        TeamsWebhookUrlBox.Password = hasUrl ? SecretMask : "";
-        _clearTeamsWebhook = false;
-
-        TeamsStatusText.Text = TeamsNotificationBridge.Service.LastStatus;
-        TeamsAnswerStatusText.Text = TeamsNotificationBridge.Ask.Processor.LastStatus;
-        RefreshTeamsUrlSource();
-        RefreshTeamsAnswersFolderHint();
-        RefreshTeamsRecipient();
-    }
-
-    /// <summary>"Teams messages go to: you@company.com (your Windows sign-in)".</summary>
-    private void RefreshTeamsRecipient()
-    {
-        TeamsRecipientText.Text = TeamsNotificationBridge.Recipient.Resolve().Description;
-    }
-
-    private void RefreshTeamsAnswersFolderHint()
-    {
-        var folder = TeamsAskOptions.ResolveAnswersFolder(TeamsAnswersFolderBox.Text, Environment.GetEnvironmentVariable);
-        TeamsAnswersFolderHint.Text = folder == null
-            ? "No OneDrive found (%OneDriveCommercial% / %OneDrive% not set): choose the folder OneDrive syncs /cmux/answers to."
-            : $"Watching: {folder}" + (Directory.Exists(folder) ? "" : " (created when Teams is on)");
-    }
-
-    private void TeamsAnswersBrowse_Click(object sender, RoutedEventArgs e)
-    {
-        var dialog = new OpenFolderDialog { Title = "Teams answers folder (OneDrive-synced)" };
-        var current = TeamsAskOptions.ResolveAnswersFolder(TeamsAnswersFolderBox.Text, Environment.GetEnvironmentVariable);
-        if (current != null && Directory.Exists(current))
-            dialog.InitialDirectory = current;
-        if (dialog.ShowDialog(this) == true)
-        {
-            TeamsAnswersFolderBox.Text = dialog.FolderName;
-            RefreshTeamsAnswersFolderHint();
-        }
-    }
-
-    private void OnTeamsAnswerStatusChanged(string status)
-    {
-        Dispatcher.BeginInvoke(() => TeamsAnswerStatusText.Text = status);
-    }
-
-    /// <summary>Shows where the webhook URL comes from (never the URL itself).</summary>
-    private void RefreshTeamsUrlSource()
-    {
-        var resolution = TeamsNotificationBridge.UrlResolver.Resolve();
-        var text = resolution.Description;
-        if (resolution.Source is TeamsWebhookSource.EnvFile or TeamsWebhookSource.UserEnvironment or TeamsWebhookSource.ProcessEnvironment)
-            text += " (takes precedence over the URL saved here)";
-        TeamsUrlSourceText.Text = text;
-    }
-
-    private bool SaveTeamsSettings(ShepherdSettings s)
-    {
-        var input = TeamsWebhookUrlBox.Password?.Trim() ?? "";
-        var hasNewUrl = !string.IsNullOrWhiteSpace(input) && !string.Equals(input, SecretMask, StringComparison.Ordinal);
-
-        if (hasNewUrl && !TeamsNotificationService.ValidateWebhookUrl(input, out var urlError))
-        {
-            ShowSection("Notifications");
-            MessageBox.Show($"Teams: {urlError}.", "Settings", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return false;
-        }
-
-        s.TeamsNotificationsEnabled = TeamsEnabledCheck.IsChecked == true;
-        s.TeamsOnlyWhenInactive = TeamsOnlyWhenInactiveCheck.IsChecked == true;
-        if (int.TryParse(TeamsQuestionIdleBox.Text, out var idleSeconds))
-            s.TeamsQuestionIdleSeconds = Math.Clamp(idleSeconds, 5, 86_400);
-        s.TeamsOnlyAgentNotifications = TeamsOnlyAgentCheck.IsChecked == true;
-        s.TeamsAwayAutoOff = TeamsAwayAutoOffCheck.IsChecked == true;
-        if (int.TryParse(TeamsMinIntervalBox.Text, out var minInterval))
-            s.TeamsMinIntervalSeconds = Math.Clamp(minInterval, 0, 3600);
-        s.TeamsIncludeWorkingDirectory = TeamsIncludeCwdCheck.IsChecked == true;
-        s.TeamsTwoWayReplies = TeamsTwoWayCheck.IsChecked == true;
-        s.TeamsAnswersFolder = TeamsAnswersFolderBox.Text?.Trim() ?? "";
-        if (int.TryParse(TeamsQuestionLifetimeBox.Text, out var hours))
-            s.TeamsQuestionLifetimeHours = Math.Clamp(hours, 1, TeamsAskOptions.MaxQuestionLifetimeHours);
-        s.TeamsMessageCardEnabled = TeamsMessageCardCheck.IsChecked == true;
-        if (int.TryParse(TeamsFollowUpBox.Text, out var followUpSeconds))
-            s.TeamsFollowUpSeconds = Math.Clamp(followUpSeconds, 0, 600);
-        s.TeamsRecipient = TeamsRecipientBox.Text?.Trim() ?? "";
-        RefreshTeamsAnswersFolderHint();
-
-        if (hasNewUrl)
-        {
-            SecretStoreService.SetSecret(TeamsNotificationService.WebhookSecretName, input);
-            TeamsWebhookUrlBox.Password = SecretMask;
-        }
-        else if (_clearTeamsWebhook)
-        {
-            SecretStoreService.RemoveSecret(TeamsNotificationService.WebhookSecretName);
-        }
-        _clearTeamsWebhook = false;
-
-        TeamsNotificationBridge.Service.ResetRateLimits();
-        RefreshTeamsUrlSource();
-        // Settings are applied after this returns; resolve against what will be saved.
-        var typed = s.TeamsRecipient;
-        TeamsRecipientText.Text = new TeamsRecipientResolver(
-            () => typed, TeamsRecipientResolver.GetWindowsUpn, () => TeamsNotificationBridge.Ask.Store.LearnedAccount).Resolve().Description;
-        return true;
-    }
-
-    /// <summary>The URL the user currently means: typed value, or the stored secret if unchanged.</summary>
-    private string? ResolveTeamsWebhookUrl()
-    {
-        var input = TeamsWebhookUrlBox.Password?.Trim() ?? "";
-        if (string.Equals(input, SecretMask, StringComparison.Ordinal)
-            || (string.IsNullOrWhiteSpace(input) && !_clearTeamsWebhook))
-            return SecretStoreService.GetSecret(TeamsNotificationService.WebhookSecretName);
-        return input;
-    }
-
-    private void ClearTeamsWebhook_Click(object sender, RoutedEventArgs e)
-    {
-        TeamsWebhookUrlBox.Password = "";
-        _clearTeamsWebhook = true;
-    }
-
-    private async void TeamsRoundTrip_Click(object sender, RoutedEventArgs e)
-    {
-        // Test what will actually be used: an external source (sterm.env / environment) wins,
-        // otherwise the URL typed here (even if not saved yet) or the saved one.
-        var resolution = TeamsNotificationBridge.UrlResolver.Resolve();
-        var url = resolution.Source is TeamsWebhookSource.EnvFile or TeamsWebhookSource.UserEnvironment or TeamsWebhookSource.ProcessEnvironment
-            ? resolution.Url
-            : ResolveTeamsWebhookUrl();
-        RefreshTeamsUrlSource();
-
-        var ask = TeamsNotificationBridge.Ask;
-        if (!ask.IsRunning)
-        {
-            TeamsRoundTripText.Text = "Turn on \"Send notifications to Teams\" and click Save first: Shepherd Term only watches for answers while Teams is on.";
-            return;
-        }
-
-        StopRoundTrip();
-        var typedRecipient = TeamsRecipientBox.Text?.Trim();
-        var recipient = string.IsNullOrEmpty(typedRecipient) ? TeamsNotificationBridge.Recipient.Resolve().Upn : typedRecipient;
-        var test = new TeamsRoundTripTest(ask, json => TeamsNotificationBridge.Service.SendJsonAsync(url, json), recipient: () => recipient);
-        _roundTrip = test;
-        test.StatusChanged += text => Dispatcher.BeginInvoke(() =>
-        {
-            if (ReferenceEquals(_roundTrip, test))
-                TeamsRoundTripText.Text = text;
-        });
-        _roundTripTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _roundTripTimer.Tick += (_, _) =>
-        {
-            test.Tick();
-            if (test.State is not (TeamsRoundTripState.Sending or TeamsRoundTripState.Waiting))
-                _roundTripTimer?.Stop();
-        };
-
-        TeamsRoundTripButton.IsEnabled = false;
-        try
-        {
-            await test.StartAsync(ask.WatchedFolder);
-            _roundTripTimer.Start();
-        }
-        catch
-        {
-            TeamsRoundTripText.Text = "Last error: test send failed";
-        }
-        finally
-        {
-            TeamsRoundTripButton.IsEnabled = true;
-        }
-    }
-
-    private void StopRoundTrip()
-    {
-        _roundTripTimer?.Stop();
-        _roundTripTimer = null;
-        _roundTrip?.Dispose();
-        _roundTrip = null;
-    }
-
-    private void OnTeamsStatusChanged(string status)
-    {
-        Dispatcher.BeginInvoke(() => TeamsStatusText.Text = status);
     }
 }

@@ -13,7 +13,7 @@ namespace ShepherdTerm.Services;
 
 /// <summary>
 /// App glue for the agent status colors: feeds <see cref="PaneActivityTracker"/> from the panes'
-/// sessions, notifications, Teams answers, hooks and focus, recomputes on a UI-thread timer
+/// sessions, notifications, hooks and focus, recomputes on a UI-thread timer
 /// (never per output chunk), and pushes state changes into the view models on the UI thread.
 /// Also owns the per-pane agent session records (<c>sterm hook</c>).
 /// </summary>
@@ -67,16 +67,6 @@ public static class PaneActivityHub
                 Tracker.OnAttention(n.PaneId);
                 QueueFlush();
             }
-        };
-        TeamsNotificationBridge.Ask.Processor.Answered += e =>
-        {
-            Tracker.OnAnswerDelivered(e.Question.PaneId);
-            QueueFlush();
-        };
-        TeamsNotificationBridge.Ask.QuestionIssued += q =>
-        {
-            Tracker.OnAttention(q.PaneId, AttentionSource.TeamsQuestion);
-            QueueFlush();
         };
 
         ApplySettings();

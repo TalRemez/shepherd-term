@@ -21,7 +21,6 @@ public sealed record AgentDashboardPane
     public string? GitBranch { get; init; }
     /// <summary>Last notification / question text (already cleaned and truncated).</summary>
     public string? LastMessage { get; init; }
-    public bool TeamsQuestionPending { get; init; }
     /// <summary>The pane had an agent earlier (it may have exited since).</summary>
     public bool HadAgent { get; init; }
     /// <summary>Layout order (workspace, tab, pane), the last tie-breaker.</summary>
@@ -39,7 +38,6 @@ public sealed record AgentDashboardRow(
 {
     public PaneActivity State => Pane.State;
     public string PaneId => Pane.PaneId;
-    public bool TeamsQuestionPending => Pane.TeamsQuestionPending;
     public string StatusLabel => Pane.State == PaneActivity.None ? "No agent" : PaneActivityTracker.Label(Pane.State);
 }
 

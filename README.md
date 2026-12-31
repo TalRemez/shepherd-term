@@ -2,13 +2,15 @@
 
 [![CI](https://github.com/TalRemez/shepherd-term/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TalRemez/shepherd-term/actions/workflows/ci.yml)
 
-A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF + ConPTY, and designed for working alongside AI coding agents (Claude Code, Codex, …): workspaces, tabs, split panes, sessions that survive restarts, and notifications when an agent needs you, including in **Microsoft Teams**. The app is **Shepherd Term** (`ShepherdTerm.exe`); its command line is **`sterm`**.
+A dark, keyboard-first terminal multiplexer for Windows, built natively with WPF + ConPTY, and designed for working alongside AI coding agents (Claude Code, Codex, …): workspaces, tabs, split panes, sessions that survive restarts, and notifications when an agent needs you. The app is **Shepherd Term** (`ShepherdTerm.exe`); its command line is **`sterm`**.
 
 Shepherd Term is a fun family project: I built it for my own agent-heavy days and for a few close friends. Missing something? [Add it to the wishlist](https://github.com/TalRemez/shepherd-term/issues/new?template=feature-wish.yml) and I'll build it as quickly as I can.
 
 **Website:** https://talremez.github.io/shepherd-term/ (source in [`site/`](site/README.md))
 
-> Formerly **cmux for Windows**; a fork of [mkurman/cmux-windows](https://github.com/mkurman/cmux-windows) with many fixes and additions (terminal emulation fixes, Unicode/Nerd Font support, a large test suite, Teams notifications). `main` is the current version; `upstream-main` mirrors the original project. Coming from cmux? See [Upgrading from cmux](#upgrading-from-cmux).
+> Formerly **cmux for Windows**; a fork of [mkurman/cmux-windows](https://github.com/mkurman/cmux-windows) with many fixes and additions (terminal emulation fixes, Unicode/Nerd Font support, a large test suite). `main` is the current version; `upstream-main` mirrors the original project. Coming from cmux? See [Upgrading from cmux](#upgrading-from-cmux).
+
+> The experimental Microsoft Teams integration was removed in 1.2.0; the code is kept on the `teams-experimental` branch (tag `teams-before-removal`).
 
 > 🤖 **Are you an AI agent?** Read [`AGENTS.md`](AGENTS.md) instead. It has the architecture map, exact commands, and the rules for working in this repo.
 
@@ -25,7 +27,6 @@ Shepherd Term is a fun family project: I built it for my own agent-heavy days an
 - [Agent status colors](#agent-status-colors) (and [Agent attention](#agent-attention))
 - [Agent dashboard](#agent-dashboard)
 - [Agent quick keys](#agent-quick-keys)
-- [Microsoft Teams notifications (experimental)](#microsoft-teams-notifications-experimental)
 - [Restart & resume](#restart--resume)
 - [Search all panes](#search-all-panes)
 - [Layout presets](#layout-presets)
@@ -47,7 +48,7 @@ Shepherd Term is a fun family project: I built it for my own agent-heavy days an
 | One terminal is never enough | **Split panes** | `Ctrl+D` split right, `Ctrl+Shift+D` split down |
 | Which agent needs me? | **Agent status colors**: panes, tabs and workspaces turn red (needs you, flashing), blue (working) or dark (idle), with symbols for color-blind users | Automatic; exact with `sterm hook` |
 | Claude Code keys that are awkward to type (or eaten by the terminal) | **Agent quick keys**: a slim button bar at the bottom of Claude Code panes: `Ctrl+B` (background), `Ctrl+X Ctrl+S` (send now), `Esc`, `Shift+Tab` | Automatic while the agent runs; Settings → Agent → Agent quick keys |
-| Missing an agent waiting for input | **Agent notifications** (OSC 9/99/777, `sterm notify`), unread tracking, **Teams cards you can answer** (`sterm ask`) | `Ctrl+I` notifications, `Ctrl+Shift+U` jump to latest unread |
+| Missing an agent waiting for input | **Agent notifications** (OSC 9/99/777, `sterm notify`), unread tracking, questions (`sterm ask`) | `Ctrl+I` notifications, `Ctrl+Shift+U` jump to latest unread |
 | Losing sessions on restart/crash | **Session daemon + persistence**: shells keep running when the window closes | Automatic |
 | Finding what you ran | **Command logs + history picker**, transcripts, Session Vault | `Ctrl+Shift+L`, `Ctrl+Alt+H`, `Ctrl+Shift+V` |
 | "Which agent printed that error?" | **Search all panes**: scrollback of every pane in every workspace, regex optional | `Ctrl+Alt+F` |
@@ -125,7 +126,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Force -Launch
 Shepherd Term used to be called **cmux for Windows** (1.0.x). The rename changed the names of everything, so cmux's built-in updater can't install 1.1.0; install it once with `install-release.ps1` (or `install.ps1` from source). Nothing of yours is lost:
 
 - **Side by side by default.** The new install goes to `%LOCALAPPDATA%\Programs\ShepherdTerm`; the old `%LOCALAPPDATA%\Programs\cmux` is left alone and both can run.
-- **Your data is copied, never moved.** On its first start Shepherd Term copies `%LOCALAPPDATA%\cmux` (settings, sessions/restore state, layout presets, snippets, Teams state, `cmux.env` as `sterm.env`; not the logs) into `%LOCALAPPDATA%\ShepherdTerm`, if that folder doesn't exist yet. The old folder stays as a backup.
+- **Your data is copied, never moved.** On its first start Shepherd Term copies `%LOCALAPPDATA%\cmux` (settings, sessions/restore state, layout presets, snippets; not the logs) into `%LOCALAPPDATA%\ShepherdTerm`, if that folder doesn't exist yet. The old folder stays as a backup.
 - **Old hooks keep working.** Panes get both the new `STERM_*` variables and the old `CMUX_*` ones, `sterm` reads either, the app also answers on the old `cmux` pipe while no cmux app is running, and installs ship a deprecated `cmux.exe` (a copy of `sterm.exe`). Run `sterm integrate claude` (and `sterm integrate codex`) once: it **replaces** the `cmux hook` entries with `sterm hook` ones instead of adding a second set.
 - **Switch over completely** with `-UninstallLegacyCmux` (e.g. `install-release.ps1 -UninstallLegacyCmux -Launch`): it stops cmux and its daemon from the old install folder (**open cmux shells close**; layouts come back through [Restart & resume](#restart--resume)), removes that folder, its Start Menu/desktop shortcuts, its PATH entry and Startup entries (replaced by Shepherd Term ones), and re-runs `sterm integrate` for hooks that still call cmux. `%LOCALAPPDATA%\cmux` is kept.
 
@@ -144,7 +145,7 @@ Shepherd Term used to be called **cmux for Windows** (1.0.x). The rename changed
 2. `Ctrl+N` to create a workspace for a repo.
 3. `Ctrl+T` for another tab; `Ctrl+D` / `Ctrl+Shift+D` to split.
 4. `Ctrl+Shift+P` opens the command palette for everything else.
-5. `Ctrl+,` opens Settings: theme, font, cursor, default shell, notifications (Teams).
+5. `Ctrl+,` opens Settings: theme, font, cursor, default shell, agent status and notifications.
 
 Close the window whenever you like: your shells keep running in the daemon and reattach next time.
 
@@ -160,7 +161,7 @@ Close the window whenever you like: your shells keep running in the daemon and r
 
 **Command blocks**: `Ctrl+Shift+↑` / `Ctrl+Shift+↓` previous/next command · `Ctrl+click` a file path to open it · palette: *Copy Last Command Output*
 
-**Productivity**: `Ctrl+Shift+P` command palette · `Ctrl+Shift+F` search · `Ctrl+Alt+F` search all panes · `Ctrl+Shift+L` command logs · `Ctrl+Shift+V` session vault · `Ctrl+Alt+H` history picker · `Ctrl+I` notifications · `Ctrl+Shift+U` latest unread · `Ctrl+Shift+Y` away from Shepherd Term (Teams) · `Ctrl+Shift+G` agent dashboard · `Ctrl+,` settings
+**Productivity**: `Ctrl+Shift+P` command palette · `Ctrl+Shift+F` search · `Ctrl+Alt+F` search all panes · `Ctrl+Shift+L` command logs · `Ctrl+Shift+V` session vault · `Ctrl+Alt+H` history picker · `Ctrl+I` notifications · `Ctrl+Shift+U` latest unread · `Ctrl+Shift+G` agent dashboard · `Ctrl+,` settings
 
 **In the terminal**: `Ctrl+C` copies when text is selected, otherwise interrupts · `Ctrl+V` / `Shift+Insert` paste · `Ctrl+Backspace` delete word · `Ctrl+←/→` word movement · `Alt+<key>` is sent as Meta to the shell
 
@@ -172,9 +173,8 @@ The CLI talks to the running app over a named pipe (`\\.\pipe\sterm`).
 
 ```powershell
 sterm notify --title "Claude Code" --body "Waiting for input"
-sterm notify --update "Tests passed, starting the build" [--title "Claude Code"]   # an update: no reply needed (optional reply box in Teams)
-sterm ask --title "Claude Code" --body "Deploy now?" --options "Yes,No"   # answerable from Teams; card hint: "Reply with one of: Yes · No"
-sterm ask --title "Claude Code" --body "Allow edit?" --menu "Yes,Yes always,No"   # card hint: "Reply with the number: 1) Yes  2) Yes always  3) No"
+sterm notify --update "Tests passed, starting the build" [--title "Claude Code"]   # an update: doesn't mark the pane as needing you
+sterm ask --title "Claude Code" --body "Deploy now?"   # a question: marks the pane as needing you
 sterm state needs-input                     # this pane's agent status: working | idle | needs-input | clear
 sterm hook --agent claude < payload.json    # for agent hooks: event -> status, records the session id (silent)
 sterm integrate claude --bell               # connect Claude Code (hooks + bell); --status, --remove, --no-bell
@@ -209,7 +209,7 @@ sterm focus --workspace "Agents"            # or a 1-based index, or a workspace
 sterm send --pane <id> --text "yes" --enter # type into a pane
 ```
 
-`sterm send` types like a Teams answer: control characters are stripped (no escape sequences or
+`sterm send` types safely: control characters are stripped (no escape sequences or
 key chords), newlines become spaces, and `--enter` is a separate Enter ~150 ms later (agents treat
 text + Enter in one chunk as a paste). `--enter` alone presses Enter. Palette entries run on the UI
 thread exactly as if picked in the palette (toggles toggle: run "Agent dashboard" again to close it).
@@ -219,12 +219,14 @@ The [demo kit](demo/README.md) records the teaser video with nothing but these c
 
 ## Notifications from AI agents
 
-Shepherd Term raises a notification (sidebar badge, notification panel, Windows toast, and optionally Teams) when:
+Shepherd Term raises a notification (sidebar badge, notification panel, Windows toast) when:
 
 - a program prints an OSC notification sequence (`OSC 9`, `OSC 99`, `OSC 777;notify`), as many agent CLIs do; or
 - something runs `sterm notify` or `sterm ask`.
 
-Inside a Shepherd Term pane, `sterm notify`/`sterm ask` are attributed to that pane (Shepherd Term sets `STERM_PANE_ID` in every shell it starts), so with Teams two-way replies on you can answer them from Teams.
+Inside a Shepherd Term pane, `sterm notify`/`sterm ask` are attributed to that pane (Shepherd Term sets `STERM_PANE_ID` in every shell it starts).
+
+An **update** tells you what an agent is doing without waiting for an answer: `sterm notify --update "Tests passed, starting the build"`, or an OSC notification whose title or text starts with `[update]` (e.g. `ESC ] 777;notify;[update] Claude Code;Tests passed BEL`; the marker is removed). It shows like any notification but doesn't mark the pane as needing you.
 
 ### Claude Code
 
@@ -253,15 +255,9 @@ Run `sterm integrate claude --bell` once (or **Settings → Notifications → Cl
 
 `sterm hook` is silent (prints nothing) and always exits 0, also when Shepherd Term isn't running or the hook runs outside Shepherd Term, so it never gets in Claude's way. It never stores or forwards the prompt, tool input or transcript: only the event name, the session id, the working directory and, for `Notification`, the message Claude shows you.
 
-Hooks run inside the pane's shell, so `STERM_PANE_ID` ties them to the right pane and, with Teams set up, you can answer from Teams. Claude Code's permission prompt is a single-key numbered menu; to answer it from Teams with just the digit (no Enter), use `sterm ask --menu` for `Notification` instead of `sterm hook` (the pane still turns red, because `sterm ask` raises a question from it):
+Hooks run inside the pane's shell, so `STERM_PANE_ID` ties them to the right pane.
 
-```json
-"Notification": [
-  { "hooks": [ { "type": "command", "command": "sterm ask --title \"Claude Code\" --body \"Needs your input\" --menu \"Yes,Yes don't ask again,No\"" } ] }
-]
-```
-
-Any other tool works the same way: call `sterm notify` / `sterm ask` / `sterm state` from its hook or completion command (Codex: `sterm integrate codex` writes `notify = ["<sterm.exe>", "hook", "--agent", "codex"]` into `~/.codex/config.toml`, unless another notify program is already set, which Codex allows only one of; the JSON Codex passes as an argument is read like stdin). **Agents and scripts with a single-key menu** (`[Console]::ReadKey`, `getch`, a TUI that selects on the digit) **should ask with `sterm ask --menu`**. Otherwise the Enter typed after the answer stays in the input buffer and answers the next prompt.
+Any other tool works the same way: call `sterm notify` / `sterm ask` / `sterm state` from its hook or completion command (Codex: `sterm integrate codex` writes `notify = ["<sterm.exe>", "hook", "--agent", "codex"]` into `~/.codex/config.toml`, unless another notify program is already set, which Codex allows only one of; the JSON Codex passes as an argument is read like stdin).
 
 ---
 
@@ -271,12 +267,12 @@ Every agent pane, tab and workspace shows what its agent is doing, so you can se
 
 | State | Pane | Tab / sidebar | Means |
 |---|---|---|---|
-| **Needs you** | red header line and border, pulsing | red dot with **!**, pulsing; the workspace flashes | the agent asked something (notification, `sterm ask`, Teams question, a bell from a pane you're not looking at, or the hook said so) |
+| **Needs you** | red header line and border, pulsing | red dot with **!**, pulsing; the workspace flashes | the agent asked something (notification, `sterm ask`, a bell from a pane you're not looking at, or the hook said so) |
 | **Working** | blue header line and border | blue dot with a spinner (a still ⟳ when Windows animations are off) | the agent printed output in the last 3 s, reported progress (`OSC 9;4`), or the hook said so |
 | **Idle** | dark line under the header | dark dot with an outline | an agent runs in the pane but is quiet |
 | *(nothing)* | today's look | no dot | a plain shell, or the agent exited (the shell drew its prompt again) |
 
-Colors are never the only cue: working has a spinner, needs-you has a **!** and pulses in brightness (40 % → 100 %), and tooltips and screen readers say the state. The sidebar tooltip counts the panes ("2 panes need you · 1 working · 1 idle"), the status bar shows "● 2 need you · 1 working", and when a pane starts needing you while Shepherd Term isn't focused the taskbar button flashes. A workspace stops flashing once you focus the pane that needs you; the pane stays red until you type into it, answer from Teams, or the agent moves on.
+Colors are never the only cue: working has a spinner, needs-you has a **!** and pulses in brightness (40 % → 100 %), and tooltips and screen readers say the state. The sidebar tooltip counts the panes ("2 panes need you · 1 working · 1 idle"), the status bar shows "● 2 need you · 1 working", and when a pane starts needing you while Shepherd Term isn't focused the taskbar button flashes. A workspace stops flashing once you focus the pane that needs you; the pane stays red until you type into it or the agent moves on.
 
 **Exact states come from hooks.** Without hooks Shepherd Term guesses from output, notifications and the agent process; with the [`sterm hook`](#claude-code) setup above it knows exactly (prompt or tool use = working, `Notification` = needs you, `Stop` = idle, `SessionEnd` = back to guessing). A hook report wins over the guesses until the next report or 10 minutes without output. From any script: `sterm state working|idle|needs-input|clear`.
 
@@ -292,11 +288,10 @@ Sources:
 |---|---|---|
 | Notifications from panes (OSC 9/99/777, `sterm notify`/`ask`) | on | The notification itself still shows in the panel either way |
 | Claude Code / Codex hooks (`sterm hook`) | on | Off: hook state reports and the hook's notification are ignored (the session id for resume is still recorded) |
-| ↳ Hook "needs your input" also creates a Shepherd Term notification | on | Feeds the notification panel, badge and Teams |
+| ↳ Hook "needs your input" also creates a Shepherd Term notification | on | Feeds the notification panel, badge and toast |
 | Terminal bell (BEL) from a pane you're not looking at | on | Pair it with `sterm integrate claude --bell` |
 | ↳ …even from the focused pane | **off** | A bell while Shepherd Term is active and the pane is visible still marks it |
 | Bell debounce | 2 s | Agents may ring several times in a row; bells within this window of the last one that counted are one event, so a burst doesn't re-flash or re-mark a pane you just answered |
-| Teams questions | on | |
 
 Actions: pulse the pane, flash the workspace in the sidebar, flash the taskbar button until you switch to Shepherd Term, pop Shepherd Term up without taking keyboard focus (all on), and **Play a sound** (Windows "Exclamation", at most once every 5 s; off by default).
 
@@ -307,7 +302,7 @@ Actions: pulse the pane, flash the workspace in the sidebar, flash the taskbar b
 All your agents in one list, across every workspace: `Ctrl+Shift+G`, the dashboard button in the toolbar, or **Agent dashboard** in the command palette (`Ctrl+Shift+P`). It opens as a panel on the right.
 
 - **Header:** "2 need you · 3 working · 1 idle".
-- **One row per pane that has or had an agent:** the same status badge as the pane header (red **!** pulsing = needs you, blue spinner = working, dark dot = idle), *workspace / pane*, the agent (Claude / Codex) and the first 8 characters of its session id, the folder and the workspace's git branch, how long ("waiting for 3 min", "working for 12 min", "idle since 14:02"), the last notification or question (shortened), and **⇗ Teams question pending** when a card is waiting for your answer on Teams.
+- **One row per pane that has or had an agent:** the same status badge as the pane header (red **!** pulsing = needs you, blue spinner = working, dark dot = idle), *workspace / pane*, the agent (Claude / Codex) and the first 8 characters of its session id, the folder and the workspace's git branch, how long ("waiting for 3 min", "working for 12 min", "idle since 14:02"), and the last notification or question (shortened).
 - **Order:** needs you first (longest waiting on top), then working, then idle, then panes whose agent exited.
 - **Click a row** (or Enter) to jump to that pane: its workspace and tab are selected and the pane is focused. Each row also has **Open timeline** and **Copy resume command** (when the agent's session id is known; uses your resume command templates from Settings).
 
@@ -315,7 +310,7 @@ The list updates live on the same 400 ms cadence as the status colors, only whil
 
 ### Agent timeline
 
-Each pane keeps a timeline of its agent's last 500 events: status changes with their cause (*hook*, *output*, *bell*, *notification*, *teams*, *input*, *shell prompt*), notifications and questions (title and a shortened body), questions sent to Teams, answers (**typed locally** or **from Teams**; never the answer text), "still waiting" follow-ups, resume after a restart, and agent session start / end. Open it from a dashboard row, from the pane header's right-click menu (**Agent timeline…**) or **Agent timeline (focused pane)** in the command palette. Newest first, an icon per event type, a type filter and **Copy as text**.
+Each pane keeps a timeline of its agent's last 500 events: status changes with their cause (*hook*, *output*, *bell*, *notification*, *input*, *shell prompt*), notifications and questions (title and a shortened body), answers typed locally (never the answer text), resume after a restart, and agent session start / end. Open it from a dashboard row, from the pane header's right-click menu (**Agent timeline…**) or **Agent timeline (focused pane)** in the command palette. Newest first, an icon per event type, a type filter and **Copy as text**.
 
 Timelines are also appended to `%LOCALAPPDATA%\ShepherdTerm\logs\agent-timeline\<date>.jsonl` (one JSON object per line), kept 14 days. They contain no prompt or answer text: notification text is cut to one short line with secrets redacted and URLs reduced to their host, and session ids are shortened.
 
@@ -341,99 +336,6 @@ While Claude Code runs in a pane, a slim bar of buttons sits along the bottom of
 - `Ctrl+S` really reaches Claude Code: ConPTY passes `0x13` through as a key press, and only consoles in line-input (cooked) mode treat it as "pause output"; TUIs run in raw mode.
 
 **Settings → Agent → Agent quick keys:** on/off (on by default) and the buttons per agent (Claude Code, and Codex, which has none by default), one per line as `Label | Keys | Description`. Keys are pressed one after another, separated by spaces: `Ctrl+A`…`Ctrl+Z`, `Alt+<letter/digit>`, `Esc`, `Enter`, `Alt+Enter`, `Tab`, `Shift+Tab`, `Backspace`, `Space`, arrows, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `Delete`, `F1`–`F12`, a single character, or `text:/compact` (`text:"two words"`) for typed text. For example `Compact | text:/compact Enter`. Raw escape sequences are not accepted: only these named keys.
-
----
-
-## Microsoft Teams notifications (experimental)
-
-> 🧪 **Experimental, off by default.** The Teams integration works (verified end to end), but its setup involves a Power Automate flow and may change in future releases. Turn it on in **Settings → Notifications** when you want to try it.
-
-Shepherd Term can send notifications to you in Teams, and you can **answer agents from Teams**, for example from your phone. When an agent asks something, the Teams card has a text box and one **Send** button (see [Answering a card](#answering-a-card)). Your answer is typed into the pane that asked, and only that pane.
-
-Only standard Power Automate connectors are used (Teams, OneDrive for Business): no premium licence, no Azure app registration and no IT approval.
-
-### Set up in 3 steps
-
-1. **Import the flow.** In [make.powerautomate.com](https://make.powerautomate.com): **My flows → Import → Import Package (Legacy)**, upload [`docs/teams-flow/sterm-teams-flow.zip`](docs/teams-flow/sterm-teams-flow.zip), pick your own Teams and OneDrive connections, **Import**, **Open flow** (turn it on if it's off). Prefer to build it yourself? Follow [docs/teams-flow.md](docs/teams-flow.md) (about 10 minutes).
-2. **Paste the URL.** Copy the trigger's **HTTP POST URL** (the flow's first step, *When a Teams webhook request is received*) into **Settings → Notifications → Flow URL** and **Save**, or put it in `%LOCALAPPDATA%\ShepherdTerm\sterm.env`:
-
-   ```dotenv
-   STERM_TEAMS_WEBHOOK_URL=https://<env>.environment.api.powerplatform.com:443/powerautomate/automations/direct/.../invoke?api-version=1&sp=...&sv=1.0&sig=...
-   ```
-
-3. **Test round trip.** Tick **Send notifications to Teams**, **Save**, click **Test round trip**, then tap **Send** on the card in Teams. Shepherd Term shows **✅ Round trip works (answered from Teams in N s)**. In File Explorer, right-click your `OneDrive - <company>\cmux` folder (the flow writes to `/cmux/answers`; the folder keeps the former name) → **OneDrive → Always keep on this device**, so answers reach Shepherd Term within seconds.
-
-Details, troubleshooting and how to export the flow for others: [docs/teams-flow.md](docs/teams-flow.md).
-
-> ⚠️ Anyone with the URL can post into your Teams chat. Don't commit it, paste it into issues, or share screenshots of it. Shepherd Term looks the URL up fresh on every send, first match wins: `sterm.env`, then the `STERM_TEAMS_WEBHOOK_URL` user environment variable, then the URL saved in Settings (encrypted with Windows DPAPI). The cmux-era name `CMUX_TEAMS_WEBHOOK_URL` (and a `cmux.env`) is still read. The Settings page shows where it came from, never the URL itself. `.gitignore` blocks `*.env` files.
-
-### Away from Shepherd Term
-
-The **Away** pill in the title bar (or `Ctrl+Shift+Y`, or *Toggle away from Shepherd Term* in the command palette) tells Shepherd Term you're not at this screen: questions **and** notifications go to Teams right away, even while Shepherd Term is focused, and questions already waiting are sent at once. When it's on, the pill reads **Away: Teams on** and the status bar *Teams ⇄ away*. It stays on across restarts. It's disabled until Teams is set up. Optional: **Settings → Notifications → Turn off Away when I return** switches it off on your next key press or click in Shepherd Term.
-
-### On your phone
-
-- Cards arrive in your Teams chat with **Workflows** (the Flow bot), on desktop and in the Teams mobile app; the text box and **Send** work in both.
-- Teams only pushes to your phone while you're inactive on the PC. To get pushes at your desk, turn on **Away**, lock the PC (`Win+L`), or in Teams mobile → **Settings → Notifications** turn off the option that blocks phone notifications while you're active on desktop (the wording varies).
-- Once answered, a card is replaced by **✅ Sent to Shepherd Term** and can't be used again. If the agent is still waiting after your answer, Shepherd Term sends a new card automatically.
-
-### Answering a card
-
-Every question card has the question, a text box (*Type your answer…*) and one **Send** button. Send types your text into the pane, then presses Enter. **Send with an empty box presses Enter alone** (accept the default / submit what's already typed). There are no other buttons: one-key buttons without Enter left agents waiting.
-
-| Card | Shows | You reply |
-|---|---|---|
-| default | the question | any text (`Read-Host`, `input()`, a chat agent) |
-| `--options "a,b,c"` | *Reply with one of: a · b · c* | one of the answers |
-| `--menu "Yes,Yes always,No"` | *Reply with the number: 1) Yes  2) Yes always  3) No* | the digit. A single digit 1…n is typed **without Enter** (single-key menus select on it; an extra Enter would answer the agent's next question). Anything else is typed with Enter |
-
-**An answer that arrives after the agent finished is not typed.** If the pane is back at a shell prompt by the time your answer comes in, Shepherd Term drops it (the shell would run it as a command) and sends *"<pane> had already finished; your answer '…' was not typed."* Shepherd Term tells by:
-
-1. **Shell-integration prompt marks** the shell prints on every prompt: OSC 133;A / 633;A / 9;12, or OSC 9;9 (current directory). For oh-my-posh add `"shell_integration": true` (OSC 133) or `"pwd": "osc99"` to your theme's top level; Windows Terminal's PowerShell integration snippet works too. This also catches a script running inside the shell itself.
-2. Otherwise, the **shell's child process**: the shell ran a program (e.g. `claude`) when the question was asked and runs none now.
-
-Without either signal (no shell integration, and the asking script runs inside the shell process), answers are typed as before.
-
-If the pane prints no new line within **Still waiting after** seconds (default 8) of your answer being typed, the agent probably didn't accept it, so Shepherd Term sends a new card *"<pane> is still waiting"* with the same question and what was typed. At most 3 per question; none if you typed into the pane at the PC, closed it, or it went back to a shell prompt.
-
-### What becomes a question
-
-- With **Two-way replies** on (the default), every notification raised from a pane becomes an answerable card. That covers OSC 9/99/777 output and `sterm notify` run inside a Shepherd Term pane. Shepherd Term sets `STERM_PANE_ID`, `STERM_SURFACE_ID` and `STERM_WORKSPACE_ID` in every shell it starts, so a Claude Code hook knows its pane. Other notifications are plain cards.
-- `sterm ask --title T --body B [--options "a,b,c" | --menu "a,b,c"]` is always a question, even with two-way replies off. `--options` / `--menu` (also on `sterm notify`) list the expected answers on the card, see [Answering a card](#answering-a-card).
-- Each question is its own card. Several agents, and several questions from one pane, can be open at once. **Any unanswered card stays usable until it expires** (**Question lifetime**, default 24 h, up to 720 h = 30 days, the flow's wait limit): an older card still works after the pane asked again, as long as its pane is still open.
-
-### Updates
-
-An update tells you what an agent is doing without waiting for an answer, e.g. *"tests passed, starting the build"*:
-
-```powershell
-sterm notify --update "Tests passed, starting the build" --title "Claude Code"
-```
-
-From an OSC notification, start the title or the text with `[update]` (e.g. `ESC ] 777;notify;[update] Claude Code;Tests passed BEL`, or `ESC ] 9;[update] Tests passed BEL`); the marker is removed.
-
-- The card is titled *ℹ <pane>: <title>* and has an optional reply box (*Reply (optional)…*) and **Send to agent**. A reply is typed into that pane, then Enter (Claude Code accepts typed messages while it works). An empty reply types nothing. The usual rules apply: sanitized text, at most one reply per card, nothing typed if the pane is back at a shell prompt (you get a notice instead).
-- Updates follow the rules for plain notifications: skipped while Shepherd Term is focused (unless **Away** is on), never queued, and rate limited per pane by **Min interval** (bursts collapse into *"+N more updates…"*).
-- No *still waiting* cards, and an update doesn't mark the pane as needing input.
-
-### Message an agent
-
-Start a conversation from Teams instead of only answering. Shepherd Term keeps **one** *💬 Message an agent* card in your Teams chat: pick a pane from the dropdown (*workspace / pane title*), type a message, **Send**. Shepherd Term types it into that pane, then Enter.
-
-- A card takes one response, so Shepherd Term posts a fresh card right after you use it. It also replaces the card when panes open or close, at most once every 5 minutes, and when it expires. If the card wasn't used and the list of panes is the same, nothing is posted. Replaced cards still work while they haven't expired and the pane you pick is still open.
-- The dropdown values are random per-card tokens, never pane ids. The usual security model applies (the card id is the capability, the responder must match, at most once), and the pane you pick must still exist.
-- Nothing is typed into a pane that is at a shell prompt (no program running in it): you get *"<pane> is at a shell prompt (no agent running); your message … was not typed."* instead. A pane that was closed gets *"… is no longer open"*.
-- On by default once Teams is set up: **Settings → Notifications → Keep a "Message an agent" card in Teams**. The first card is sent at startup or when you turn it on.
-
-Other settings: **Only when Shepherd Term isn't focused** (default on: plain notifications raised while Shepherd Term is focused are skipped; questions wait instead and are sent when the Shepherd Term window loses focus or is minimized, or after **Idle before sending** seconds without keyboard/mouse input on the PC, default 60. Typing into the pane first cancels its waiting questions, since you answered locally; the status bar shows *Teams ⇄ (2 waiting)* meanwhile; **Away** overrides it), **Only agent notifications**, **Min interval** (bursts of plain notifications, and of updates, from one pane are collapsed; questions are never rate limited), **Include working directory**, **Answers folder** (default `%OneDriveCommercial%\cmux\answers`, else `%OneDrive%\cmux\answers`), **Question lifetime** (default 24 h, up to 720 h), **Message an agent** (default on), **Still waiting after** (default 8 s, 0 = no follow-up cards) and **Recipient** (your Teams sign-in; empty = your Windows sign-in). After an answer is delivered, the status bar briefly shows *Answered from Teams → pane*.
-
-### Security model
-
-- **The question id is the capability.** Each answerable card (question, update, *Message an agent*) carries a random 128-bit id. An answer file is acted on only if its name and its `data.questionId` match an **outstanding** card this Shepherd Term issued, it is the **first** answer to it (at most once, also across restarts), it hasn't **expired**, and the **pane still exists**. On a *Message an agent* card the chosen pane is a random token that only that card maps to a pane.
-- **Responder check (soft):** if the answer names a responder (`userPrincipalName`) and Shepherd Term knows your account (the **Recipient** setting, or learned from your first valid answer), they must match. It is skipped when either side is unknown.
-- Answers are only ever **typed** into the pane as input: control characters are removed, line breaks become spaces, and Enter is sent separately. An answer arriving after the pane went back to a shell prompt is not typed (rejected as `agent finished`, see above). Key buttons can only press whitelisted keys; option buttons type their (sanitized) label like a typed answer. Shepherd Term never runs anything itself, but whatever you send reaches the agent or shell in that pane exactly as if you typed it.
-- Rejected answers move to `answers\rejected` with a `.reason.txt`; handled ones to `answers\processed` (the newest 200 of each are kept). Every decision is logged to `%LOCALAPPDATA%\ShepherdTerm\logs\teams-inbound.log` without the answer text, the URL or full question ids.
-- Anyone who can write files into your synced answers folder *and* knows an open question id could answer it, so keep that folder private (by default it's in your own OneDrive).
 
 ---
 
@@ -541,9 +443,6 @@ With shell integration (OSC 133 prompt marks, e.g. oh-my-posh, VS Code's/Windows
 |---|---|
 | App, CLI, daemon binaries | `%LOCALAPPDATA%\Programs\ShepherdTerm\` |
 | Settings | `%LOCALAPPDATA%\ShepherdTerm\settings.json` (edit via `Ctrl+,`) |
-| Local secrets (Teams webhook) | `%LOCALAPPDATA%\ShepherdTerm\sterm.env` (not in any repo) |
-| Teams questions (outstanding/answered) / decision log | `%LOCALAPPDATA%\ShepherdTerm\teams-ask-state.json` / `%LOCALAPPDATA%\ShepherdTerm\logs\teams-inbound.log` |
-| Teams answers (written by the flow, synced by OneDrive) | `%OneDriveCommercial%\cmux\answers` (configurable) |
 | Saved sessions / layout (saved continuously, incl. each pane's agent and scrollback colors) | `%LOCALAPPDATA%\ShepherdTerm\session.json` |
 | Layout presets (one JSON file each) | `%LOCALAPPDATA%\ShepherdTerm\layouts\*.json` |
 | Agent session per pane (from `sterm hook`: agent, session id, cwd) | `%LOCALAPPDATA%\ShepherdTerm\pane-agents.json` (also in `session.json` as `agentSession`) |
@@ -575,9 +474,6 @@ With shell integration (OSC 133 prompt marks, e.g. oh-my-posh, VS Code's/Windows
 | Typed characters appear twice, or input goes to the wrong place | Make sure only **one** Shepherd Term window is attached to the session. Two windows on the same pane both receive input. |
 | `sterm` command not found | Open a **new** terminal after installing (PATH change), or check `%LOCALAPPDATA%\Programs\ShepherdTerm` is on your user PATH. |
 | `sterm …` says Shepherd Term isn't running | Start the app first. The CLI talks to the app, not the daemon. |
-| Teams card not arriving | In Power Automate open the flow's **Run history**: a failed run shows why. Check the URL in `sterm.env` and the status line in Settings. |
-| Agent's own (OSC) notifications never reach Teams | `%LOCALAPPDATA%\ShepherdTerm\logs\teams-inbound.log` has one `DISPATCH outcome=… kind=… pane=… src=…` line per notification that reaches Teams forwarding (plus `ISSUED`, `NOT ISSUED (reason)`, `ERROR …`). No `DISPATCH` line at all means the notification never got there. |
-| Teams answer does nothing | Click **Test round trip** in Settings. Check `%LOCALAPPDATA%\ShepherdTerm\logs\teams-inbound.log` (one line per answer: delivered/rejected + reason), whether `<questionId>.json` reached the OneDrive `cmux\answers` folder on this PC, and the flow's run history. See [docs/teams-flow.md](docs/teams-flow.md#if-something-doesnt-work). |
 | Settings reset unexpectedly | `settings.json` had a syntax error. Shepherd Term keeps a copy of the damaged file next to it (`settings.json.<timestamp>.bak`); fix and copy it back. |
 
 For deeper debugging see `%LOCALAPPDATA%\ShepherdTerm\daemon-debug.log` and the transcripts under `logs\terminal\`.
@@ -613,11 +509,11 @@ dotnet test tests/ShepherdTerm.UiTests                           # WPF: renderin
 
 ```text
 src/
-  ShepherdTerm/          WPF app (ShepherdTerm.exe): views, TerminalControl renderer/input, view models, Teams/notification UI
+  ShepherdTerm/          WPF app (ShepherdTerm.exe): views, TerminalControl renderer/input, view models, notification UI
   ShepherdTerm.Core/     terminal engine and shared logic
     Terminal/    VtParser, TerminalBuffer, TerminalSession, ConPTY interop, CharWidth, selection, URLs, OSC
     IPC/         named-pipe server (CLI ↔ app) and DaemonClient (app ↔ daemon)
-    Services/    persistence, command logs, snippets, notifications, Teams
+    Services/    persistence, command logs, snippets, notifications
     Config/      settings, themes, Ghostty config reader
     Models/      SplitNode layout tree, workspace models
   ShepherdTerm.Daemon/   sterm-daemon.exe: owns ConPTY shells so sessions survive app restarts
@@ -649,7 +545,7 @@ git tag v1.2.3
 git push origin v1.2.3
 ```
 
-[`.github/workflows/release.yml`](.github/workflows/release.yml) then runs the tests, builds `ShepherdTerm-1.2.3-win-x64.zip` with [`scripts/build-release.ps1`](scripts/build-release.ps1) (app, CLI and daemon published **self-contained** win-x64 with `-p:Version=1.2.3`, plus README, LICENSE, the Teams flow package and `install-release.ps1`), writes `ShepherdTerm-1.2.3-win-x64.zip.sha256`, and creates the GitHub release with both files and notes listing the commits since the previous tag. A tag with a suffix (`v1.2.3-beta.1`) becomes a pre-release, which the in-app update check ignores. You can also start the workflow by hand (*Actions → Release → Run workflow*) with a version; it tags the selected commit.
+[`.github/workflows/release.yml`](.github/workflows/release.yml) then runs the tests, builds `ShepherdTerm-1.2.3-win-x64.zip` with [`scripts/build-release.ps1`](scripts/build-release.ps1) (app, CLI and daemon published **self-contained** win-x64 with `-p:Version=1.2.3`, plus README, LICENSE and `install-release.ps1`), writes `ShepherdTerm-1.2.3-win-x64.zip.sha256`, and creates the GitHub release with both files and notes listing the commits since the previous tag. A tag with a suffix (`v1.2.3-beta.1`) becomes a pre-release, which the in-app update check ignores. You can also start the workflow by hand (*Actions → Release → Run workflow*) with a version; it tags the selected commit.
 
 Build the same zip locally: `powershell -File scripts\build-release.ps1 -Version 1.2.3` (output in `dist\`).
 
@@ -669,13 +565,13 @@ Build the same zip locally: `powershell -File scripts\build-release.ps1 -Version
                                          │  TerminalControl renders a                       │  owns ConPTY + shells
                                          │  TerminalBuffer fed by VtParser                  │  (survive app restarts)
                                          │                                                  ▼
-                                         └──────── notifications ──▶ panel / toast / Teams   pwsh / powershell / cmd
+                                         └──────── notifications ──▶ panel / toast           pwsh / powershell / cmd
 ```
 
 - The **daemon** runs each shell inside a Windows pseudo console (ConPTY) and streams its raw VT output to the app.
 - The **app** parses that output (`VtParser` → `TerminalSession` → `TerminalBuffer`) and draws the cell grid in `TerminalControl`. Keystrokes go back to the daemon as input.
 - If the daemon isn't available, the app runs shells locally (no persistence).
-- The **CLI** sends commands to the app; the app turns notifications into panel entries, toasts and, if configured, Teams cards.
+- The **CLI** sends commands to the app; the app turns notifications into panel entries and toasts.
 
 ---
 

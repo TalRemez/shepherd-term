@@ -37,8 +37,8 @@ demo/
    Your own Shepherd Term keeps running and is never touched. The recorder:
    - copies `agents/`, `shell/` and `projects/` to `C:\Users\Public\sterm-demo` (no user name in any
      path the footage shows);
-   - creates a fresh data folder `%TEMP%\sterm-demo-home` (`--home`) with demo settings (Teams off,
-     Agent Chat closed, no update check, a font size that gives each top pane ≈ 92 columns at your
+   - creates a fresh data folder `%TEMP%\sterm-demo-home` (`--home`) with demo settings (Agent Chat
+     closed, no update check, a font size that gives each top pane ≈ 92 columns at your
      DPI: `--cols`, `--font-size`) and the two presets;
    - **checks** every generated file (settings, presets, scripts, commands) for your user name and
      profile path and stops if it finds them;
@@ -98,8 +98,6 @@ Chapters start on state, not on fixed delays.
 | 8 | Restart-proof: sessions resume | title card (text only: the restore banner can't be captured without restarting Shepherd Term) |
 | 9 | github.com/TalRemez/shepherd-term | outro card |
 
-The Teams card chapter (`card_teams`) is left out while Teams is experimental.
-
 Questions are answered by the recorder (`sterm send --pane <id> --text 1 --enter`) once they
 have waited `--answer-after` seconds, in every demo workspace, also while another workspace is
 shown (except during chapters 4–5). Live chapters get a lower-third caption, a light zoom/pan and
@@ -114,7 +112,7 @@ In a demo pane, `claude` starts it with the role of the current folder (`shop-ap
 & .\demo\agents\fake-agent.ps1 -Role api        # or frontend / docs
   -Speed 1.5                  # pacing multiplier (2 = twice as fast)
   -AutoContinueSeconds 8      # answer its own question when nobody types
-  -NoNotify                   # no `sterm notify` (no toast, nothing to Teams)
+  -NoNotify                   # no `sterm notify` (no toast)
   -ExitWhenDone               # exit after the summary instead of waiting at an idle "> " prompt
   -StermPath <sterm.exe>        # the CLI it reports its state with
 ```

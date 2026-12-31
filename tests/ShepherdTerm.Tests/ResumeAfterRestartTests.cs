@@ -929,7 +929,7 @@ public class ResumeSettingsTests
     [Fact]
     public void ExistingSettingsFile_MissingResumeKeys_GetsDefaults()
     {
-        var s = SettingsService.Deserialize("""{ "fontSize": 16, "teamsNotificationsEnabled": true }""", out var recovered);
+        var s = SettingsService.Deserialize("""{ "fontSize": 16, "fontFamily": "Consolas" }""", out var recovered);
         recovered.Should().BeFalse();
         s.FontSize.Should().Be(16);
         s.ResumePreTypeCommands.Should().BeTrue();

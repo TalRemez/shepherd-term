@@ -14,12 +14,8 @@ public enum AgentTimelineEventKind
     Notification,
     /// <summary>A question was raised from the pane (<c>sterm ask</c>, options/menu).</summary>
     Question,
-    /// <summary>A question card for the pane was sent to Teams.</summary>
-    TeamsQuestion,
-    /// <summary>The user answered (typed locally, or from Teams). Never the answer text.</summary>
+    /// <summary>The user answered (typed locally). Never the answer text.</summary>
     Answer,
-    /// <summary>A "still waiting" follow-up card went to Teams.</summary>
-    FollowUp,
     /// <summary>After a restart, the agent's resume command was prepared in the pane.</summary>
     ResumePrepared,
     /// <summary>An agent session started (hook) in the pane.</summary>
@@ -35,7 +31,6 @@ public static class AgentTimelineSource
     public const string Output = "output";
     public const string Bell = "bell";
     public const string Notification = "notification";
-    public const string Teams = "teams";
     /// <summary>The user typed into the pane in Shepherd Term.</summary>
     public const string Input = "input";
     /// <summary>The shell drew its prompt: the agent exited.</summary>
@@ -62,13 +57,11 @@ public sealed record AgentTimelineEvent
     public string? Agent { get; init; }
     /// <summary>First 8 characters of the agent session id.</summary>
     public string? Session { get; init; }
-    /// <summary>Length of an answer (never its text), when known.</summary>
-    public int? Length { get; init; }
 
     /// <summary>Non-color icon per event type (the timeline view and "copy as text").</summary>
     public string Icon => AgentTimelineText.IconFor(Kind, State);
 
-    /// <summary>"Needs you (bell)", "Answered from Teams", "Notification: Build done — tests passed".</summary>
+    /// <summary>"Needs you (bell)", "Answered (typed locally)", "Notification: Build done — tests passed".</summary>
     public string Summary => AgentTimelineText.Summarize(this);
 
     /// <summary>One line for "copy as text": local time, icon, summary.</summary>
@@ -137,9 +130,7 @@ public static partial class AgentTimelineText
         },
         AgentTimelineEventKind.Notification => "✉",
         AgentTimelineEventKind.Question => "?",
-        AgentTimelineEventKind.TeamsQuestion => "⇗",
         AgentTimelineEventKind.Answer => "✓",
-        AgentTimelineEventKind.FollowUp => "⟲",
         AgentTimelineEventKind.ResumePrepared => "↻",
         AgentTimelineEventKind.SessionStart => "▶",
         AgentTimelineEventKind.SessionEnd => "◼",
@@ -152,9 +143,7 @@ public static partial class AgentTimelineText
         AgentTimelineEventKind.StateChanged => "Status",
         AgentTimelineEventKind.Notification => "Notification",
         AgentTimelineEventKind.Question => "Question",
-        AgentTimelineEventKind.TeamsQuestion => "Sent to Teams",
         AgentTimelineEventKind.Answer => "Answer",
-        AgentTimelineEventKind.FollowUp => "Follow-up",
         AgentTimelineEventKind.ResumePrepared => "Resume",
         AgentTimelineEventKind.SessionStart => "Session start",
         AgentTimelineEventKind.SessionEnd => "Session end",
@@ -164,7 +153,6 @@ public static partial class AgentTimelineText
     public static string SourceLabel(string? source) => source switch
     {
         AgentTimelineSource.Input => "typed locally",
-        AgentTimelineSource.Teams => "from Teams",
         AgentTimelineSource.Prompt => "shell prompt",
         null or "" => "",
         _ => source,
@@ -178,10 +166,7 @@ public static partial class AgentTimelineText
                 + (string.IsNullOrEmpty(e.Source) ? "" : $" ({SourceLabel(e.Source)})"),
             AgentTimelineEventKind.Notification => Join("Notification", e.Title, e.Detail),
             AgentTimelineEventKind.Question => Join("Question", e.Title, e.Detail),
-            AgentTimelineEventKind.TeamsQuestion => "Question sent to Teams",
-            AgentTimelineEventKind.Answer => (e.Source == AgentTimelineSource.Teams ? "Answered from Teams" : "Answered (typed locally)")
-                + (e.Length is int n ? $", {n} chars" : ""),
-            AgentTimelineEventKind.FollowUp => Join("Follow-up sent", e.Title, null),
+            AgentTimelineEventKind.Answer => "Answered (typed locally)",
             AgentTimelineEventKind.ResumePrepared => "Resume prepared" + AgentSuffix(e),
             AgentTimelineEventKind.SessionStart => "Session started" + AgentSuffix(e),
             AgentTimelineEventKind.SessionEnd => "Session ended" + AgentSuffix(e),
@@ -222,17 +207,16 @@ public sealed record AgentPaneSummary(
     DateTimeOffset? StateSince,
     bool HadAgent,
     string? LastMessage,
-    DateTimeOffset? LastMessageAt,
-    bool TeamsQuestionPending);
+    DateTimeOffset? LastMessageAt);
 
 /// <summary>
 /// Per-pane agent activity timeline: a ring buffer (default 500 events per pane, in memory) of state
-/// changes with their cause, notifications and questions, answers (where from, never what), follow-ups,
-/// resume and agent sessions. Thread-safe and clock-injectable. Callers feed it from the same events
+/// changes with their cause, notifications and questions, answers (never what was typed), resume
+/// and agent sessions. Thread-safe and clock-injectable. Callers feed it from the same events
 /// the status colors use; it never touches the UI and does nothing per output chunk.
 /// <para>
 /// State-change sources are inferred: the edge signal noted (<see cref="NoteSignal"/>) within
-/// <see cref="SignalWindow"/> before the change wins (hook, notification, Teams, typed input);
+/// <see cref="SignalWindow"/> before the change wins (hook, notification, typed input);
 /// otherwise needs-you means a BEL, no agent means a shell prompt, anything else the pane's output.
 /// </para>
 /// </summary>
@@ -271,7 +255,6 @@ public sealed class AgentTimelineRecorder
         public DateTimeOffset SignalAt;
         public string? LastMessage;
         public DateTimeOffset? LastMessageAt;
-        public bool TeamsPending;
         public bool Answered;
         public string? SessionKey;
         public string? EndedKey;
@@ -336,8 +319,6 @@ public sealed class AgentTimelineRecorder
             };
         if (state == PaneActivity.NeedsInput && p.State != PaneActivity.NeedsInput)
             p.Answered = false;
-        if (state != PaneActivity.NeedsInput)
-            p.TeamsPending = false;
         p.State = state;
         p.StateSince = now;
         if (state != PaneActivity.None)
@@ -366,30 +347,6 @@ public sealed class AgentTimelineRecorder
         };
     });
 
-    /// <summary>A question card for the pane went to Teams: a Teams question is pending until answered.</summary>
-    public void OnTeamsQuestion(string paneId) => Do(paneId, (p, now) =>
-    {
-        p.Signal = AgentTimelineSource.Teams;
-        p.SignalAt = now;
-        p.TeamsPending = true;
-        p.HadAgent = true;
-        return new AgentTimelineEvent { At = now, PaneId = paneId, Kind = AgentTimelineEventKind.TeamsQuestion, Source = AgentTimelineSource.Teams };
-    });
-
-    /// <summary>An answer from Teams was typed into the pane. Takes the length only: answer text is never recorded.</summary>
-    public void OnTeamsAnswer(string paneId, int? length = null) => Do(paneId, (p, now) =>
-    {
-        p.Signal = AgentTimelineSource.Teams;
-        p.SignalAt = now;
-        p.TeamsPending = false;
-        p.Answered = true;
-        return new AgentTimelineEvent
-        {
-            At = now, PaneId = paneId, Kind = AgentTimelineEventKind.Answer, Source = AgentTimelineSource.Teams,
-            Length = length is >= 0 ? length : null,
-        };
-    });
-
     /// <summary>
     /// The user typed into the pane in Shepherd Term (per keystroke; cheap). The first input while the pane
     /// needs the user is recorded as an answer typed locally; what was typed is never seen here.
@@ -401,21 +358,7 @@ public sealed class AgentTimelineRecorder
         if (p.State != PaneActivity.NeedsInput || p.Answered)
             return null;
         p.Answered = true;
-        p.TeamsPending = false;
         return new AgentTimelineEvent { At = now, PaneId = paneId, Kind = AgentTimelineEventKind.Answer, Source = AgentTimelineSource.Input };
-    });
-
-    /// <summary>A "still waiting" follow-up card for the pane went to Teams.</summary>
-    public void OnFollowUp(string paneId, string? title) => Do(paneId, (p, now) =>
-    {
-        p.Signal = AgentTimelineSource.Teams;
-        p.SignalAt = now;
-        p.TeamsPending = true;
-        return new AgentTimelineEvent
-        {
-            At = now, PaneId = paneId, Kind = AgentTimelineEventKind.FollowUp, Source = AgentTimelineSource.Teams,
-            Title = AgentTimelineText.Clean(title, AgentTimelineText.MaxTitleLength),
-        };
     });
 
     /// <summary>After a restart the pane's agent resume command was prepared.</summary>
@@ -488,7 +431,7 @@ public sealed class AgentTimelineRecorder
         {
             if (!_panes.TryGetValue(paneId, out var p))
                 return null;
-            return new AgentPaneSummary(p.State, p.StateSince, p.HadAgent, p.LastMessage, p.LastMessageAt, p.TeamsPending);
+            return new AgentPaneSummary(p.State, p.StateSince, p.HadAgent, p.LastMessage, p.LastMessageAt);
         }
     }
 
