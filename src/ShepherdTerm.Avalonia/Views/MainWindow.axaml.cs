@@ -24,13 +24,22 @@ public partial class MainWindow : Window
 
     public MainViewModel ViewModel { get; }
 
-    public MainWindow() : this(new MainViewModel()) { }
+    public MainWindow() : this(CreateViewModel()) { }
+
+    private static MainViewModel CreateViewModel()
+    {
+        StartupLog.Mark("view model: start");
+        var vm = new MainViewModel();
+        StartupLog.Mark("view model: done (session restored)");
+        return vm;
+    }
 
     public MainWindow(MainViewModel viewModel)
     {
         ViewModel = viewModel;
         DataContext = viewModel;
         InitializeComponent();
+        StartupLog.Mark("window: XAML loaded");
         ApplySavedPlacement(viewModel.SavedWindow);
 
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
@@ -65,6 +74,7 @@ public partial class MainWindow : Window
         };
         Closing += OnClosing;
         InitializeFeatures();
+        StartupLog.Mark("window: constructed");
     }
 
     // Feature partials hook in here (each partial implements its part; empty by default).

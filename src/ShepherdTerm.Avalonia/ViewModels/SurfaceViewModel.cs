@@ -1,4 +1,5 @@
 using System.Text;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ShepherdTerm.Avalonia.Services;
@@ -26,8 +27,6 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
     // Accessed from the UI thread, the daemon listener thread and session-create tasks.
     private readonly HashSet<string> _daemonPanes = [];
     private volatile bool _disposed;
-    private static readonly object DaemonWaitLock = new();
-    private static bool _daemonWaitDone;
 
     private bool IsDaemonPane(string paneId) { lock (_daemonPanes) return _daemonPanes.Contains(paneId); }
     private bool AddDaemonPane(string paneId) { lock (_daemonPanes) return _daemonPanes.Add(paneId); }
@@ -309,59 +308,69 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
 
     // ── Sessions ────────────────────────────────────────────────
 
+    /// <summary>
+    /// Creates the pane's session right away (restored snapshot included, so the window paints at
+    /// once) and connects it when the daemon connect has finished: daemon-backed when the daemon is
+    /// there, a local shell otherwise. Unlike the WPF app, the UI thread never waits for the daemon
+    /// (that wait used to delay the first window by up to 5 s on a cold start).
+    /// </summary>
     private TerminalSession StartSession(string paneId, string? workingDirectory = null, PaneStateSnapshot? restoredState = null, string? shell = null)
     {
         var effectiveShell = shell ?? ConfiguredShell();
         _paneShells[paneId] = shell; // explicit override only (null = settings default)
 
-        // The first pane waits (bounded) for the daemon connect; later panes see the cached result.
-        lock (DaemonWaitLock)
-        {
-            if (!_daemonWaitDone)
-            {
-                try { AppServices.DaemonConnectTask.Wait(5000); } catch { }
-                _daemonWaitDone = true;
-            }
-        }
-        var daemonReady = AppServices.DaemonConnectTask.IsCompletedSuccessfully && AppServices.DaemonConnectTask.Result;
-        if (daemonReady)
-        {
-            try
-            {
-                return StartDaemonSession(paneId, workingDirectory, restoredState, effectiveShell);
-            }
-            catch (Exception ex)
-            {
-                AppServices.Log($"[StartSession:{paneId}] Daemon session failed: {ex.Message}");
-            }
-        }
-        return StartLocalSession(paneId, workingDirectory, restoredState, effectiveShell);
-    }
-
-    private TerminalSession StartDaemonSession(string paneId, string? workingDirectory, PaneStateSnapshot? restoredState, string? shell)
-    {
         // Saved snapshot dimensions avoid a spurious resize on reconnect.
-        var initCols = restoredState?.BufferSnapshot?.Cols ?? 120;
-        var initRows = restoredState?.BufferSnapshot?.Rows ?? 30;
-        var session = new TerminalSession(paneId, initCols, initRows);
+        var session = new TerminalSession(paneId, restoredState?.BufferSnapshot?.Cols ?? 120, restoredState?.BufferSnapshot?.Rows ?? 30);
         WireSessionEvents(session, paneId);
-
-        // The app-side snapshot first, before any daemon output or the daemon's own snapshot.
+        // The app-side snapshot first: before any shell or daemon output can arrive.
         if (restoredState?.BufferSnapshot != null)
             session.RestoreBufferSnapshot(restoredState.BufferSnapshot);
+        _sessions[paneId] = session;
 
+        var connect = AppServices.DaemonConnectTask;
+        if (connect.IsCompleted)
+            Connect();
+        else
+            connect.ContinueWith(_ => Dispatcher.UIThread.Post(Connect), TaskScheduler.Default);
+        return session;
+
+        void Connect()
+        {
+            if (_disposed || !_sessions.TryGetValue(paneId, out var current) || !ReferenceEquals(current, session))
+                return; // closed before the daemon answered
+            if (connect.IsCompletedSuccessfully && connect.Result)
+            {
+                try
+                {
+                    ConnectDaemonSession(session, paneId, workingDirectory, restoredState, effectiveShell);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    AppServices.Log($"[StartSession:{paneId}] Daemon session failed: {ex.Message}");
+                }
+            }
+            StartLocalShell(session, paneId, workingDirectory, restoredState, effectiveShell);
+        }
+    }
+
+    private void ConnectDaemonSession(TerminalSession session, string paneId, string? workingDirectory, PaneStateSnapshot? restoredState, string? shell)
+    {
         var daemon = AppServices.Daemon;
         session.DaemonWrite = data => daemon.WriteAsync(paneId, data);
         session.DaemonResize = (cols, rows) => daemon.ResizeAsync(paneId, cols, rows);
-        _sessions[paneId] = session;
         AddDaemonPane(paneId);
 
+        // The pane has its real size by now (the view resized the session while we waited).
+        int cols, rows;
+        using (session.LockForRead())
+            (cols, rows) = (session.Buffer.Cols, session.Buffer.Rows);
         var cwd = PaneResume.PreferredWorkingDirectory(paneId, workingDirectory ?? restoredState?.WorkingDirectory);
         _ = Task.Run(async () =>
         {
             try
             {
-                var result = await daemon.CreateSessionAsync(paneId, initCols, initRows, cwd, command: shell, environment: PaneEnvironment(paneId));
+                var result = await daemon.CreateSessionAsync(paneId, cols, rows, cwd, command: shell, environment: PaneEnvironment(paneId));
                 if (result == null)
                 {
                     FallBackToLocal();
@@ -396,7 +405,6 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
                 FallBackToLocal();
             }
         });
-        return session;
 
         void FallBackToLocal()
         {
@@ -408,18 +416,11 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         }
     }
 
-    private TerminalSession StartLocalSession(string paneId, string? workingDirectory, PaneStateSnapshot? restoredState, string? shell)
+    private void StartLocalShell(TerminalSession session, string paneId, string? workingDirectory, PaneStateSnapshot? restoredState, string? shell)
     {
-        var session = new TerminalSession(paneId);
-        WireSessionEvents(session, paneId);
-        _sessions[paneId] = session;
-        // Restore before starting the shell so the snapshot cannot overwrite its first output.
-        if (restoredState?.BufferSnapshot != null)
-            session.RestoreBufferSnapshot(restoredState.BufferSnapshot);
         var cwd = PaneResume.PreferredWorkingDirectory(paneId, workingDirectory ?? restoredState?.WorkingDirectory);
         session.Start(command: shell, workingDirectory: cwd, environment: PaneEnvironment(paneId));
         PaneResume.OnFreshShell(paneId, session, cwd);
-        return session;
     }
 
     /// <summary>STERM_PANE_ID / STERM_SURFACE_ID / STERM_WORKSPACE_ID (and CMUX_*) for this pane's shell.</summary>
