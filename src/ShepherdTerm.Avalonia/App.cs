@@ -5,6 +5,7 @@ using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
 using ShepherdTerm.Avalonia.Perf;
+using ShepherdTerm.Avalonia.Platform;
 using ShepherdTerm.Avalonia.Services;
 using ShepherdTerm.Avalonia.Views;
 using ShepherdTerm.Core.Config;
@@ -40,6 +41,12 @@ public sealed class App : Application
                 Sessions = new SessionFactory(Instance, useDaemon: perf.UseDaemon);
                 desktop.MainWindow = new PerfWindow(perf);
                 desktop.ShutdownRequested += (_, _) => Sessions.Dispose();
+                if (OperatingSystem.IsMacOS())
+                {
+                    var quit = new NativeMenuItem($"Quit {MacMenuModel.AppName}") { Gesture = new global::Avalonia.Input.KeyGesture(global::Avalonia.Input.Key.Q, global::Avalonia.Input.KeyModifiers.Meta) };
+                    quit.Click += (_, _) => desktop.TryShutdown();
+                    NativeMenu.SetMenu(this, new NativeMenu { Items = { quit } });
+                }
             }
             else
             {
@@ -55,19 +62,15 @@ public sealed class App : Application
     }
 
     /// <summary>
-    /// macOS application menu (otherwise Avalonia shows "About Avalonia"). Quit, Hide and Services are
-    /// added by Avalonia. No key gestures here: the window's shortcut table already handles Cmd+, and
-    /// a menu key equivalent would swallow the key before the window sees it.
+    /// macOS application menu (About, Settings… ⌘,, Hide/Hide Others/Show All, Quit Shepherd Term ⌘Q);
+    /// Avalonia's default items are off (<c>Program.BuildAvaloniaApp</c>) so Quit carries the app's
+    /// name and runs the same shutdown as closing the window. The other menus (Shell, Edit, View,
+    /// Window, Help) are the main window's (<c>MainWindow.MacMenu.cs</c>); the model and the rules
+    /// for key equivalents are in <see cref="MacMenuModel"/>.
     /// </summary>
     private void SetMacAppMenu(MainWindow window)
     {
-        Name = "Shepherd Term";
-        var about = new NativeMenuItem("About Shepherd Term");
-        about.Click += (_, _) => window.OpenAboutWindow();
-        var settings = new NativeMenuItem("Settings…");
-        settings.Click += (_, _) => _ = window.OpenSettingsAsync();
-        var palette = new NativeMenuItem("Command Palette…");
-        palette.Click += (_, _) => window.TogglePalette();
-        NativeMenu.SetMenu(this, new NativeMenu { Items = { about, new NativeMenuItemSeparator(), settings, palette } });
+        Name = MacMenuModel.AppName;
+        NativeMenu.SetMenu(this, MacMenuModel.ToNativeItems(MacMenuModel.AppMenu, window.RunMenuCommand, window.MenuGate));
     }
 }

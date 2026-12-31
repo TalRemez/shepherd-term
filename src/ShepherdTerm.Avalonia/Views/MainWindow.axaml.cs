@@ -220,9 +220,22 @@ public partial class MainWindow : Window
     /// </summary>
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
+        // macOS: the menu bar already ran this Cmd chord (its key equivalent).
+        if (MenuJustRan(e))
+        {
+            e.Handled = true;
+            return;
+        }
         var (primary, shift, alt) = Shortcuts.Split(e.KeyModifiers);
         if (TryFeatureShortcut(e.Key, primary, shift, alt))
         {
+            e.Handled = true;
+            return;
+        }
+        // macOS: Ctrl+Tab / Ctrl+Shift+Tab switch tabs too (as in Terminal.app); the primary key is Cmd there.
+        if (Shortcuts.IsMac && e.Key == Key.Tab && e.KeyModifiers.HasFlag(KeyModifiers.Control) && !alt)
+        {
+            if (shift) ViewModel.SelectedWorkspace?.PreviousSurface(); else ViewModel.SelectedWorkspace?.NextSurface();
             e.Handled = true;
             return;
         }

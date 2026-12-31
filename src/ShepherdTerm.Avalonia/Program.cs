@@ -32,6 +32,12 @@ internal static class Program
                 UseCompositionSwapChain = Environment.GetEnvironmentVariable("STERM_AVALONIA_SWAPCHAIN") != "0",
             });
         }
+        if (OperatingSystem.IsMacOS())
+        {
+            // The app menu is built in App.SetMacAppMenu (with "Quit Shepherd Term" and the app's
+            // own shutdown path) instead of Avalonia's default About/Hide/Quit items.
+            builder = builder.With(new MacOSPlatformOptions { DisableDefaultApplicationMenuItems = true });
+        }
         return builder;
     }
 

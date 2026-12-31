@@ -94,6 +94,25 @@ public static class PlatformIntegration
         catch { }
     }
 
+    /// <summary>macOS app menu: Hide Shepherd Term (<c>[NSApp hide:]</c>).</summary>
+    public static void HideApp() => MacAppCommand("hide:");
+
+    /// <summary>macOS app menu: Hide Others (<c>[NSApp hideOtherApplications:]</c>).</summary>
+    public static void HideOtherApps() => MacAppCommand("hideOtherApplications:");
+
+    /// <summary>macOS app menu: Show All (<c>[NSApp unhideAllApplications:]</c>).</summary>
+    public static void ShowAllApps() => MacAppCommand("unhideAllApplications:");
+
+    private static void MacAppCommand(string selector)
+    {
+        try
+        {
+            if (OperatingSystem.IsMacOS())
+                MacOS.AppAction(selector);
+        }
+        catch { }
+    }
+
     private static nint? Handle(Window window) =>
         window.TryGetPlatformHandle()?.Handle is { } h && h != 0 ? h : null;
 
@@ -132,6 +151,9 @@ public static class PlatformIntegration
         [DllImport(AppKit)] public static extern void NSBeep();
 
         private static nint App => Send(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
+
+        /// <summary>An NSApplication action method taking a sender (nil).</summary>
+        public static void AppAction(string selector) => Send(App, sel_registerName(selector), 0);
 
         public static void RequestUserAttention() =>
             SendLong(App, sel_registerName("requestUserAttention:"), 0 /* NSCriticalRequest */);

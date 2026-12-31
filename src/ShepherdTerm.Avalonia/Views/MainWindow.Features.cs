@@ -19,6 +19,7 @@ public partial class MainWindow
         InitDashboard();
         InitNotifications();
         InitSearch();
+        InitMacMenu();      // macOS menu bar (no-op elsewhere)
         AddPaletteSource(FeaturePaletteItems);
     }
 
