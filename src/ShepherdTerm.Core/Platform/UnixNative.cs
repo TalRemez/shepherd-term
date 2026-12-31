@@ -142,6 +142,10 @@ internal static unsafe partial class UnixNative
     [DllImport(Libc, SetLastError = true)]
     internal static extern int ttyname_r(int fd, byte* buffer, nuint length);
 
+    /// <summary>BSD/macOS only (not in glibc).</summary>
+    [DllImport(Libc, SetLastError = true)]
+    internal static extern int revoke(byte* path);
+
     [DllImport(Libc, SetLastError = true)]
     internal static extern nint signal(int signal, nint handler);
 

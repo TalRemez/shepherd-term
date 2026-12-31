@@ -29,6 +29,7 @@ public sealed class UnixPseudoTerminal : IPseudoTerminal
 {
     private readonly PtyMasterStream _master;
     private readonly int _pid;
+    private readonly string _slavePath;
     private readonly Thread _waitThread;
     private volatile bool _exited;
     private int _disposed;
@@ -43,9 +44,10 @@ public sealed class UnixPseudoTerminal : IPseudoTerminal
     /// <summary>How long a shell gets after SIGHUP on dispose before it is killed.</summary>
     internal static readonly TimeSpan KillGrace = TimeSpan.FromSeconds(2);
 
-    private UnixPseudoTerminal(PtyMasterStream master, int pid)
+    private UnixPseudoTerminal(PtyMasterStream master, int pid, string slavePath)
     {
         _master = master;
+        _slavePath = slavePath;
         _pid = pid;
         _waitThread = new Thread(WaitForExit)
         {
@@ -84,7 +86,7 @@ public sealed class UnixPseudoTerminal : IPseudoTerminal
             UnixNative.close(slave);
             slave = -1;
             DaemonClient.LogDaemon($"[Pty] Started pid {pid}: {command.Program} ({info.Columns}x{info.Rows}) on {slavePath}");
-            return new UnixPseudoTerminal(new PtyMasterStream(master), pid);
+            return new UnixPseudoTerminal(new PtyMasterStream(master), pid, slavePath);
         }
         catch
         {
@@ -154,7 +156,30 @@ public sealed class UnixPseudoTerminal : IPseudoTerminal
                 UnixNative.kill(pid, UnixConstants.SigKill);
             });
         }
+        if (OperatingSystem.IsMacOS())
+            Revoke(_slavePath);
         _master.Dispose();
+    }
+
+    /// <summary>
+    /// macOS: revoke(2) the slave, the BSD way to hang up a terminal: every descriptor still open on it
+    /// (background jobs that ignore SIGHUP) becomes invalid, so the master's blocking read returns even
+    /// when poll(2) can't be used on the device (<see cref="PtyMasterStream"/>).
+    /// </summary>
+    private static unsafe void Revoke(string slavePath)
+    {
+        var path = UnixNative.Utf8(slavePath);
+        try
+        {
+            UnixNative.revoke(path);
+        }
+        catch (EntryPointNotFoundException)
+        {
+        }
+        finally
+        {
+            Marshal.FreeHGlobal((nint)path);
+        }
     }
 }
 
@@ -168,6 +193,7 @@ public sealed class UnixPseudoTerminal : IPseudoTerminal
 internal sealed class PtyMasterStream : Stream
 {
     private readonly FdHandle _handle;
+    private volatile bool _pollUnsupported;
 
     private sealed class FdHandle : SafeHandle
     {
@@ -222,18 +248,25 @@ internal sealed class PtyMasterStream : Stream
             var fd = (int)_handle.DangerousGetHandle();
             while (!_handle.IsClosed)
             {
-                var pfd = new UnixNative.PollFd { Fd = fd, Events = UnixConstants.PollIn };
-                var ready = UnixNative.poll(&pfd, 1, 250);
-                if (ready == 0)
-                    continue; // timeout: check for dispose
-                if (ready < 0)
+                if (!_pollUnsupported)
                 {
-                    if (Marshal.GetLastPInvokeError() == UnixConstants.EIntr)
-                        continue;
-                    throw new IOException($"poll on the pty failed (errno {Marshal.GetLastPInvokeError()}).");
+                    var pfd = new UnixNative.PollFd { Fd = fd, Events = UnixConstants.PollIn };
+                    var ready = UnixNative.poll(&pfd, 1, 250);
+                    if (ready == 0)
+                        continue; // timeout: check for dispose
+                    if (ready < 0)
+                    {
+                        if (Marshal.GetLastPInvokeError() == UnixConstants.EIntr)
+                            continue;
+                        throw new IOException($"poll on the pty failed (errno {Marshal.GetLastPInvokeError()}).");
+                    }
+                    // The descriptor is ref-counted open, so POLLNVAL means poll(2) doesn't support the
+                    // device (older macOS): read blocking from now on; dispose revokes the slave instead.
+                    if ((pfd.REvents & UnixConstants.PollNval) != 0)
+                        _pollUnsupported = true;
+                    else if ((pfd.REvents & UnixConstants.PollIn) == 0)
+                        return 0; // POLLHUP / POLLERR without data: the terminal is gone
                 }
-                if ((pfd.REvents & UnixConstants.PollIn) == 0)
-                    return 0; // POLLHUP / POLLERR / POLLNVAL without data: the terminal is gone
 
                 nint n;
                 fixed (byte* p = buffer)
