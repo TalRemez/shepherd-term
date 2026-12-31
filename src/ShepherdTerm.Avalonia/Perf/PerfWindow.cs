@@ -6,10 +6,10 @@ using ShepherdTerm.Avalonia.Perf;
 using ShepherdTerm.Avalonia.Terminal;
 using ShepherdTerm.Core.Terminal;
 
-namespace ShepherdTerm.Avalonia;
+namespace ShepherdTerm.Avalonia.Perf;
 
-/// <summary>Spike window: one terminal pane backed by the daemon (or a local shell).</summary>
-public sealed class MainWindow : Window, Services.IPaneDirectory
+/// <summary>Perf harness window (--perf): one bare terminal pane, no app chrome.</summary>
+public sealed class PerfWindow : Window, Services.IPaneDirectory
 {
     private Services.AppPipe? _pipe;
     private readonly TerminalView _terminal = new();
@@ -20,7 +20,7 @@ public sealed class MainWindow : Window, Services.IPaneDirectory
 
     public TerminalView Terminal => _terminal;
 
-    public MainWindow(PerfOptions? perf)
+    public PerfWindow(PerfOptions? perf)
     {
         Services.StartupLog.Mark("MainWindow ctor");
         Title = "Shepherd Term (Avalonia preview)";

@@ -25,6 +25,7 @@ internal static class Program
             {
                 RenderingMode = RenderingModeFromEnvironment(),
                 CompositionMode = CompositionModeFromEnvironment(),
+                ShouldRenderOnUIThread = Environment.GetEnvironmentVariable("STERM_AVALONIA_UITHREAD_RENDER") == "1",
             });
         }
         return builder;

@@ -22,7 +22,7 @@ namespace ShepherdTerm.Avalonia.Terminal;
 /// <c>LockForRead</c> and turns it into a compact <see cref="TerminalFrame"/>; glyph rasterisation
 /// (once per glyph) and drawing (instanced quads) happen on the render thread.
 /// </summary>
-public sealed class TerminalView : Control
+public sealed partial class TerminalView : Control
 {
     private TerminalSession? _session;
     private readonly TerminalSelection _selection = new();
@@ -244,9 +244,10 @@ public sealed class TerminalView : Control
     }
 
     // Latency probe (perf harness): the first frame built after a timestamp, then when it's drawn.
-    private sealed class FrameProbe(long since, Action<long, long> done)
+    private sealed class FrameProbe(Func<long> since, Action<long, long> done)
     {
-        public readonly long Since = since;
+        /// <summary>Read at build time: 0 = not yet (the event hasn't happened), else a Stopwatch timestamp.</summary>
+        public readonly Func<long> Since = since;
         public readonly Action<long, long> Done = done;
         public long Sequence;
         public long BuiltTs;
@@ -258,7 +259,13 @@ public sealed class TerminalView : Control
     /// Calls <paramref name="done"/>(builtTimestamp, drawnTimestamp) for the first frame whose build
     /// starts at or after <paramref name="since"/> (a Stopwatch timestamp), once the render thread has drawn it.
     /// </summary>
-    public void ProbeFrameAfter(long since, Action<long, long> done) => Volatile.Write(ref _probe, new FrameProbe(since, done));
+    public void ProbeFrameAfter(long since, Action<long, long> done) => ProbeFrameAfter(() => since, done);
+
+    /// <summary>
+    /// Like <see cref="ProbeFrameAfter(long, Action{long, long})"/>, armed before the event: <paramref name="since"/>
+    /// returns 0 until it happened (e.g. set by an output handler), so no frame can be missed.
+    /// </summary>
+    public void ProbeFrameAfter(Func<long> since, Action<long, long> done) => Volatile.Write(ref _probe, new FrameProbe(since, done));
 
     // Render thread → UI thread: the in-flight frame (or a later one) has been drawn.
     private void OnFrameDrawn(long sequence, long drawnTs)
@@ -290,7 +297,7 @@ public sealed class TerminalView : Control
         long t0 = Stopwatch.GetTimestamp();
         var probe = Volatile.Read(ref _probe);
         var frame = BuildFrame();
-        if (probe is { Sequence: 0 } && t0 >= probe.Since)
+        if (probe is { Sequence: 0 } && probe.Since() is var since && since != 0 && t0 >= since)
         {
             probe.BuiltTs = Stopwatch.GetTimestamp();
             Volatile.Write(ref probe.Sequence, frame.Sequence);
@@ -402,28 +409,32 @@ public sealed class TerminalView : Control
 
         if (ctrl && key == Key.Back)
         {
+            _inputLine.Clear();
             Consume();
             WriteUserInput("\x17");
             return true;
         }
+        // Copy on Ctrl+C with a selection (Windows/Linux, like the WPF app); on macOS Ctrl+C is always the interrupt.
         if (ctrl && key == Key.C)
         {
-            if (_selection.HasSelection)
+            if (_selection.HasSelection && !OperatingSystem.IsMacOS())
                 _ = CopySelectionAsync();
             else
             {
+                _inputLine.Clear();
                 Consume();
                 WriteUserInput("\x03");
             }
             return true;
         }
-        if ((ctrl && key == Key.V) || (shift && key == Key.Insert))
+        if ((ctrl && key == Key.V && !OperatingSystem.IsMacOS()) || (shift && key == Key.Insert))
         {
             _ = PasteAsync();
             return true;
         }
         if (ctrl && VtInput.TryGetCtrlLetterSequence(key, out var ctrlSeq))
         {
+            _inputLine.Clear();
             Consume();
             WriteUserInput(ctrlSeq);
             return true;
@@ -438,6 +449,10 @@ public sealed class TerminalView : Control
         var seq = VtInput.KeyToVtSequence(key, modifiers, _session.Buffer.ApplicationCursorKeys);
         if (seq == null)
             return false;
+        if (key == Key.Back)
+            TrackInputText("\b");
+        else if (key == Key.Enter)
+            SubmitBufferedCommand();
         Consume();
         WriteUserInput(seq);
         _selection.ClearSelection();
@@ -478,7 +493,9 @@ public sealed class TerminalView : Control
         if (printable.Length == 0)
             return;
         EnsureLiveView();
-        WriteUserInput(printable.ToString());
+        var toSend = printable.ToString();
+        TrackInputText(toSend);
+        WriteUserInput(toSend);
         _selection.ClearSelection();
     }
 
@@ -521,6 +538,7 @@ public sealed class TerminalView : Control
         if (string.IsNullOrEmpty(text))
             return;
         EnsureLiveView();
+        TrackInputText(text);
         WriteUserInput(_session.Buffer.BracketedPasteMode ? "\x1b[200~" + text + "\x1b[201~" : text);
     }
 
@@ -551,9 +569,12 @@ public sealed class TerminalView : Control
         Focus();
         var point = e.GetCurrentPoint(this);
         var (row, col) = CellFromPoint(point.Position);
-        if (point.Properties.IsRightButtonPressed && MouseTracking)
+        if (point.Properties.IsRightButtonPressed)
         {
-            SendMouseReport(2, col, row, true);
+            if (MouseTracking)
+                SendMouseReport(2, col, row, true);
+            else
+                BuildContextMenu().Open(this);
             e.Handled = true;
             return;
         }

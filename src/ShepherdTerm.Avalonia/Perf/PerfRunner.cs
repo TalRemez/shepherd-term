@@ -47,7 +47,7 @@ public sealed class PerfOptions
 /// latency through the daemon, startup and memory. Results go to stdout-less sinks: the
 /// <c>--perf-out</c> file and %TEMP%\sterm-perf\results.txt.
 /// </summary>
-public sealed class PerfRunner(MainWindow window, PerfOptions options)
+public sealed class PerfRunner(PerfWindow window, PerfOptions options)
 {
     private readonly TerminalView _view = window.Terminal;
     private readonly List<string> _lines = [];
@@ -433,23 +433,21 @@ public sealed class PerfRunner(MainWindow window, PerfOptions options)
             await Task.Delay(60);
             Interlocked.Exchange(ref outputTs, 0);
             Interlocked.Exchange(ref parsedTs, 0);
+            // Armed before the key: the first frame built after the echo was parsed (the output
+            // handler sets parsedTs on the read thread), so no frame can be missed.
+            var done = new TaskCompletionSource<(long Built, long Drawn)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _view.ProbeFrameAfter(() => Interlocked.Read(ref parsedTs), (b, d) => done.TrySetResult((b, d)));
             long t0 = Stopwatch.GetTimestamp();
             _view.HandleTextInput("x");
-            var sw = Stopwatch.StartNew();
-            while (Interlocked.Read(ref parsedTs) == 0 && sw.ElapsedMilliseconds < 1000)
-                await Task.Delay(1);
-            long ots = Interlocked.Read(ref outputTs), pts = Interlocked.Read(ref parsedTs);
-            if (pts == 0)
+            await Task.WhenAny(done.Task, Task.Delay(1000));
+            long ots = Interlocked.Read(ref outputTs);
+            if (ots == 0)
             {
                 keyToOutput.Add(double.NaN);
                 keyToBuilt.Add(double.NaN);
                 keyToDrawn.Add(double.NaN);
                 continue;
             }
-            var done = new TaskCompletionSource<(long Built, long Drawn)>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _view.ProbeFrameAfter(pts, (b, d) => done.TrySetResult((b, d)));
-            _view.RequestRender();
-            await Task.WhenAny(done.Task, Task.Delay(1000));
             keyToOutput.Add(Stopwatch.GetElapsedTime(t0, ots).TotalMilliseconds);
             if (done.Task.IsCompleted)
             {

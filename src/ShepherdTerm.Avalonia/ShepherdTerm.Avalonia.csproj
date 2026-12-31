@@ -1,17 +1,31 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The cross-platform Shepherd Term app (Avalonia). Builds for Windows, macOS and Linux from one
+    TFM; the terminal is drawn by ShepherdTerm.Rendering (GPU glyph atlas). Executable name is
+    ShepherdTermX while the WPF app (ShepherdTerm.exe) is still the shipping Windows build.
+  -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>ShepherdTerm.Avalonia</RootNamespace>
     <AssemblyName>ShepherdTermX</AssemblyName>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <ApplicationIcon>..\..\assets\brand\sheep.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\ShepherdTerm.Core\ShepherdTerm.Core.csproj" />
     <ProjectReference Include="..\ShepherdTerm.Rendering\ShepherdTerm.Rendering.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <AvaloniaResource Include="Themes\**\*.axaml" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ShepherdTerm.Avalonia.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.2" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.3.2" />
   </ItemGroup>
 </Project>
