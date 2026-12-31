@@ -223,5 +223,8 @@ jobs:
         if: always() && runner.os == 'macOS'
         with:
           name: ShepherdTerm-${{ matrix.rid }}-app
-          path: dist/macos-${{ matrix.rid }}/*.zip
+          path: |
+            dist/macos-${{ matrix.rid }}/*.zip
+            dist/macos-${{ matrix.rid }}/*.dmg
+            dist/macos-${{ matrix.rid }}/*.sha256
           if-no-files-found: warn
