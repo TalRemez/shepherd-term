@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Avalonia.Controls;
+using Avalonia.Threading;
 
 namespace ShepherdTerm.Avalonia.Platform;
 
@@ -31,6 +32,11 @@ public static class PlatformIntegration
     /// </summary>
     public static void RequestAttention(Window window)
     {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => RequestAttention(window));
+            return;
+        }
         try
         {
             if (OperatingSystem.IsWindows() && Handle(window) is { } hwnd)
@@ -83,13 +89,51 @@ public static class PlatformIntegration
         catch { }
     }
 
-    /// <summary>Unread/needs-you count on the Dock icon (macOS); 0 clears it.</summary>
+    private static string? _badge;
+
+    /// <summary>
+    /// Unread/needs-you count on the Dock icon (macOS); 0 clears it. AppKit is main-thread only, so
+    /// a call from another thread is posted to the UI thread (Avalonia's UI thread is the main
+    /// thread on macOS); unchanged labels aren't sent again (this runs on every status change).
+    /// </summary>
     public static void SetBadge(int count)
+    {
+        if (!OperatingSystem.IsMacOS())
+            return;
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => SetBadge(count));
+            return;
+        }
+        var label = BadgeLabel(count);
+        if (label == _badge)
+            return;
+        try
+        {
+            MacOS.SetDockBadge(label);
+            _badge = label;
+        }
+        catch { }
+    }
+
+    /// <summary>The Dock badge text: null (no badge) for 0, the count, "99+" above 99 (the badge stays a small circle).</summary>
+    public static string? BadgeLabel(int count) => count <= 0 ? null : count > 99 ? "99+" : count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>macOS app menu: Hide Shepherd Term (<c>[NSApp hide:]</c>).</summary>
+    public static void HideApp() => MacAppCommand("hide:");
+
+    /// <summary>macOS app menu: Hide Others (<c>[NSApp hideOtherApplications:]</c>).</summary>
+    public static void HideOtherApps() => MacAppCommand("hideOtherApplications:");
+
+    /// <summary>macOS app menu: Show All (<c>[NSApp unhideAllApplications:]</c>).</summary>
+    public static void ShowAllApps() => MacAppCommand("unhideAllApplications:");
+
+    private static void MacAppCommand(string selector)
     {
         try
         {
             if (OperatingSystem.IsMacOS())
-                MacOS.SetDockBadge(count > 0 ? count.ToString() : null);
+                MacOS.AppAction(selector);
         }
         catch { }
     }
@@ -125,6 +169,8 @@ public static class PlatformIntegration
 
         [DllImport(ObjC)] private static extern nint objc_getClass(string name);
         [DllImport(ObjC)] private static extern nint sel_registerName(string name);
+        [DllImport(ObjC)] private static extern nint objc_autoreleasePoolPush();
+        [DllImport(ObjC)] private static extern void objc_autoreleasePoolPop(nint pool);
         [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern nint Send(nint receiver, nint selector);
         [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern nint Send(nint receiver, nint selector, nint arg);
         [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern nint SendLong(nint receiver, nint selector, long arg);
@@ -133,22 +179,30 @@ public static class PlatformIntegration
 
         private static nint App => Send(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
 
+        /// <summary>An NSApplication action method taking a sender (nil).</summary>
+        public static void AppAction(string selector) => Send(App, sel_registerName(selector), 0);
+
         public static void RequestUserAttention() =>
             SendLong(App, sel_registerName("requestUserAttention:"), 0 /* NSCriticalRequest */);
 
         public static void SetDockBadge(string? label)
         {
-            var tile = Send(App, sel_registerName("dockTile"));
+            // Our own pool: the autoreleased NSString is released here, not whenever (or if) the
+            // run loop drains one; nil clears the badge.
+            var pool = objc_autoreleasePoolPush();
             nint utf8 = label == null ? 0 : Marshal.StringToCoTaskMemUTF8(label);
             try
             {
-                // NSString copies the bytes; an autoreleased string is fine on the main thread.
+                var tile = Send(App, sel_registerName("dockTile"));
+                if (tile == 0)
+                    return;
                 var str = utf8 == 0 ? 0 : Send(objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), utf8);
                 Send(tile, sel_registerName("setBadgeLabel:"), str);
             }
             finally
             {
                 if (utf8 != 0) Marshal.FreeCoTaskMem(utf8);
+                objc_autoreleasePoolPop(pool);
             }
         }
 

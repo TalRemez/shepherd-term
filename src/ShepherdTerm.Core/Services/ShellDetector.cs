@@ -67,18 +67,16 @@ public static class ShellDetector
     }
 
     /// <summary>
-    /// The default shell on macOS/Linux: <c>$SHELL</c> when it exists, else <c>/bin/zsh</c> on macOS,
-    /// <c>/bin/bash</c> then <c>/bin/sh</c> on Linux. zsh and bash start as login shells (<c>-l</c>), as
-    /// Terminal.app and most Linux terminals do, so the user's profile (PATH, nvm, …) is loaded.
+    /// The default shell on macOS/Linux: <c>$SHELL</c> when it exists; on macOS, with
+    /// <paramref name="run"/>, the directory service's UserShell (<c>dscl</c>: a GUI app started from
+    /// Finder may have no <c>$SHELL</c>); else <c>/bin/zsh</c> on macOS, <c>/bin/bash</c> then
+    /// <c>/bin/sh</c> on Linux (<see cref="LoginEnvironment.ResolveLoginShell"/>). zsh and bash start as
+    /// login shells (<c>-l</c>), as Terminal.app and most Linux terminals do, so the user's profile
+    /// (PATH, nvm, …) is loaded.
     /// </summary>
-    public static UnixCommand DefaultUnixShell(OsKind os, Func<string, string?> environment, Func<string, bool> fileExists)
+    public static UnixCommand DefaultUnixShell(OsKind os, Func<string, string?> environment, Func<string, bool> fileExists, CommandRunner? run = null)
     {
-        var shell = environment("SHELL")?.Trim();
-        if (string.IsNullOrEmpty(shell) || !shell.StartsWith('/') || !fileExists(shell))
-        {
-            string[] fallbacks = os == OsKind.MacOS ? ["/bin/zsh", "/bin/bash", "/bin/sh"] : ["/bin/bash", "/bin/sh"];
-            shell = fallbacks.FirstOrDefault(fileExists) ?? "/bin/sh";
-        }
+        var shell = LoginEnvironment.ResolveLoginShell(os, environment, fileExists, run);
         return new UnixCommand(shell, IsLoginCapableShell(shell) ? ["-l"] : []);
     }
 

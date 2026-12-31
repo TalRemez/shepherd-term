@@ -153,6 +153,22 @@ public sealed partial class TerminalView
     partial void ExtendContextMenuBlocks(List<object> items);
     partial void ExtendContextMenuQuickKeys(List<object> items);
 
+    // Edit menu (macOS menu bar): the same actions as the context menu.
+    internal void CopyFromMenu() => _ = CopySelectionAsync();
+    internal void PasteFromMenu() => _ = PasteAsync();
+
+    internal void SelectAllFromMenu()
+    {
+        if (_session != null)
+            _selection.SelectAll(_session.Buffer.Rows, _session.Buffer.Cols);
+    }
+
+    internal void ClearFromMenu()
+    {
+        ClearRequested?.Invoke();
+        ClearTerminalView();
+    }
+
     private void ClearTerminalView()
     {
         if (_session == null) return;
@@ -180,6 +196,7 @@ public sealed partial class TerminalView
         _builder.Highlighting = HighlightRuleSet.FromSettings(settings);
         _cursorStyle = settings.CursorStyle;
         _cursorBlink = settings.CursorBlink;
+        OptionAsMeta = settings.OptionAsMeta;
         RefreshBlockOptions();
         UpdateMetrics();
         RequestRender();

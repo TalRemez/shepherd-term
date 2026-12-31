@@ -70,6 +70,12 @@ public sealed partial class TerminalView : Control
     public double CellHeight => _metrics.CellHeight;
     public bool IsPaneFocused => IsFocused;
 
+    /// <summary>macOS key conventions (Cmd = app shortcuts, every Ctrl chord to the shell, Option rules). Tests turn it on elsewhere.</summary>
+    internal bool MacKeys { get; set; } = OperatingSystem.IsMacOS();
+
+    /// <summary>macOS: Option+key sends ESC + the key's character (setting <c>OptionAsMeta</c>); off: Option types characters.</summary>
+    public bool OptionAsMeta { get; set; }
+
     /// <summary>Keyboard or paste input was written to the session.</summary>
     public event Action? UserInputWritten;
 
@@ -84,6 +90,9 @@ public sealed partial class TerminalView : Control
         ClipboardWriter = WriteClipboardAsync;
         _cursorStyle = settings.CursorStyle;
         _cursorBlink = settings.CursorBlink;
+        OptionAsMeta = settings.OptionAsMeta;
+        _ime = new TerminalInputMethodClient(this);
+        TextInputMethodClientRequested += OnTextInputMethodClientRequested;
         _metrics = CellMetrics.For(new FontMetricsKey(_theme.FontFamily, _theme.FontSize, 1.0));
 
         _onFrameDrawnUi = OnFrameDrawnUi;
@@ -174,6 +183,9 @@ public sealed partial class TerminalView : Control
             ElementComposition.SetElementChildVisual(this, _visual);
             _visual.Size = new Vector(Bounds.Width, Bounds.Height);
         }
+        _topLevel = TopLevel.GetTopLevel(this);
+        if (_topLevel != null)
+            _topLevel.ScalingChanged += OnScalingChanged;
         UpdateMetrics();
         _cursorTimer.Start();
         RequestRender();
@@ -182,6 +194,9 @@ public sealed partial class TerminalView : Control
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        if (_topLevel != null)
+            _topLevel.ScalingChanged -= OnScalingChanged;
+        _topLevel = null;
         _cursorTimer.Stop();
         _visual?.SendHandlerMessage(new TerminalVisualHandler.DisposeMessage());
         ElementComposition.SetElementChildVisual(this, null);
@@ -197,7 +212,23 @@ public sealed partial class TerminalView : Control
         RequestRender();
     }
 
-    private double RenderScale => TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+    private TopLevel? _topLevel;
+
+    /// <summary>Device pixels per DIP for tests (null = the window's <c>RenderScaling</c>).</summary>
+    internal double? RenderScaleOverride { get; set; }
+
+    private double RenderScale => RenderScaleOverride ?? TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+
+    /// <summary>
+    /// The window moved to a display with another scale (Retina ⇄ 1x): glyphs are rasterised at
+    /// the new device scale (new metrics key = new atlas), cells snap to the new pixel grid, and
+    /// the grid (and the pty size) follows the cell size in DIPs, which can change by rounding.
+    /// </summary>
+    internal void OnScalingChanged(object? sender = null, EventArgs? e = null)
+    {
+        UpdateMetrics();
+        RequestRender();
+    }
 
     private void UpdateMetrics()
     {
@@ -381,8 +412,10 @@ public sealed partial class TerminalView : Control
             LinkCaption = _linkCaption,
             LinkCaptionAt = _hoveredUrl is { } u ? (u.Row, u.StartCol) : _hoveredPath is { } p ? (p.Row, p.Match.StartCol) : null,
             Toast = _toastText,
+            Preedit = _ime.Preedit,
         };
         _builder.Build(frame, _viewport, _cols, _rows, state);
+        UpdateImeCursor();
         frame.Font = _metrics.Key;
         frame.Width = Bounds.Width;
         frame.Height = Bounds.Height;
@@ -429,24 +462,32 @@ public sealed partial class TerminalView : Control
     protected override void OnKeyDown(KeyEventArgs e)
     {
         _suppressTextInput = false;
+        _ime.OnKeyDown();
         if (_session == null || e.Key is Key.ImeProcessed or Key.None)
             return;
-        if (HandleKey(e.Key, e.KeyModifiers))
+        if (HandleKey(e.Key, e.KeyModifiers, e.AlternateKeyText, e.PhysicalKey))
             e.Handled = true;
     }
 
-    /// <summary>Key → input; true when consumed (then its TextInput echo is ignored).</summary>
-    public bool HandleKey(Key key, KeyModifiers modifiers)
+    /// <summary>
+    /// Key → input; true when consumed (then its TextInput echo is ignored). <paramref name="alternateKeyText"/>
+    /// and <paramref name="physicalKey"/> (from the key event) give Option-as-Meta the key's own character.
+    /// </summary>
+    public bool HandleKey(Key key, KeyModifiers modifiers, string? alternateKeyText = null, PhysicalKey physicalKey = PhysicalKey.None)
     {
         if (_session == null) return false;
+        // An input method is composing (dead key, CJK): Enter, Backspace, arrows… are its keys.
+        if (_ime.IsComposing) return false;
         bool ctrl = modifiers.HasFlag(KeyModifiers.Control);
         bool shift = modifiers.HasFlag(KeyModifiers.Shift);
         bool alt = modifiers.HasFlag(KeyModifiers.Alt);
         bool meta = modifiers.HasFlag(KeyModifiers.Meta);
+        bool mac = MacKeys;
 
         // App shortcuts bubble to the window: Ctrl+Alt (also AltGr text), Ctrl+Shift, Ctrl+Tab,
-        // Alt+F4, and Cmd on macOS. Terminal Ctrl keys still go to the shell.
-        if (meta && OperatingSystem.IsMacOS())
+        // Alt+F4, and Cmd on macOS. Terminal Ctrl keys still go to the shell; on macOS no Ctrl
+        // chord is an app shortcut, so Ctrl+Shift and Ctrl+Option chords reach the shell too.
+        if (meta && mac)
         {
             // Cmd+Shift+Up/Down: previous/next command block (falls through without blocks).
             if (shift && key is (Key.Up or Key.Down) && NavigateBlocks(key == Key.Up ? -1 : 1)) return true;
@@ -454,12 +495,29 @@ public sealed partial class TerminalView : Control
             if (key == Key.V) { _ = PasteAsync(); return true; }
             return false;
         }
-        if (ctrl && alt) return false;
-        // Ctrl+Shift+Up/Down: previous/next command block (Windows/Linux; Cmd on macOS above).
-        if (ctrl && shift && !OperatingSystem.IsMacOS() && key is (Key.Up or Key.Down) && NavigateBlocks(key == Key.Up ? -1 : 1)) return true;
-        if (ctrl && shift) return false;
-        if (ctrl && key == Key.Tab) return false;
-        if (alt && key == Key.F4) return false;
+        if (mac)
+        {
+            if (ctrl && key == Key.Tab) return false;
+            // Ctrl+Option+letter with Option-as-Meta: ESC + the control character (xterm).
+            if (ctrl && alt && OptionAsMeta && VtInput.TryGetCtrlLetterSequence(key, out var metaCtrl))
+            {
+                _inputLine.Clear();
+                Consume();
+                _ime.OnMetaKeyConsumed();
+                WriteUserInput("\x1b" + metaCtrl);
+                return true;
+            }
+            if (ctrl && alt) return false;
+        }
+        else
+        {
+            if (ctrl && alt) return false;
+            // Ctrl+Shift+Up/Down: previous/next command block (Windows/Linux; Cmd on macOS above).
+            if (ctrl && shift && key is (Key.Up or Key.Down) && NavigateBlocks(key == Key.Up ? -1 : 1)) return true;
+            if (ctrl && shift) return false;
+            if (ctrl && key == Key.Tab) return false;
+            if (alt && key == Key.F4) return false;
+        }
 
         if (ctrl && key == Key.Back)
         {
@@ -471,7 +529,7 @@ public sealed partial class TerminalView : Control
         // Copy on Ctrl+C with a selection (Windows/Linux, like the WPF app); on macOS Ctrl+C is always the interrupt.
         if (ctrl && key == Key.C)
         {
-            if (_selection.HasSelection && !OperatingSystem.IsMacOS())
+            if (_selection.HasSelection && !mac)
                 _ = CopySelectionAsync();
             else
             {
@@ -481,7 +539,7 @@ public sealed partial class TerminalView : Control
             }
             return true;
         }
-        if ((ctrl && key == Key.V && !OperatingSystem.IsMacOS()) || (shift && key == Key.Insert))
+        if ((ctrl && key == Key.V && !mac) || (shift && key == Key.Insert))
         {
             _ = PasteAsync();
             return true;
@@ -493,11 +551,35 @@ public sealed partial class TerminalView : Control
             WriteUserInput(ctrlSeq);
             return true;
         }
-        if (alt && !ctrl && VtInput.TryGetAltSequence(key, shift, out var altSeq))
+        if (mac && ctrl && VtInput.TryGetCtrlSymbolSequence(key, shift, out var ctrlSymbol))
         {
+            _inputLine.Clear();
             Consume();
-            WriteUserInput(altSeq);
+            WriteUserInput(ctrlSymbol);
             return true;
+        }
+        if (alt && !ctrl)
+        {
+            if (!mac)
+            {
+                if (VtInput.TryGetAltSequence(key, shift, out var altSeq))
+                {
+                    Consume();
+                    WriteUserInput(altSeq);
+                    return true;
+                }
+            }
+            else if (OptionAsMeta && VtInput.TryGetOptionMetaSequence(key, modifiers, alternateKeyText, physicalKey, out var metaSeq))
+            {
+                // The character Option composes (Option+F = "ƒ") comes as TextInput next: Consume() drops it.
+                Consume();
+                _ime.OnMetaKeyConsumed();
+                WriteUserInput(metaSeq);
+                _selection.ClearSelection();
+                return true;
+            }
+            // macOS with Option-as-Meta off: text keys aren't encoded here (KeyToVtSequence is null
+            // for them), so what Option types, or a dead key's composition, comes as TextInput.
         }
 
         var seq = VtInput.KeyToVtSequence(key, modifiers, _session.Buffer.ApplicationCursorKeys);
@@ -528,6 +610,7 @@ public sealed partial class TerminalView : Control
             e.Handled = true;
             return;
         }
+        _ime.OnCommitted();
         if (e.Text is { Length: > 0 } text)
         {
             HandleTextInput(text);

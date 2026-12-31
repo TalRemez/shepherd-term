@@ -1,5 +1,6 @@
 using ShepherdTerm.Core.Config;
 using ShepherdTerm.Core.IPC;
+using ShepherdTerm.Core.Platform;
 using ShepherdTerm.Core.Services;
 using ShepherdTerm.Core.Services.Agent;
 
@@ -25,12 +26,30 @@ public static class AppServices
     /// <summary>Set at the start of shutdown, before the daemon client is torn down.</summary>
     public static bool IsShuttingDown { get; set; }
 
+    /// <summary>macOS: the login shell's PATH/SHELL for a Finder-launched app (<see cref="LoginEnvironment"/>); done before the daemon starts.</summary>
+    private static Task LoginEnvironmentTask { get; set; } = Task.CompletedTask;
+
+    /// <summary>Starts reading the login environment (macOS; off the UI thread, never fails startup).</summary>
+    public static void StartLoginEnvironment()
+    {
+        if (!OperatingSystem.IsMacOS())
+            return;
+        LoginEnvironmentTask = Task.Run(() =>
+        {
+            var result = LoginEnvironment.Apply(OsKind.MacOS, Environment.GetEnvironmentVariable,
+                Environment.SetEnvironmentVariable, File.Exists, LoginEnvironment.RunProcess);
+            Services.StartupLog.Mark($"login environment (shell set={result.ShellSet}, PATH +{result.PathEntriesAdded}{(result.Problem != null ? ", " + result.Problem : "")})");
+        });
+    }
+
     public static void StartDaemonConnect(bool enabled = true)
     {
         if (!enabled)
             return;
         DaemonConnectTask = Task.Run(() =>
         {
+            // The daemon (and local shells) inherit PATH/SHELL: wait for the login environment, bounded.
+            LoginEnvironmentTask.Wait(LoginEnvironment.ProbeTimeout + LoginEnvironment.DirectoryTimeout + TimeSpan.FromSeconds(1));
             Log("[App] Connecting to daemon...");
             var connected = Daemon.ConnectOrStartDaemon(300);
             Services.StartupLog.Mark($"daemon connect done (connected={connected})");

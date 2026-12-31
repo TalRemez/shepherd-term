@@ -12,6 +12,9 @@ internal static class Program
         // First, before anything creates files in the data folder (same rule as the WPF app).
         ShepherdPaths.EnsureMigrated();
         Services.StartupLog.Mark("data folder ready");
+        // macOS from Finder/the Dock: launchd's minimal PATH, maybe no $SHELL. Read the login
+        // shell's in the background; the daemon connect waits for it (shells inherit it).
+        AppServices.StartLoginEnvironment();
         App.Args = args;
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
@@ -31,6 +34,12 @@ internal static class Program
                 // keystroke → echo on screen, at parity with the WPF app). STERM_AVALONIA_SWAPCHAIN=0 turns it off.
                 UseCompositionSwapChain = Environment.GetEnvironmentVariable("STERM_AVALONIA_SWAPCHAIN") != "0",
             });
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            // The app menu is built in App.SetMacAppMenu (with "Quit Shepherd Term" and the app's
+            // own shutdown path) instead of Avalonia's default About/Hide/Quit items.
+            builder = builder.With(new MacOSPlatformOptions { DisableDefaultApplicationMenuItems = true });
         }
         return builder;
     }

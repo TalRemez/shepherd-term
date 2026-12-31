@@ -36,7 +36,10 @@ public static class DesktopNotifications
             service.NotificationAdded += OnNotificationAdded;
         }
         if (Interlocked.Exchange(ref _activationHooked, 1) == 0)
+        {
             OsNotifications.Activated += id => Dispatcher.UIThread.Post(() => Activate(id));
+            OsNotifications.Prepare(); // macOS: native notifications ask for permission once, now
+        }
     }
 
     private static int _activationHooked;

@@ -30,7 +30,7 @@ public sealed class SettingsWindowTests : IDisposable
         try { Directory.Delete(_dir, recursive: true); } catch (IOException) { }
     }
 
-    private SettingsWindowOptions Options(bool withSterm = true) => new()
+    private SettingsWindowOptions Options(bool withSterm = true, bool? macKeyboard = null) => new()
     {
         ClaudeSettingsPath = Path.Combine(_dir, "claude", "settings.json"),
         CodexConfigPath = Path.Combine(_dir, "codex", "config.toml"),
@@ -38,6 +38,7 @@ public sealed class SettingsWindowTests : IDisposable
         Fonts = () => ["Cascadia Mono", "Consolas"],
         Presets = new LayoutPresetStore(Path.Combine(_dir, "layouts")),
         UpdatesSupported = true,
+        MacKeyboard = macKeyboard,
     };
 
     [AvaloniaFact]
@@ -271,5 +272,31 @@ public sealed class SettingsWindowTests : IDisposable
             window.ShowSection(section);
             window.CurrentSection.Should().Be(section);
         }
+    }
+
+    [AvaloniaFact]
+    public void OptionAsMeta_DefaultsOn_AndTheMacCardSavesIt()
+    {
+        SettingsService.Current.OptionAsMeta.Should().BeTrue("features default to on");
+        var window = new SettingsWindow("Keyboard", Options(macKeyboard: true));
+        window.OptionAsMetaCheck.IsChecked.Should().BeTrue();
+        window.OptionAsMetaCheck.FindLogicalAncestorOfType<SettingsWindow>().Should().BeSameAs(window, "the card is in the window");
+
+        window.OptionAsMetaCheck.IsChecked = false;
+        window.Save().Should().BeNull();
+        SettingsService.Current.OptionAsMeta.Should().BeFalse();
+
+        window.ResetToDefaults();
+        window.OptionAsMetaCheck.IsChecked.Should().BeTrue();
+    }
+
+    [AvaloniaFact]
+    public void OptionAsMeta_CardIsHiddenOffMac_AndSavingKeepsTheValue()
+    {
+        SettingsService.Current.OptionAsMeta = false;
+        var window = new SettingsWindow("Keyboard", Options(macKeyboard: false));
+        window.OptionAsMetaCheck.FindLogicalAncestorOfType<SettingsWindow>().Should().BeNull();
+        window.Save().Should().BeNull();
+        SettingsService.Current.OptionAsMeta.Should().BeFalse();
     }
 }

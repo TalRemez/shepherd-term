@@ -14,13 +14,16 @@ public sealed record OsNotification(string Title, string Body, string? Attributi
 /// <list type="bullet">
 /// <item>Windows: a toast (Microsoft.Toolkit.Uwp.Notifications, as in the WPF app). Only in the
 /// <c>net10.0-windows</c> build; the plain <c>net10.0</c> build on Windows shows nothing.</item>
-/// <item>macOS: <c>/usr/bin/osascript</c> "display notification". Title and body are passed as
-/// separate arguments read through <c>on run argv</c>, never put into the script text.</item>
+/// <item>macOS: UNUserNotificationCenter (<see cref="MacUserNotifications"/>) when the app runs from
+/// its bundle (needs a bundle id) and the user allowed it; else <c>/usr/bin/osascript</c> "display
+/// notification", with title and body as separate arguments read through <c>on run argv</c>, never
+/// put into the script text.</item>
 /// <item>Linux: <c>notify-send</c> (libnotify) when it's on PATH, else nothing.</item>
 /// </list>
-/// Clicking a Windows toast, or a Linux notification whose server supports actions, raises
-/// <see cref="Activated"/> (any thread) with the notification id. Clicking a macOS notification
-/// opens Script Editor's owner app (osascript), so there it's informational only. Never throws.
+/// Clicking a Windows toast, a native macOS notification, or a Linux notification whose server
+/// supports actions, raises <see cref="Activated"/> (any thread) with the notification id. Clicking
+/// an osascript notification opens Script Editor's owner app, so that one is informational only.
+/// Never throws.
 /// </summary>
 public static class OsNotifications
 {
@@ -40,6 +43,27 @@ public static class OsNotifications
 
     /// <summary>A notification was clicked: its <see cref="OsNotification.NotificationId"/> (any thread).</summary>
     public static event Action<string>? Activated;
+
+    private static int _prepared;
+
+    /// <summary>
+    /// Call once at startup: on macOS this sets up native notifications (delegate, the one-time
+    /// permission request) so the first notification doesn't race the permission prompt.
+    /// </summary>
+    public static void Prepare()
+    {
+        if (!OperatingSystem.IsMacOS() || Interlocked.Exchange(ref _prepared, 1) == 1)
+            return;
+        try
+        {
+            MacUserNotifications.Activated += id => Activated?.Invoke(id);
+            MacUserNotifications.Prepare();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[OsNotifications] prepare failed: {ex.GetType().Name}");
+        }
+    }
 
     /// <summary>Whether this build/OS can show desktop notifications at all.</summary>
     public static bool IsSupported
@@ -75,7 +99,7 @@ public static class OsNotifications
             }
 #endif
             if (OperatingSystem.IsMacOS())
-                ShowMac(title, body, attribution);
+                ShowMac(title, body, attribution, notification.NotificationId);
             else if (OperatingSystem.IsLinux())
                 ShowLinux(title, body, attribution, notification.NotificationId);
         }
@@ -143,8 +167,14 @@ public static class OsNotifications
 
     private static string NotAnOption(string text) => text.StartsWith('-') ? " " + text : text;
 
-    private static void ShowMac(string title, string body, string? attribution)
+    private static void ShowMac(string title, string body, string? attribution, string notificationId)
     {
+        Prepare();
+        if (MacUserNotifications.TryShow(title, body, attribution ?? "", notificationId))
+            return;
+        // The user turned Shepherd Term's notifications off: don't route around it through osascript.
+        if (MacUserNotifications.Current == MacNotifier.None)
+            return;
         if (!File.Exists(OsaScript))
             return;
         using var process = Process.Start(MacStartInfo(title, body.Length > 0 ? body : " ", attribution ?? ""));

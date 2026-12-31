@@ -28,6 +28,8 @@ public sealed class SettingsWindowOptions
     public bool? UpdatesSupported { get; init; }
     /// <summary>This computer's release RID (default <see cref="Core.Services.Updates.UpdatePlatform.CurrentRid"/>; null result = no package, the card only says so).</summary>
     public Func<string?>? UpdateRid { get; init; }
+    /// <summary>Whether the macOS Option-key card is shown (default: macOS only).</summary>
+    public bool? MacKeyboard { get; init; }
 }
 
 /// <summary>
@@ -427,6 +429,8 @@ public sealed partial class SettingsWindow : Window
     private void BuildKeyboardSection()
     {
         var s = Section("Keyboard");
+        if (ShowsMacKeyboardCard)
+            s.Children.Add(BuildMacKeyboardCard());
         s.Children.Add(SettingsKit.Hint("Read-only list. Terminal keys that aren't listed go to the shell" + (Shortcuts.IsMac ? " (on macOS app shortcuts use ⌘, so every Ctrl key reaches the shell)." : ".")));
         s.Children.Add(ShortcutsWindow.BuildTable());
     }
@@ -486,6 +490,7 @@ public sealed partial class SettingsWindow : Window
         LoadAgentStatusSettings(s);
         LoadIntegrationSettings();
         LoadHighlightSettings(s);
+        LoadMacKeyboardSettings(s);
 
         UseCustomColorsCheck.IsChecked = s.UseCustomTerminalColors;
         var preset = TerminalThemes.Get(s.ThemeName);
@@ -565,6 +570,7 @@ public sealed partial class SettingsWindow : Window
 
         SaveAgentStatusSettings(s);
         SaveHighlightSettings(s);
+        SaveMacKeyboardSettings(s);
 
         SettingsService.Save();
         SettingsService.NotifyChanged();

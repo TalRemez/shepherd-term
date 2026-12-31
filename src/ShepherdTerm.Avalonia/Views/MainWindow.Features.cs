@@ -20,6 +20,7 @@ public partial class MainWindow
         InitAgentChat();
         InitNotifications();
         InitSearch();
+        InitMacMenu();      // macOS menu bar (no-op elsewhere)
         AddPaletteSource(FeaturePaletteItems);
     }
 

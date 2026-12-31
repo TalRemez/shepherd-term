@@ -62,7 +62,8 @@ public sealed class UnixPseudoTerminal : IPseudoTerminal
         var constants = UnixConstants.Current;
         var envList = ProcessEnvironment.BuildUnixEnvironment(info.Environment);
         var envLookup = ProcessEnvironment.Lookup(envList);
-        var command = UnixShellCommand.Resolve(info.CommandLine, HostOs.Current, envLookup, File.Exists);
+        var command = UnixShellCommand.Resolve(info.CommandLine, HostOs.Current, envLookup, File.Exists,
+            HostOs.Current == OsKind.MacOS ? LoginEnvironment.RunProcess : null);
         var cwd = Directory.Exists(info.WorkingDirectory)
             ? info.WorkingDirectory
             : envLookup("HOME") is { Length: > 0 } home && Directory.Exists(home) ? home : "/";

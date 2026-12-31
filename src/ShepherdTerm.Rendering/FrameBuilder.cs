@@ -42,6 +42,8 @@ public struct FrameState
     public (int Row, int Col)? LinkCaptionAt;
     /// <summary>Small message at the bottom of the pane.</summary>
     public string? Toast;
+    /// <summary>Input method composition (dead key, CJK preedit) drawn over the cursor cell, or null.</summary>
+    public string? Preedit;
 }
 
 /// <summary>
@@ -335,6 +337,8 @@ public sealed partial class FrameBuilder
         bool scrolledBack = view.ScrollOffset < 0;
         if (!scrolledBack && view.CursorVisible)
             AddCursor(frame, view, cols, rows, state);
+        if (!scrolledBack && state.Preedit != null)
+            AddPreedit(frame, view, cols, rows, state);
 
         if (scrolledBack)
         {
