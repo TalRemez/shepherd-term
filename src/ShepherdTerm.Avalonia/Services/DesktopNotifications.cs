@@ -24,16 +24,22 @@ public static class DesktopNotifications
     internal static Action<OsNotification> Sink { get; set; } = OsNotifications.Show;
 
     /// <summary>Starts showing OS notifications for the window's model (once).</summary>
-    public static void Attach(Window window, MainViewModel viewModel, NotificationService service)
+    public static void Attach(Window window, MainViewModel? viewModel, NotificationService service)
     {
         _window = window;
         _viewModel = viewModel;
-        if (_service != null)
-            return;
-        _service = service;
-        service.NotificationAdded += OnNotificationAdded;
-        OsNotifications.Activated += id => Dispatcher.UIThread.Post(() => Activate(id));
+        if (!ReferenceEquals(_service, service))
+        {
+            if (_service != null)
+                _service.NotificationAdded -= OnNotificationAdded;
+            _service = service;
+            service.NotificationAdded += OnNotificationAdded;
+        }
+        if (Interlocked.Exchange(ref _activationHooked, 1) == 0)
+            OsNotifications.Activated += id => Dispatcher.UIThread.Post(() => Activate(id));
     }
+
+    private static int _activationHooked;
 
     private static void OnNotificationAdded(TerminalNotification notification)
     {
