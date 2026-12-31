@@ -183,6 +183,9 @@ public sealed partial class TerminalView : Control
             ElementComposition.SetElementChildVisual(this, _visual);
             _visual.Size = new Vector(Bounds.Width, Bounds.Height);
         }
+        _topLevel = TopLevel.GetTopLevel(this);
+        if (_topLevel != null)
+            _topLevel.ScalingChanged += OnScalingChanged;
         UpdateMetrics();
         _cursorTimer.Start();
         RequestRender();
@@ -191,6 +194,9 @@ public sealed partial class TerminalView : Control
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        if (_topLevel != null)
+            _topLevel.ScalingChanged -= OnScalingChanged;
+        _topLevel = null;
         _cursorTimer.Stop();
         _visual?.SendHandlerMessage(new TerminalVisualHandler.DisposeMessage());
         ElementComposition.SetElementChildVisual(this, null);
@@ -206,7 +212,23 @@ public sealed partial class TerminalView : Control
         RequestRender();
     }
 
-    private double RenderScale => TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+    private TopLevel? _topLevel;
+
+    /// <summary>Device pixels per DIP for tests (null = the window's <c>RenderScaling</c>).</summary>
+    internal double? RenderScaleOverride { get; set; }
+
+    private double RenderScale => RenderScaleOverride ?? TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+
+    /// <summary>
+    /// The window moved to a display with another scale (Retina ⇄ 1x): glyphs are rasterised at
+    /// the new device scale (new metrics key = new atlas), cells snap to the new pixel grid, and
+    /// the grid (and the pty size) follows the cell size in DIPs, which can change by rounding.
+    /// </summary>
+    internal void OnScalingChanged(object? sender = null, EventArgs? e = null)
+    {
+        UpdateMetrics();
+        RequestRender();
+    }
 
     private void UpdateMetrics()
     {
