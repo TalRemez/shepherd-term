@@ -330,7 +330,8 @@ public sealed partial class SettingsWindow : Window
         s.Children.Add(SettingsKit.Row("Default Shell", ShellCombo));
         s.Children.Add(SettingsKit.Row("Shell Arguments", ShellArgsBox));
         s.Children.Add(SettingsKit.Row("Scrollback Lines", ScrollbackBox));
-        ScrollSpeedCombo.ItemsSource = new[] { "Default (3 lines per notch)" }
+        // 0 = the Windows "lines per notch" setting (as in WPF); macOS/Linux have none, so 0 is 3 lines there.
+        ScrollSpeedCombo.ItemsSource = new[] { ScrollSpeedDefaultLabel(Services.WheelScroll.SystemLinesPerNotch()) }
             .Concat(ScrollSpeedChoices.Select(n => n == 1 ? "1 line per notch" : $"{n} lines per notch"))
             .ToList();
         s.Children.Add(SettingsKit.Row("Scroll speed", ScrollSpeedCombo));
@@ -338,6 +339,10 @@ public sealed partial class SettingsWindow : Window
         s.Children.Add(SettingsKit.Row("Bracketed Paste", BracketedPasteCheck));
         s.Children.Add(BuildBlockSettingsCard());
     }
+
+    internal static string ScrollSpeedDefaultLabel(int? systemLines) => systemLines is { } n
+        ? $"Windows setting ({n} {(n == 1 ? "line" : "lines")})"
+        : $"Default ({Services.WheelScroll.DefaultLinesPerNotch} lines per notch)";
 
     private ColorField[] TerminalColorFields => [BackgroundColor, ForegroundColor, CursorColor, SelectionColor];
 

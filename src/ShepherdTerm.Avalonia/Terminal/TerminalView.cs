@@ -38,7 +38,7 @@ public sealed partial class TerminalView : Control
     private int _lastScrollbackCount;
     private long _frameSequence;
     private bool _mouseDown;
-    private int _wheelRemainderTenths;
+    private double _wheelRemainder;
     private bool _suppressTextInput;
     private string _cursorStyle;
     private bool _cursorBlink;
@@ -734,11 +734,9 @@ public sealed partial class TerminalView : Control
     {
         base.OnPointerWheelChanged(e);
         if (_session == null) return;
-        int perNotch = SettingsService.Current.ScrollLinesPerNotch > 0 ? SettingsService.Current.ScrollLinesPerNotch : 3;
-        // Avalonia reports 1.0 per notch (fractions for touchpads): accumulate tenths of a line.
-        _wheelRemainderTenths += (int)Math.Round(-e.Delta.Y * perNotch * 10);
-        int lines = _wheelRemainderTenths / 10;
-        _wheelRemainderTenths -= lines * 10;
+        // Avalonia reports 1.0 per notch (fractions for touchpads); 0 = the Windows setting / 3 elsewhere.
+        int perNotch = Services.WheelScroll.LinesPerNotch(SettingsService.Current.ScrollLinesPerNotch);
+        int lines = Services.WheelScroll.Lines(e.Delta.Y, perNotch, ref _wheelRemainder);
         e.Handled = true;
         if (lines == 0) return;
         if (MouseTracking)
