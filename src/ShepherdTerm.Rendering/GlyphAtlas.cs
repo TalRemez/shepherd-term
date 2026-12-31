@@ -336,11 +336,22 @@ internal sealed class GlyphAtlas : IDisposable
     {
         if (_hb.TryGetValue(face.Handle, out var hb))
             return hb;
-        using var stream = face.OpenStream(out int index);
-        var data = new byte[stream.Length];
-        stream.Read(data, data.Length);
-        var handle = GCHandle.Alloc(data, GCHandleType.Pinned);
-        var blob = new Blob(handle.AddrOfPinnedObject(), data.Length, MemoryMode.ReadOnly, () => handle.Free());
+        var stream = face.OpenStream(out int index);
+        Blob blob;
+        if (stream.GetMemoryBase() is var mapped and not 0 && stream.HasLength)
+        {
+            // The font file is already in memory (DirectWrite and CoreText map it): share it instead of
+            // copying the whole file into a pinned managed array (Segoe UI Emoji alone is 13 MB).
+            blob = new Blob(mapped, stream.Length, MemoryMode.ReadOnly, stream.Dispose);
+        }
+        else
+        {
+            var data = new byte[stream.Length];
+            stream.Read(data, data.Length);
+            stream.Dispose();
+            var handle = GCHandle.Alloc(data, GCHandleType.Pinned);
+            blob = new Blob(handle.AddrOfPinnedObject(), data.Length, MemoryMode.ReadOnly, () => handle.Free());
+        }
         var hbFace = new Face(blob, index) { UnitsPerEm = face.UnitsPerEm };
         blob.Dispose();
         var hbFont = new HarfBuzzSharp.Font(hbFace);

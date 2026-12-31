@@ -26,6 +26,25 @@ public class AtlasRendererTests
     }
 
     [Fact]
+    [Trait("OS", "Windows")]
+    public void ShapingClusters_DoesNotCopyFontFilesIntoManagedMemory()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        // HarfBuzz used to get a pinned managed copy of every font it shaped with: 13 MB for Segoe
+        // UI Emoji as soon as an emoji with a variation selector or skin tone appeared. DirectWrite
+        // already maps the file; the HarfBuzz face shares that memory.
+        var m = CellMetrics.For(new FontMetricsKey("Consolas", 13.75, 1)); // fresh atlas: no HarfBuzz faces yet
+        var atlas = GlyphAtlas.For(m, null);
+        atlas.Get('a', null, GlyphStyle.None, 1);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        atlas.Get('e', "\u0301", GlyphStyle.None, 1);    // combining mark: primary font
+        atlas.Get(0x1F44D, "\U0001F3FD", GlyphStyle.None, 2); // emoji + skin tone: Segoe UI Emoji
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        allocated.Should().BeLessThan(256 * 1024);
+    }
+
+    [Fact]
     public void EmptyScreen_IsThemeBackgroundEverywhere()
     {
         using var h = new RenderHarness();
