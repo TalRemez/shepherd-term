@@ -187,12 +187,12 @@ jobs:
           if [ ! -x "$BIN" ]; then echo "::warning title=packaged app::not found: $BIN"; exit 0; fi
           HOME_DIR="$RUNNER_TEMP/sterm-app-home"
           if [ "$RUNNER_OS" = "macOS" ]; then
-            "$BIN" --instance ciapp --home "$HOME_DIR" --screenshot "$RUNNER_TEMP/out/app.png" --screenshot-after 15000 & pid=$!
+            "$BIN" --instance ciapp --home "$HOME_DIR" --screenshot "$RUNNER_TEMP/out/app.png" --screenshot-after 24000 & pid=$!
             ( sleep 90; kill $pid 2>/dev/null ) & wd=$!; wait $pid; kill $wd 2>/dev/null
           else
-            timeout 90 xvfb-run -a "$BIN" --instance ciapp --home "$HOME_DIR" --screenshot "$RUNNER_TEMP/out/app.png" --screenshot-after 15000
+            timeout 90 xvfb-run -a "$BIN" --instance ciapp --home "$HOME_DIR" --screenshot "$RUNNER_TEMP/out/app.png" --screenshot-after 24000
           fi
-          grep -h -E "daemon connect|first shell output|window opened" "$HOME_DIR/logs/startup-avalonia.log" | head -4 | while read -r l; do echo "::notice title=packaged app::$l"; done
+          grep -h -E "daemon connect|first shell output|window opened|memory" "$HOME_DIR/logs/startup-avalonia.log" | head -5 | while read -r l; do echo "::notice title=packaged app::$l"; done
           tail -n 40 "$HOME_DIR/daemon-debug.log" 2>/dev/null
           pkill -f "sterm-daemon.*--instance ciapp"
           exit 0
