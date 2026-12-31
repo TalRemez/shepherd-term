@@ -256,7 +256,7 @@ public sealed class TeamsFollowUpService
         var paneTitle = !string.IsNullOrWhiteSpace(pane.PaneTitle) ? pane.PaneTitle!.Trim()
             : !string.IsNullOrWhiteSpace(question.PaneTitle) ? question.PaneTitle!.Trim()
             : "The agent";
-        var answer = TeamsCardBuilder.Truncate(TeamsAnswerKeys.SanitizeTypedText(summary), SummaryLength);
+        var answer = TeamsCardBuilder.Truncate(TypedText.Sanitize(summary), SummaryLength);
         var note = $"Your answer '{answer}' was typed but the agent hasn't moved on.";
         return new TerminalNotification
         {

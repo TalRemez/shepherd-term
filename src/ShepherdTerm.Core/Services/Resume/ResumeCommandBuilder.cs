@@ -81,7 +81,7 @@ public static partial class ResumeCommandBuilder
             ? command.Replace(FlagsPlaceholder, flags, StringComparison.Ordinal)
             : flags.Length > 0 && !command.Contains(flag, StringComparison.Ordinal) ? command + " " + flags : command;
 
-        var sanitized = TeamsAnswerKeys.SanitizeTypedText(command);
+        var sanitized = TypedText.Sanitize(command);
         return sanitized.Length == 0 ? null : sanitized;
     }
 

@@ -17,7 +17,7 @@ public static class PaneNotificationRelay
     /// collection is bound to the notification panel's ListBox and the toast handler reads
     /// Application.MainWindow. Adding from the read thread threw inside the collection-changed
     /// notification, after the entry was inserted but before NotificationAdded fired, so the
-    /// unread entry appeared while the Teams bridge never saw it (and TerminalSession swallowed
+    /// unread entry appeared while NotificationAdded subscribers (toast, pane status, dashboard) never saw it (and TerminalSession swallowed
     /// the exception). Always add on the UI dispatcher.
     /// </summary>
     public static void Wire(
@@ -31,7 +31,7 @@ public static class PaneNotificationRelay
         session.NotificationReceived += (title, subtitle, body) =>
         {
             // "[update] …" marks an update that doesn't wait for a reply (like `sterm notify --update`).
-            var update = TeamsUpdateMarker.TryStrip(title, body, out var cleanTitle, out var cleanBody);
+            var update = NotificationUpdateMarker.TryStrip(title, body, out var cleanTitle, out var cleanBody);
             void Add() => notifications.AddNotification(
                 workspaceId, surfaceId, paneId,
                 update ? (cleanTitle.Length > 0 ? cleanTitle : "Terminal") : title, subtitle, update ? cleanBody : body,

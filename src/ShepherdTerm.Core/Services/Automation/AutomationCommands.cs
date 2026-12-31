@@ -99,7 +99,7 @@ public sealed class AutomationCommandHandler
     public const string PaneSend = "PANE.SEND";
     public const string PaneText = "PANE.TEXT";
 
-    /// <summary>Enter is a separate write after this delay (agents treat text+CR in one chunk as a paste), like Teams answers.</summary>
+    /// <summary>Enter is a separate write after this delay (agents treat text+CR in one chunk as a paste).</summary>
     public static readonly TimeSpan DefaultEnterDelay = TimeSpan.FromMilliseconds(150);
 
     /// <summary>Longest text <c>sterm send</c> types.</summary>
@@ -317,12 +317,12 @@ public sealed class AutomationCommandHandler
     }
 
     /// <summary>
-    /// Same rules as Teams answers (<see cref="TeamsAnswerKeys.SanitizeTypedText"/>): no control
+    /// <see cref="TypedText.Sanitize"/>: no control
     /// characters (no smuggled ESC/Ctrl sequences), newlines become spaces; capped at <see cref="MaxSendLength"/>.
     /// </summary>
     public static string SanitizeSendText(string? text)
     {
-        var clean = TeamsAnswerKeys.SanitizeTypedText(text);
+        var clean = TypedText.Sanitize(text);
         return clean.Length > MaxSendLength ? clean[..MaxSendLength] : clean;
     }
 

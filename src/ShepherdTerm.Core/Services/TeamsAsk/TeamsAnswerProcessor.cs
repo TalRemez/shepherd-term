@@ -197,7 +197,7 @@ public sealed class TeamsAnswerProcessor
                 return (Reject($"answer too long ({raw!.Length} > {options.MaxAnswerLength})", question, target: target), responderCheck);
             // Empty after sanitizing = Send with an empty box: press Enter alone, so the user can
             // submit whatever is already typed at the prompt (or accept a default).
-            text = TeamsAnswerKeys.SanitizeTypedText(raw);
+            text = TypedText.Sanitize(raw);
             // Nobody is waiting on an update or a message card: an empty reply types nothing (a
             // stray Enter could accept whatever the agent asks next).
             if (replyCard && text.Length == 0)
@@ -279,7 +279,7 @@ public sealed class TeamsAnswerProcessor
     public static bool IsAtShellPrompt(TeamsPaneSnapshot? now) => now?.ShellHasChild == false;
 
     private static string Summary(string text) =>
-        TeamsCardBuilder.Truncate(TeamsAnswerKeys.SanitizeTypedText(text.Length > 0 ? text : "Enter"), TeamsFollowUpService.SummaryLength);
+        TeamsCardBuilder.Truncate(TypedText.Sanitize(text.Length > 0 ? text : "Enter"), TeamsFollowUpService.SummaryLength);
 
     private static string ChoiceName(TeamsPaneChoice choice) =>
         string.IsNullOrWhiteSpace(choice.Label) ? "The pane" : choice.Label!.Trim();
@@ -358,7 +358,7 @@ public sealed class TeamsAnswerProcessor
         var paneTitle = !string.IsNullOrWhiteSpace(pane.PaneTitle) ? pane.PaneTitle!.Trim()
             : !string.IsNullOrWhiteSpace(question.PaneTitle) ? question.PaneTitle!.Trim()
             : "The agent";
-        var answer = TeamsCardBuilder.Truncate(TeamsAnswerKeys.SanitizeTypedText(summary), TeamsFollowUpService.SummaryLength);
+        var answer = TeamsCardBuilder.Truncate(TypedText.Sanitize(summary), TeamsFollowUpService.SummaryLength);
         return new TerminalNotification
         {
             WorkspaceId = question.WorkspaceId,

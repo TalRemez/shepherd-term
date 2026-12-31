@@ -74,7 +74,7 @@ public static class ResumeTyper
         bool bannerShown = !string.IsNullOrEmpty(banner) && pane.ShowNotice(banner);
 
         bool typed = false;
-        var text = TeamsAnswerKeys.SanitizeTypedText(command);
+        var text = TypedText.Sanitize(command);
         if (text.Length > 0)
         {
             pane.Type(text);
