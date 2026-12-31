@@ -10,7 +10,7 @@
     <!-- One version for ShepherdTerm.exe, sterm.exe and sterm-daemon.exe. Release builds override it from the tag
          (release.yml: -p:Version=X.Y.Z); the SDK writes it to AssemblyInformationalVersion
          (plus +commit), which the app shows in Help → About and compares with GitHub releases. -->
-    <Version>1.1.1</Version>
+    <Version>1.1.2</Version>
     <Product>Shepherd Term</Product>
   </PropertyGroup>
 </Project>
