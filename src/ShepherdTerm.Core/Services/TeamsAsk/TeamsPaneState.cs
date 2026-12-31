@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using ShepherdTerm.Core.Services.Resume;
 
 namespace ShepherdTerm.Core.Services;
 
@@ -33,7 +34,10 @@ public sealed record TeamsPaneSnapshot(long PromptCount, bool? ShellHasChild)
     }
 }
 
-/// <summary>Child processes of a shell (Toolhelp snapshot; cheap, no WMI).</summary>
+/// <summary>
+/// Child processes of a shell: a Toolhelp snapshot on Windows (cheap, no WMI), the process table of
+/// <see cref="ProcessTreeProviders.Default"/> on macOS/Linux.
+/// </summary>
 public static class ShellChildProcesses
 {
     /// <summary>
@@ -43,13 +47,25 @@ public static class ShellChildProcesses
     private static readonly HashSet<string> Ignored = new(StringComparer.OrdinalIgnoreCase)
     {
         "sterm.exe", "conhost.exe", "OpenConsole.exe", "oh-my-posh.exe",
+        // macOS/Linux names of the same helpers.
+        "sterm", "oh-my-posh",
     };
+
+    /// <summary>True when <paramref name="name"/> is a helper process that doesn't count as a child.</summary>
+    public static bool IsIgnored(string name) => Ignored.Contains(name);
 
     /// <summary>True if <paramref name="shellPid"/> has a child process (other than <see cref="Ignored"/>); null on failure.</summary>
     public static bool? HasChild(int shellPid)
     {
         if (shellPid <= 0)
             return null;
+        if (!OperatingSystem.IsWindows())
+        {
+            var table = ProcessTable();
+            if (table == null)
+                return null;
+            return ChildNamesFrom(table, [shellPid])[shellPid].Count > 0;
+        }
         var snapshot = CreateToolhelp32Snapshot(Th32csSnapProcess, 0);
         if (snapshot == InvalidHandle)
             return null;
@@ -89,6 +105,11 @@ public static class ShellChildProcesses
         }
         if (result.Count == 0)
             return result;
+        if (!OperatingSystem.IsWindows())
+        {
+            var table = ProcessTable();
+            return table == null ? null : ChildNamesFrom(table, result.Keys);
+        }
         var snapshot = CreateToolhelp32Snapshot(Th32csSnapProcess, 0);
         if (snapshot == InvalidHandle)
             return null;
@@ -110,6 +131,39 @@ public static class ShellChildProcesses
         finally
         {
             CloseHandle(snapshot);
+        }
+    }
+
+    /// <summary>
+    /// Direct children (names, minus <see cref="Ignored"/> helpers) of each of <paramref name="shellPids"/>
+    /// in a process table. Pure; shells without children (or not in the table) map to an empty list.
+    /// </summary>
+    public static Dictionary<int, List<string>> ChildNamesFrom(IReadOnlyList<ProcessEntry> table, IEnumerable<int> shellPids)
+    {
+        var result = new Dictionary<int, List<string>>();
+        foreach (var pid in shellPids)
+        {
+            if (pid > 0)
+                result[pid] = [];
+        }
+        foreach (var p in table)
+        {
+            if (result.TryGetValue(p.ParentProcessId, out var names) && p.ProcessId != p.ParentProcessId && !Ignored.Contains(p.Name))
+                names.Add(p.Name);
+        }
+        return result;
+    }
+
+    private static IReadOnlyList<ProcessEntry>? ProcessTable()
+    {
+        try
+        {
+            var table = ProcessTreeProviders.Default.GetProcesses();
+            return table.Count == 0 ? null : table;
+        }
+        catch
+        {
+            return null;
         }
     }
 

@@ -1,12 +1,17 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 
 namespace ShepherdTerm.Core.Services.Resume;
 
 /// <summary>One process in a process-table snapshot.</summary>
 public sealed record ProcessEntry(int ProcessId, int ParentProcessId, string Name);
 
-/// <summary>The process table and command lines (Toolhelp + WMI on Windows; a fake in tests).</summary>
+/// <summary>
+/// The process table and command lines: Toolhelp + WMI on Windows (<see cref="WindowsProcessTreeProvider"/>),
+/// <c>/proc</c> on Linux (<see cref="LinuxProcessTreeProvider"/>), <c>ps</c> on macOS
+/// (<see cref="MacProcessTreeProvider"/>); a fake in tests. <see cref="ProcessTreeProviders.Default"/> picks one.
+/// </summary>
 public interface IProcessTreeProvider
 {
     IReadOnlyList<ProcessEntry> GetProcesses();
@@ -20,6 +25,7 @@ public interface IProcessTreeProvider
 /// <c>Win32_Process</c>, queried only for agent candidates and cached per process id (agents run
 /// for hours; the cache drops pids that left the table).
 /// </summary>
+[SupportedOSPlatform("windows")]
 public sealed class WindowsProcessTreeProvider : IProcessTreeProvider
 {
     private readonly ConcurrentDictionary<int, (string Name, string? CommandLine)> _commandLines = new();

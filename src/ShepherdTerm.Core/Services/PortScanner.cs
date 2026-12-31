@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Runtime.Versioning;
+using ShepherdTerm.Core.Services.Resume;
 
 namespace ShepherdTerm.Core.Services;
 
@@ -46,6 +48,41 @@ public static class PortScanner
     /// </summary>
     private static HashSet<int> GetProcessTree(int rootPid)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            try
+            {
+                return Descendants(rootPid, ProcessTreeProviders.Default.GetProcesses().Select(p => (p.ProcessId, p.ParentProcessId)));
+            }
+            catch
+            {
+                return [rootPid];
+            }
+        }
+        return GetProcessTreeWmi(rootPid);
+    }
+
+    /// <summary><paramref name="rootPid"/> and all its descendants in a (pid, parent pid) table.</summary>
+    public static HashSet<int> Descendants(int rootPid, IEnumerable<(int Pid, int ParentPid)> table)
+    {
+        var tree = new HashSet<int> { rootPid };
+        var parentMap = table.Where(t => t.Pid != t.ParentPid).ToLookup(t => t.ParentPid, t => t.Pid);
+        var queue = new Queue<int>();
+        queue.Enqueue(rootPid);
+        while (queue.Count > 0)
+        {
+            foreach (var child in parentMap[queue.Dequeue()])
+            {
+                if (tree.Add(child))
+                    queue.Enqueue(child);
+            }
+        }
+        return tree;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static HashSet<int> GetProcessTreeWmi(int rootPid)
+    {
         var tree = new HashSet<int> { rootPid };
         try
         {
@@ -89,6 +126,9 @@ public static class PortScanner
     /// </summary>
     private static List<(int pid, int port)> GetPidPortMap()
     {
+        if (!OperatingSystem.IsWindows())
+            return GetPidPortMapLsof();
+
         var results = new List<(int pid, int port)>();
 
         try
@@ -131,6 +171,60 @@ public static class PortScanner
             // Best effort
         }
 
+        return results;
+    }
+
+    /// <summary>macOS/Linux: <c>lsof -nP -iTCP -sTCP:LISTEN -F pn</c> (no netstat with pids there).</summary>
+    private static List<(int pid, int port)> GetPidPortMapLsof()
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("lsof")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            foreach (var arg in (string[])["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pn"])
+                psi.ArgumentList.Add(arg);
+            using var process = Process.Start(psi);
+            if (process == null)
+                return [];
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit(3000);
+            return ParseLsofListeners(output);
+        }
+        catch
+        {
+            return []; // lsof missing / not allowed: best effort
+        }
+    }
+
+    /// <summary>
+    /// Parses <c>lsof -F pn</c> output: a <c>p&lt;pid&gt;</c> line starts a process, each following
+    /// <c>n&lt;addr&gt;:&lt;port&gt;</c> line is one listening socket (<c>n*:3000</c>, <c>n[::1]:5173</c>).
+    /// </summary>
+    public static List<(int pid, int port)> ParseLsofListeners(string output)
+    {
+        var results = new List<(int pid, int port)>();
+        int pid = -1;
+        foreach (var raw in output.Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            if (line.Length < 2)
+                continue;
+            if (line[0] == 'p')
+            {
+                pid = int.TryParse(line.AsSpan(1), out var p) ? p : -1;
+            }
+            else if (line[0] == 'n' && pid > 0)
+            {
+                var colon = line.LastIndexOf(':');
+                if (colon > 0 && int.TryParse(line.AsSpan(colon + 1), out var port) && port > 0)
+                    results.Add((pid, port));
+            }
+        }
         return results;
     }
 }
