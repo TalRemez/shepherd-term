@@ -29,7 +29,7 @@ public class AgentAttentionTests
         public void Advance(double seconds) => Now += TimeSpan.FromSeconds(seconds);
     }
 
-    // ── Notifications / Teams ───────────────────────────────────
+    // ── Notifications ──────────────────────────────────────────
 
     [Theory]
     [InlineData(true, PaneActivity.NeedsInput)]
@@ -39,24 +39,6 @@ public class AgentAttentionTests
         var h = new Harness { Options = new PaneActivityOptions { NotificationsMeanAttention = on } };
         h.Tracker.OnAttention(Pane, AttentionSource.Notification);
         h.State().Should().Be(expected);
-    }
-
-    [Theory]
-    [InlineData(true, PaneActivity.NeedsInput)]
-    [InlineData(false, PaneActivity.None)]
-    public void TeamsQuestion_FollowsItsToggle(bool on, PaneActivity expected)
-    {
-        var h = new Harness { Options = new PaneActivityOptions { TeamsQuestionsMeanAttention = on } };
-        h.Tracker.OnAttention(Pane, AttentionSource.TeamsQuestion);
-        h.State().Should().Be(expected);
-    }
-
-    [Fact]
-    public void Sources_AreIndependent()
-    {
-        var h = new Harness { Options = new PaneActivityOptions { NotificationsMeanAttention = false } };
-        h.Tracker.OnAttention(Pane, AttentionSource.TeamsQuestion);
-        h.State().Should().Be(PaneActivity.NeedsInput, "Teams questions are still on");
     }
 
     // ── Hooks ───────────────────────────────────────────────────
@@ -228,7 +210,6 @@ public class AgentAttentionTests
             AttentionBellFromFocusedPane = true,
             AttentionBellDebounceSeconds = 5,
             AttentionFromNotifications = false,
-            AttentionFromTeamsQuestions = false,
             AgentStatusWorkingWindowSeconds = 7,
         };
         var o = PaneActivityOptions.FromSettings(s);
@@ -236,7 +217,6 @@ public class AgentAttentionTests
         o.BellFromFocusedPane.Should().BeTrue();
         o.BellDebounce.Should().Be(TimeSpan.FromSeconds(5));
         o.NotificationsMeanAttention.Should().BeFalse();
-        o.TeamsQuestionsMeanAttention.Should().BeFalse();
         o.WorkingWindow.Should().Be(TimeSpan.FromSeconds(7));
     }
 
@@ -275,7 +255,6 @@ public class AgentAttentionTests
         s.AgentStatusBellMeansAttention.Should().BeTrue();
         s.AttentionBellFromFocusedPane.Should().BeFalse();
         s.AttentionBellDebounceSeconds.Should().Be(2);
-        s.AttentionFromTeamsQuestions.Should().BeTrue();
         s.AttentionPlaySound.Should().BeFalse();
         s.AgentStatusFlashTaskbar.Should().BeTrue();
         s.AgentStatusPopWindow.Should().BeTrue();

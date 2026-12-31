@@ -152,7 +152,7 @@ public static class AgentQuickKeyParser
             if (raw.Length >= 2 && raw[0] == '"' && raw[^1] == '"')
                 raw = raw[1..^1];
             // Typed text never carries control characters (no smuggled ESC / Ctrl chords) or newlines.
-            var text = TeamsAnswerKeys.SanitizeTypedText(raw);
+            var text = TypedText.Sanitize(raw);
             if (text.Length == 0)
             {
                 error = "text: needs some text";

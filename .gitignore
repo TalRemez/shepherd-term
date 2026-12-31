@@ -72,7 +72,7 @@ $RECYCLE.BIN/
 [Ll]og/
 [Ll]ogs/
 
-# Local secrets (e.g. Teams webhook) — never commit
+# Local secrets — never commit
 .env
 *.env
 .env.*

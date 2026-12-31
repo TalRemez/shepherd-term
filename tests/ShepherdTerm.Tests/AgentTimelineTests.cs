@@ -46,7 +46,7 @@ public class AgentTimelineTests
     [Fact]
     public void StateChanged_SignalOlderThanWindow_IsIgnored()
     {
-        _recorder.NoteSignal("p1", AgentTimelineSource.Teams);
+        _recorder.NoteSignal("p1", AgentTimelineSource.Hook);
         Advance(AgentTimelineRecorder.SignalWindow.TotalSeconds + 1);
         _recorder.OnStateChanged("p1", PaneActivity.Working);
 
@@ -80,7 +80,7 @@ public class AgentTimelineTests
         _recorder.Summary("p1").Should().BeEquivalentTo(new { State = PaneActivity.Working, StateSince = (DateTimeOffset?)start, HadAgent = true });
     }
 
-    // ── Notifications, questions, Teams ─────────────────────────
+    // ── Notifications, questions, answers ──────────────────────
 
     [Fact]
     public void Notification_IsCleanedTruncatedAndBecomesLastMessage()
@@ -115,33 +115,6 @@ public class AgentTimelineTests
         var events = _recorder.Events("p1");
         events[1].Kind.Should().Be(AgentTimelineEventKind.Question);
         events[0].Source.Should().Be(AgentTimelineSource.Notification);
-    }
-
-    [Fact]
-    public void TeamsQuestion_PendingUntilAnsweredFromTeams()
-    {
-        _recorder.OnStateChanged("p1", PaneActivity.NeedsInput);
-        _recorder.OnTeamsQuestion("p1");
-        _recorder.Summary("p1")!.TeamsQuestionPending.Should().BeTrue();
-
-        _recorder.OnTeamsAnswer("p1", length: 12);
-
-        var answer = Latest();
-        answer.Kind.Should().Be(AgentTimelineEventKind.Answer);
-        answer.Source.Should().Be(AgentTimelineSource.Teams);
-        answer.Length.Should().Be(12);
-        answer.Summary.Should().Be("Answered from Teams, 12 chars");
-        _recorder.Summary("p1")!.TeamsQuestionPending.Should().BeFalse();
-    }
-
-    [Fact]
-    public void TeamsQuestion_ClearedWhenPaneStopsNeedingYou()
-    {
-        _recorder.OnStateChanged("p1", PaneActivity.NeedsInput);
-        _recorder.OnTeamsQuestion("p1");
-        _recorder.OnStateChanged("p1", PaneActivity.Working);
-
-        _recorder.Summary("p1")!.TeamsQuestionPending.Should().BeFalse();
     }
 
     [Fact]
@@ -182,41 +155,20 @@ public class AgentTimelineTests
     }
 
     [Fact]
-    public void FollowUp_RecordsTitleOnly_NeverTheTypedAnswer()
-    {
-        const string answer = "my-private-answer-42";
-        var root = new TerminalNotification { WorkspaceId = "w", SurfaceId = "s", PaneId = "p1", Title = "Question", Body = "Proceed?" };
-        var question = new TeamsQuestion { Id = "q", PaneId = "p1", PaneTitle = "Agent" };
-        var followUp = TeamsFollowUpService.BuildFollowUp(root, question, new TeamsPaneInfo("Work", "Agent"), answer);
-        followUp.Body.Should().Contain(answer, "the card quotes it back; the timeline must not");
-
-        _recorder.OnFollowUp("p1", followUp.Title);
-
-        var e = Latest();
-        e.Kind.Should().Be(AgentTimelineEventKind.FollowUp);
-        e.Title.Should().Be("Agent is still waiting");
-        AgentTimelineLog.Serialize(e).Should().NotContain(answer);
-    }
-
-    [Fact]
     public void Privacy_AnswersCarryNoText_InMemoryOrOnDisk()
     {
-        const string answer = "rm -rf secret-answer-text";
         using var dir = new TempDir();
         var log = new AgentTimelineLog(dir.Path, utcNow: () => _now, zone: TimeZoneInfo.Utc) { Synchronous = true };
         _recorder.Recorded += log.Append;
 
         _recorder.OnStateChanged("p1", PaneActivity.NeedsInput);
-        _recorder.OnTeamsQuestion("p1");
-        _recorder.OnTeamsAnswer("p1", answer.Length);
-        _recorder.OnStateChanged("p1", PaneActivity.NeedsInput);
         _recorder.OnLocalInput("p1");
 
         var memory = AgentTimelineRecorder.ToText(_recorder.Events("p1"), TimeZoneInfo.Utc);
-        memory.Should().NotContain(answer);
+        memory.Should().Contain("Answered (typed locally)");
         var disk = string.Join("\n", Directory.GetFiles(dir.Path).Select(File.ReadAllText));
-        disk.Should().NotContain(answer).And.NotContain("secret");
-        disk.Should().Contain("\"length\":" + answer.Length);
+        disk.Should().Contain("\"kind\":\"answer\"").And.Contain("\"source\":\"input\"");
+        disk.Should().NotContain("\"title\"").And.NotContain("\"detail\"");
     }
 
     // ── Resume and sessions ─────────────────────────────────────

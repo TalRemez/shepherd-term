@@ -71,8 +71,6 @@ public partial class MainViewModel
         var body = args.GetValueOrDefault("body", "");
         var subtitle = args.GetValueOrDefault("subtitle");
         var ask = string.Equals(args.GetValueOrDefault("ask"), "true", StringComparison.OrdinalIgnoreCase);
-        var options = TeamsCardBuilder.ParseOptions(args.GetValueOrDefault("options"));
-        var menu = TeamsCardBuilder.ParseOptions(args.GetValueOrDefault("menu"));
 
         // STERM_PANE_ID (set in every shell) ties the call to the pane it ran in.
         string? workspaceId = null, surfaceId = null, paneId = null;
@@ -96,7 +94,7 @@ public partial class MainViewModel
         }
 
         Notifications.AddNotification(workspaceId!, surfaceId!, paneId, title, subtitle, body,
-            NotificationSource.Cli, options, ask, menu,
+            NotificationSource.Cli, ask,
             update: string.Equals(args.GetValueOrDefault("update"), "true", StringComparison.OrdinalIgnoreCase));
         return JsonSerializer.Serialize(new { ok = true, paneId });
     }

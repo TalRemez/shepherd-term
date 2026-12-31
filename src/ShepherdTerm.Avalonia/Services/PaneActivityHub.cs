@@ -16,8 +16,7 @@ namespace ShepherdTerm.Avalonia.Services;
 /// recomputes on a 400 ms UI timer and right after UI-thread edges (never per output chunk: the
 /// read-thread handlers only update tracker fields), and pushes real state changes into the view
 /// models. Attention actions (sound, taskbar flash / Dock bounce, raise without focus) go through
-/// <see cref="PlatformIntegration"/>. Teams questions/answers are not wired here: Teams is
-/// WPF-only in this preview.
+/// <see cref="PlatformIntegration"/>.
 /// </summary>
 public static class PaneActivityHub
 {

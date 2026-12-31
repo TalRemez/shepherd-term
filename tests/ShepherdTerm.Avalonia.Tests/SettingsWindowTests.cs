@@ -61,7 +61,7 @@ public sealed class SettingsWindowTests : IDisposable
     [AvaloniaFact]
     public void Save_WritesTheForm_AndKeepsKeysTheWindowDoesNotShow()
     {
-        SettingsService.Current.TeamsNotificationsEnabled = true;
+        SettingsService.Current.ClaudePreviousNotifChannel = "kept-channel";
         SettingsService.Current.Agent.AgentName = "kept";
         var window = new SettingsWindow("Appearance", Options());
 
@@ -74,11 +74,11 @@ public sealed class SettingsWindowTests : IDisposable
         s.FontSize.Should().Be(20);
         s.ScrollLinesPerNotch.Should().Be(2);
         s.AutoSaveIntervalSeconds.Should().Be(45);
-        s.TeamsNotificationsEnabled.Should().BeTrue("Teams is not in this window, so its keys stay");
+        s.ClaudePreviousNotifChannel.Should().Be("kept-channel", "the window doesn't show it, so its key stays");
         s.Agent.AgentName.Should().Be("kept");
         var onDisk = SettingsService.ReadFile(SettingsService.DefaultPath);
         onDisk.FontSize.Should().Be(20);
-        onDisk.TeamsNotificationsEnabled.Should().BeTrue();
+        onDisk.ClaudePreviousNotifChannel.Should().Be("kept-channel");
     }
 
     [AvaloniaFact]

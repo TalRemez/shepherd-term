@@ -18,7 +18,7 @@ public static class PaneNotificationRelay
         session.NotificationReceived += (title, subtitle, body) =>
         {
             // "[update] …" marks an update that doesn't wait for a reply (like `sterm notify --update`).
-            var update = TeamsUpdateMarker.TryStrip(title, body, out var cleanTitle, out var cleanBody);
+            var update = NotificationUpdateMarker.TryStrip(title, body, out var cleanTitle, out var cleanBody);
             void Add() => notifications.AddNotification(
                 workspaceId, surfaceId, paneId,
                 update ? (cleanTitle.Length > 0 ? cleanTitle : "Terminal") : title, subtitle, update ? cleanBody : body,

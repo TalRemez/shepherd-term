@@ -158,7 +158,7 @@ public sealed class AgentHookHandler(
     /// </summary>
     public Func<bool>? ReportsEnabled { get; set; }
 
-    /// <summary>Does a Notification hook also create a Shepherd Term notification (panel, badge, Teams)? Null = on.</summary>
+    /// <summary>Does a Notification hook also create a Shepherd Term notification (panel, badge, toast)? Null = on.</summary>
     public Func<bool>? NotificationsEnabled { get; set; }
 
     public string Handle(IReadOnlyDictionary<string, string> args)

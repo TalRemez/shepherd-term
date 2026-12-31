@@ -167,7 +167,6 @@ def prepare_home(restore, agent_chat=False):
     HOME.mkdir(parents=True)
     (HOME / ".sterm-perf-home").write_text("created by bench/perf/app_perf.py\n")
     (HOME / "settings.json").write_text(json.dumps({
-        "teamsNotificationsEnabled": False, "teamsMessageCardEnabled": False,
         "agentChatVisibleOnStartup": agent_chat, "restoreSessionOnStartup": restore,
         "confirmOnClose": False, "checkForUpdatesAutomatically": False,
         "defaultShell": "powershell.exe -NoLogo -NoProfile", "attentionPlaySound": False,

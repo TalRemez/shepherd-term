@@ -139,8 +139,6 @@ public sealed class AgentDashboardPanel : Border
         var text = new StackPanel { Margin = new Thickness(2, 0, 6, 0) };
         text.Children.Add(Line(row.Location, Fg, 12, FontWeight.SemiBold));
         text.Children.Add(Line($"{row.StatusLabel} · {row.DurationText} · {row.AgentText}", Fg, 11));
-        if (row.TeamsQuestionPending)
-            text.Children.Add(Line("⇗ Teams question pending", SplitPaneHost.Brush("AccentBrush", Color.FromRgb(0x5B, 0x8D, 0xEF)), 11));
         if (row.Details != null)
             text.Children.Add(Line(row.Details, Dim, 10));
         if (row.LastMessage != null)

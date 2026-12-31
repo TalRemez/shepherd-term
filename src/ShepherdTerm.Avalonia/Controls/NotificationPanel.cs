@@ -257,10 +257,10 @@ public sealed class NotificationPanel : Border
 
     /// <summary>Question "?", update "ℹ", anything else "✉" (same marks as the agent timeline).</summary>
     internal static string KindGlyph(TerminalNotification n) =>
-        n.Ask || n.Options != null || n.Menu != null ? "?" : n.IsUpdate ? "ℹ" : "✉";
+        n.Ask ? "?" : n.IsUpdate ? "ℹ" : "✉";
 
     private static string KindLabel(TerminalNotification n) =>
-        n.Ask || n.Options != null || n.Menu != null ? "Question" : n.IsUpdate ? "Update" : "Notification";
+        n.Ask ? "Question" : n.IsUpdate ? "Update" : "Notification";
 
     private static Button HeaderButton(string text, string tooltip)
     {

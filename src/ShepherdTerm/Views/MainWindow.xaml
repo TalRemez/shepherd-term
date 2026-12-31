@@ -182,8 +182,6 @@
                                 <Separator />
                                 <MenuItem Header="Toggle Agent _Chat" Click="MenuToggleAgentChat_Click" InputGestureText="Ctrl+Shift+A" />
                                 <MenuItem Header="Toggle _Sidebar" Command="{Binding ToggleSidebarCommand}" InputGestureText="Ctrl+B" />
-                                <MenuItem Header="Toggle _Away from Shepherd Term (Teams, experimental)" Command="{Binding TeamsAway.ToggleCommand}" InputGestureText="Ctrl+Shift+Y"
-                                          Visibility="{Binding TeamsAway.IsAvailable, Converter={StaticResource BoolToVisibility}}" />
                             </MenuItem>
                             <MenuItem Header="_Help" Style="{StaticResource AppMenuTopItemStyle}" ItemContainerStyle="{StaticResource AppMenuSubItemStyle}">
                                 <MenuItem Header="Keyboard Shortcuts" Click="MenuOpenKeyboardShortcuts_Click" />
@@ -191,10 +189,6 @@
                                 <MenuItem Header="About" Click="MenuAbout_Click" />
                             </MenuItem>
                         </Menu>
-                        <!-- Away from Shepherd Term: Teams gets questions right away even while Shepherd Term is focused -->
-                        <controls:TeamsAwayToggle x:Name="TeamsAwayToggleControl" DataContext="{Binding TeamsAway}"
-                                                  VerticalAlignment="Center" Margin="10,0,0,0"
-                                                  Visibility="{Binding IsAvailable, Converter={StaticResource BoolToVisibility}}" />
                     </StackPanel>
 
                     <!-- Drag area (center) -->
@@ -526,11 +520,6 @@
                                            ToolTip="{Binding ActivityStatusTooltip}"
                                            AutomationProperties.Name="{Binding ActivityStatusTooltip}"
                                            Visibility="{Binding ActivityStatusVisible, Converter={StaticResource BoolToVisibility}}" />
-                                <!-- Teams answers (briefly shows "Answered from Teams -> pane") -->
-                                <TextBlock Text="{Binding TeamsInboundLabel}" FontSize="10" Margin="0,0,12,0"
-                                           Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"
-                                           ToolTip="{Binding TeamsInboundTooltip}"
-                                           Visibility="{Binding TeamsInboundActive, Converter={StaticResource BoolToVisibility}}" />
                                 <!-- Shortcuts hint -->
                                 <TextBlock Text="Ctrl+Shift+P: Commands" FontSize="10"
                                            Foreground="{StaticResource ForegroundDimBrush}" VerticalAlignment="Center"

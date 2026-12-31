@@ -35,8 +35,6 @@ public sealed record PaneActivityOptions
     public TimeSpan BellDebounce { get; init; } = TimeSpan.FromSeconds(2);
     /// <summary>Notifications (OSC 9/99/777, sterm notify/ask, hook notifications) mark the pane.</summary>
     public bool NotificationsMeanAttention { get; init; } = true;
-    /// <summary>Teams questions mark the pane.</summary>
-    public bool TeamsQuestionsMeanAttention { get; init; } = true;
 
     /// <summary>The tracker options for the user's settings (attention sources, bell, working window).</summary>
     public static PaneActivityOptions FromSettings(ShepherdSettings s) => new()
@@ -46,7 +44,6 @@ public sealed record PaneActivityOptions
         BellFromFocusedPane = s.AttentionBellFromFocusedPane,
         BellDebounce = TimeSpan.FromSeconds(double.IsFinite(s.AttentionBellDebounceSeconds) ? Math.Clamp(s.AttentionBellDebounceSeconds, 0, 60) : 2),
         NotificationsMeanAttention = s.AttentionFromNotifications,
-        TeamsQuestionsMeanAttention = s.AttentionFromTeamsQuestions,
     };
 }
 
@@ -55,8 +52,6 @@ public enum AttentionSource
 {
     /// <summary>OSC 9/99/777, <c>sterm notify</c>/<c>ask</c>, a hook's notification.</summary>
     Notification,
-    /// <summary>A question sent to Teams.</summary>
-    TeamsQuestion,
 }
 
 /// <summary>Published state of one pane.</summary>
@@ -77,7 +72,7 @@ public readonly record struct PaneActivityInfo(PaneActivity State, bool Acknowle
 /// thread, outside the lock, and only for panes whose state actually changed.
 /// </para>
 /// Signals, strongest first: pending attention (notification / question / BEL / hook "needs-input",
-/// cleared by local input, a delivered answer, a prompt marker or an explicit working/idle report) →
+/// cleared by local input, a prompt marker or an explicit working/idle report) →
 /// an explicit hook report (until the next report or <see cref="PaneActivityOptions.ExplicitTimeout"/>
 /// without output) → OSC 9;4 progress → recent output (not the echo of local typing) in an agent pane
 /// → Idle in an agent pane → None. A prompt marker (OSC 133;A / 9;9 …) means the agent exited.
@@ -172,18 +167,12 @@ public sealed class PaneActivityTracker
     });
 
     /// <summary>
-    /// A notification or question was raised from the pane (OSC 9/99/777, sterm notify/ask, Teams
-    /// question). Ignored when that source is turned off.
+    /// A notification or question was raised from the pane (OSC 9/99/777, sterm notify/ask, hook).
+    /// Ignored when that source is turned off.
     /// </summary>
     public void OnAttention(string paneId, AttentionSource source = AttentionSource.Notification) => Update(paneId, (p, _) =>
     {
-        var options = _options();
-        var enabled = source switch
-        {
-            AttentionSource.TeamsQuestion => options.TeamsQuestionsMeanAttention,
-            _ => options.NotificationsMeanAttention,
-        };
-        if (enabled)
+        if (source == AttentionSource.Notification && _options().NotificationsMeanAttention)
             RaiseAttention(paneId, p);
     });
 
@@ -194,14 +183,6 @@ public sealed class PaneActivityTracker
         // Already looking at it: no need to flash the workspace.
         p.Acknowledged = _appActive && string.Equals(paneId, _focusedPaneId, StringComparison.Ordinal);
     }
-
-    /// <summary>An answer from Teams was typed into the pane.</summary>
-    public void OnAnswerDelivered(string paneId) => Update(paneId, (p, _) =>
-    {
-        p.Attention = false;
-        if (p.Explicit == PaneActivity.NeedsInput)
-            p.Explicit = null;
-    });
 
     /// <summary>
     /// BEL (0x07) from the pane: attention when enabled and the pane isn't the one the user is looking

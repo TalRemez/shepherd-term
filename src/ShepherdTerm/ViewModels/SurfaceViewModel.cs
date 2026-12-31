@@ -540,7 +540,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
 
                 DaemonLog($"[DaemonSession:{paneId}] CreateSessionAsync OK: IsExisting={result.IsExisting}, IsRunning={result.IsRunning}, Cwd={result.WorkingDirectory}");
 
-                // Lets Teams answers tell whether the agent the shell was running has exited.
+                // The shell pid: process scans (agent status, resume) look at its children.
                 session.RemoteProcessId = result.ProcessId;
 
                 // Set working directory from daemon response
@@ -710,7 +710,6 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         if (paneId == null) return;
 
         CapturePaneTranscript(paneId, "pane-close");
-        ShepherdTerm.Services.TeamsNotificationBridge.OnPaneClosed(paneId);
         ShepherdTerm.Services.PaneActivityHub.OnPaneClosed(paneId);
 
         // Get adjacent pane before removal

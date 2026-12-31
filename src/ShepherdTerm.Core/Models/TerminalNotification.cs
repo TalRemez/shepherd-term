@@ -22,31 +22,15 @@ public record TerminalNotification
     public NotificationSource Source { get; init; }
 
     /// <summary>
-    /// Expected answers (<c>--options "a,b,c"</c>): listed on the Teams card as a hint ("Reply with
-    /// one of: a · b · c"). Cards have no answer buttons; the user types into the text box.
-    /// </summary>
-    public IReadOnlyList<string>? Options { get; init; }
-
-    /// <summary>
-    /// Numbered menu (<c>--menu "a,b,c"</c>): listed on the Teams card as "Reply with the number:
-    /// 1) a  2) b …". A single-digit answer (1..n) is typed without Enter: single-key menus
-    /// (<c>[Console]::ReadKey</c>, Claude Code / Codex) select on the digit, and an extra Enter would
-    /// answer the next prompt. Any other answer is typed with Enter.
-    /// Takes precedence over <see cref="Options"/>.
-    /// </summary>
-    public IReadOnlyList<string>? Menu { get; init; }
-
-    /// <summary>
-    /// <c>sterm ask</c>: forward to Teams as an answerable question even when two-way replies are
-    /// off for ordinary notifications.
+    /// <c>sterm ask</c>: a question the agent waits on (the timeline records it as a question; without
+    /// a pane id it goes to the focused pane).
     /// </summary>
     public bool Ask { get; init; }
 
     /// <summary>
     /// An update that doesn't wait for a reply (<c>sterm notify --update</c>, or an OSC notification
-    /// starting with <c>[update]</c>). Sent to Teams as an answerable card with an optional reply
-    /// box, never deferred, rate limited like plain notifications, no "still waiting" follow-ups.
-    /// The agent is not waiting: pane status trackers must not treat it as needing input.
+    /// starting with <c>[update]</c>). The agent is not waiting: pane status trackers must not treat
+    /// it as needing input.
     /// </summary>
     public bool IsUpdate { get; init; }
 }

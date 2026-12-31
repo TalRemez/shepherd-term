@@ -58,7 +58,7 @@ public partial class MainWindow
         var surface = ViewModel.SelectedWorkspace?.SelectedSurface;
         if (surface?.FocusedPaneId is not { } paneId || surface.GetSession(paneId) is not { } session)
             return "No focused pane.";
-        var text = TeamsAnswerKeys.SanitizeTypedText(command);
+        var text = TypedText.Sanitize(command);
         if (text.Length == 0)
             return "Nothing to type.";
         session.Write(text);

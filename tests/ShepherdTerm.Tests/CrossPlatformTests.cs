@@ -624,15 +624,6 @@ public class CrossPlatformTests
     }
 
     [Fact]
-    public void UserIdle_IsKnownOnWindowsAndMac_UnknownOnLinux()
-    {
-        var known = UserIdle.TryGetIdleTime(out var idle);
-        idle.Should().BeGreaterThanOrEqualTo(TimeSpan.Zero);
-        if (OperatingSystem.IsLinux())
-            known.Should().BeFalse("Linux has no idle API; callers treat it as not idle");
-    }
-
-    [Fact]
     public async Task UpdateService_Unsupported_IsANoOp()
     {
         var handler = new UpdateServiceTests.FakeHandler();

@@ -93,14 +93,12 @@ public partial class ShepherdSettings
     public bool AttentionFromNotifications { get; set; } = true;
     /// <summary>Agent hooks (<c>sterm hook</c>, Claude Code / Codex) set the pane state; off = state reports and the hook's notification are ignored.</summary>
     public bool AttentionFromHooks { get; set; } = true;
-    /// <summary>A hook "needs your input" (Notification event) also creates a Shepherd Term notification (panel, badge, Teams).</summary>
+    /// <summary>A hook "needs your input" (Notification event) also creates a Shepherd Term notification (panel, badge, toast).</summary>
     public bool AttentionHookCreatesNotification { get; set; } = true;
     /// <summary>A bell even from the pane the user is looking at (while Shepherd Term is active) marks it. Needs <see cref="AgentStatusBellMeansAttention"/>.</summary>
     public bool AttentionBellFromFocusedPane { get; set; } = false;
     /// <summary>Bells within this many seconds of the last one that counted are one attention event (agents ring repeatedly).</summary>
     public double AttentionBellDebounceSeconds { get; set; } = 2;
-    /// <summary>Teams questions (<c>sterm ask</c> sent to Teams) mark the pane.</summary>
-    public bool AttentionFromTeamsQuestions { get; set; } = true;
     /// <summary>Play the Windows "exclamation" sound when a pane starts needing you (at most once per 5 s).</summary>
     public bool AttentionPlaySound { get; set; } = false;
 
@@ -128,74 +126,6 @@ public partial class ShepherdSettings
     public string ResumeCodexCommand { get; set; } = "codex resume {sessionId}";
     /// <summary>Codex when the session id is unknown.</summary>
     public string ResumeCodexLastCommand { get; set; } = "codex resume --last";
-
-    // ── Microsoft Teams notifications ───────────────────────────
-    // The webhook URL itself is a bearer-capability secret and is stored in
-    // the DPAPI secret store (see TeamsNotificationService.WebhookSecretName),
-    // never in settings.json.
-
-    public bool TeamsNotificationsEnabled { get; set; } = false;
-
-    /// <summary>
-    /// Show experimental features (currently the Microsoft Teams integration) in the UI. Off by
-    /// default; anyone who already turned Teams on keeps seeing it (<see cref="ExperimentalVisible"/>).
-    /// </summary>
-    public bool ShowExperimentalFeatures { get; set; } = false;
-
-    /// <summary>Whether experimental UI is shown: the switch is on, or Teams is already in use.</summary>
-    [JsonIgnore]
-    public bool ExperimentalVisible => ShowExperimentalFeatures || TeamsNotificationsEnabled;
-    /// <summary>
-    /// Only forward when no Shepherd Term window is focused/active. Plain notifications raised while Shepherd Term is
-    /// focused are dropped; questions wait until Shepherd Term loses focus or the user goes idle.
-    /// </summary>
-    public bool TeamsOnlyWhenInactive { get; set; } = true;
-    /// <summary>A question that waits because Shepherd Term was focused is sent after this many seconds without input.</summary>
-    public int TeamsQuestionIdleSeconds { get; set; } = 60;
-    /// <summary>
-    /// After an answer from Teams is typed into a pane, wait this many seconds for the pane to print a
-    /// new line; if it doesn't, the agent is probably still waiting and Shepherd Term sends a "still waiting"
-    /// card. 0 turns the follow-up off.
-    /// </summary>
-    public int TeamsFollowUpSeconds { get; set; } = 8;
-    /// <summary>Only forward notifications that come from a coding agent.</summary>
-    public bool TeamsOnlyAgentNotifications { get; set; } = false;
-    /// <summary>Max one Teams message per pane per this many seconds (0 = no limit).</summary>
-    public int TeamsMinIntervalSeconds { get; set; } = 10;
-    public bool TeamsIncludeWorkingDirectory { get; set; } = true;
-    /// <summary>
-    /// "Away from Shepherd Term" (main window toggle): treat Shepherd Term as inactive for Teams, so questions and
-    /// notifications go out right away even while Shepherd Term is focused. Persisted across restarts.
-    /// </summary>
-    public bool TeamsAway { get; set; } = false;
-    /// <summary>Turn Away off again when the user comes back (keyboard/mouse input in Shepherd Term).</summary>
-    public bool TeamsAwayAutoOff { get; set; } = false;
-
-    // ── Teams two-way (ask & answer cards) ──────────────────────
-    // Questions are answered by tapping a button / typing on the Teams card; a Power Automate
-    // flow saves the card submission as <questionId>.json into a OneDrive-synced folder.
-    // Outstanding questions live in teams-ask-state.json, not here.
-
-    /// <summary>Pane notifications become question cards that can be answered from Teams.</summary>
-    public bool TeamsTwoWayReplies { get; set; } = true;
-    /// <summary>OneDrive-synced answers folder ("" = %OneDriveCommercial%\cmux\answers, else %OneDrive%\cmux\answers).</summary>
-    public string TeamsAnswersFolder { get; set; } = "";
-    /// <summary>
-    /// A question, update or "Message an agent" card can be answered for this many hours (1-720:
-    /// up to the flow's 30-day wait limit).
-    /// </summary>
-    public int TeamsQuestionLifetimeHours { get; set; } = 24;
-    /// <summary>
-    /// Keep one "Message an agent" card in the Teams chat (pick a pane, type a message). Only used
-    /// when Teams forwarding is configured. Missing in older settings.json files = on.
-    /// </summary>
-    public bool TeamsMessageCardEnabled { get; set; } = true;
-    /// <summary>
-    /// Your Teams sign-in (UPN): sent as "recipient" so the flow knows whom to message, and (when
-    /// set here) the only responder whose answers are accepted. Empty = the Windows sign-in UPN,
-    /// else the responder learned from the first valid answer.
-    /// </summary>
-    public string TeamsRecipient { get; set; } = "";
 
     // ── Highlighting (render-time recoloring of default-colored output) ──
 

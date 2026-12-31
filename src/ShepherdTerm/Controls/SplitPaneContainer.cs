@@ -240,7 +240,6 @@ public class SplitPaneContainer : ContentControl
         terminal.UserInputWritten += () =>
         {
             ShepherdTerm.Services.AgentDashboardHub.OnLocalInput(paneId); // before the status hub clears "needs you"
-            ShepherdTerm.Services.TeamsNotificationBridge.OnLocalInput(paneId);
             ShepherdTerm.Services.PaneActivityHub.OnLocalInput(paneId);
         };
         terminal.QuickKeysToggleRequested += () => ShepherdTerm.Services.AgentQuickKeysHub.Toggle(paneId);

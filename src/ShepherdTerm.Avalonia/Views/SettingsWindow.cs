@@ -33,9 +33,8 @@ public sealed class SettingsWindowOptions
 /// <summary>
 /// Settings (port of the WPF SettingsWindow): every value is read from and written to
 /// <see cref="SettingsService.Current"/> with the WPF window's keys, defaults, clamps and validation.
-/// Only the keys shown here are written, so keys this window doesn't show (Teams) keep
+/// Only the keys shown here are written, so keys this window doesn't show keep
 /// their values. <c>ShowDialog&lt;bool&gt;</c> returns true after a successful Save.
-/// Not ported: the experimental Teams card.
 /// </summary>
 public sealed partial class SettingsWindow : Window
 {

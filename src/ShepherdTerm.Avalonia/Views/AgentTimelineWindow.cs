@@ -23,9 +23,8 @@ public sealed class AgentTimelineWindow : Window
     [
         ("All events", null),
         ("Status changes", [AgentTimelineEventKind.StateChanged]),
-        ("Notifications & questions", [AgentTimelineEventKind.Notification, AgentTimelineEventKind.Question, AgentTimelineEventKind.TeamsQuestion]),
+        ("Notifications & questions", [AgentTimelineEventKind.Notification, AgentTimelineEventKind.Question]),
         ("Answers", [AgentTimelineEventKind.Answer]),
-        ("Follow-ups", [AgentTimelineEventKind.FollowUp]),
         ("Sessions & resume", [AgentTimelineEventKind.SessionStart, AgentTimelineEventKind.SessionEnd, AgentTimelineEventKind.ResumePrepared]),
     ];
 
@@ -73,7 +72,7 @@ public sealed class AgentTimelineWindow : Window
             FontSize = 11,
             Foreground = _count.Foreground,
             TextWrapping = TextWrapping.Wrap,
-            Text = "! needs you  ⟳ working  ○ idle  ■ no agent  ✉ notification  ? question  ⇗ sent to Teams  ✓ answer  ⟲ follow-up  ↻ resume  ▶ session start  ◼ session end",
+            Text = "! needs you  ⟳ working  ○ idle  ■ no agent  ✉ notification  ? question  ✓ answer  ↻ resume  ▶ session start  ◼ session end",
         };
         DockPanel.SetDock(legend, Dock.Top);
 

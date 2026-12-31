@@ -4,9 +4,10 @@ namespace ShepherdTerm.Core.Services;
 /// Marks an OSC notification (9 / 99 / 777) as an update that doesn't wait for a reply, the OSC
 /// equivalent of <c>sterm notify --update</c>: the title or the body starts with <c>[update]</c>
 /// (case-insensitive), e.g. <c>ESC ] 777;notify;[update] Claude;Tests passed BEL</c> or
-/// <c>ESC ] 9;[update] Tests passed BEL</c>. The marker is removed from the text.
+/// <c>ESC ] 9;[update] Tests passed BEL</c>. The marker is removed from the text, and the pane is
+/// not marked as needing you.
 /// </summary>
-public static class TeamsUpdateMarker
+public static class NotificationUpdateMarker
 {
     public const string Marker = "[update]";
 

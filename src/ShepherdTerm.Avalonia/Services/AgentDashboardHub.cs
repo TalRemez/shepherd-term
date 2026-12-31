@@ -16,7 +16,6 @@ namespace ShepherdTerm.Avalonia.Services;
 /// the existing status events (never changes them): <see cref="PaneActivityTracker.StateChanged"/>,
 /// notifications, agent session records and resume. Records into <see cref="Recorder"/> (in memory,
 /// 500 events per pane) and appends to the daily JSONL files. Nothing here runs per output chunk.
-/// Teams questions / answers / follow-ups are not wired: Teams is WPF-only in this preview.
 /// </summary>
 public static class AgentDashboardHub
 {
@@ -54,7 +53,7 @@ public static class AgentDashboardHub
             {
                 if (string.IsNullOrEmpty(n.PaneId))
                     return;
-                Recorder.OnNotification(n.PaneId, n.Title, n.Body, question: n.Ask || n.Options != null || n.Menu != null);
+                Recorder.OnNotification(n.PaneId, n.Title, n.Body, question: n.Ask);
             };
 
             foreach (var (pane, info) in PaneActivityHub.AgentSessions.All())
@@ -163,7 +162,6 @@ public static class AgentDashboardHub
                             // The branch is known per workspace folder only (no git call per pane).
                             GitBranch = folder == null || AgentDashboard.SameFolder(folder, workspace.WorkingDirectory) ? workspace.GitBranch : null,
                             LastMessage = summary?.LastMessage,
-                            TeamsQuestionPending = summary?.TeamsQuestionPending == true,
                             HadAgent = summary?.HadAgent == true || agent != null,
                             Order = order,
                         });
