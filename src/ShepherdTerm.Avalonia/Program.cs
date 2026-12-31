@@ -18,7 +18,8 @@ internal static class Program
 
     public static AppBuilder BuildAvaloniaApp()
     {
-        var builder = AppBuilder.Configure<App>().UsePlatformDetect().LogToTrace();
+        var builder = AppBuilder.Configure<App>().UsePlatformDetect().LogToTrace()
+            .With(new SkiaOptions { MaxGpuResourceSizeBytes = GpuResourceCacheBytes() });
         if (OperatingSystem.IsWindows())
         {
             builder = builder.With(new Win32PlatformOptions
@@ -34,6 +35,13 @@ internal static class Program
         }
         return builder;
     }
+
+    // Skia's GPU resource cache keeps unused scratch textures up to this budget; Avalonia's default is
+    // ~28 MB and the cache sat at 25 MB with one pane. Resources in use (atlas pages, render targets)
+    // are kept regardless, so a smaller budget only drops idle ones: 8 MB measured -6 to -9 MB private
+    // bytes with no change in the --perf frame times. STERM_AVALONIA_GPU_CACHE_MB overrides (experiments).
+    private static long GpuResourceCacheBytes() =>
+        long.TryParse(Environment.GetEnvironmentVariable("STERM_AVALONIA_GPU_CACHE_MB"), out var mb) && mb >= 0 ? mb << 20 : 8L << 20;
 
     // STERM_AVALONIA_RENDERING=angle|wgl|vulkan|software and STERM_AVALONIA_COMPOSITION=
     // winui|dcomp|lowlatency|redirection select Avalonia's Win32 GPU backend (perf experiments).
