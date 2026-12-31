@@ -13,6 +13,8 @@ namespace ShepherdTerm.ViewModels;
 /// Continuous session saving: session.json is written ~1 s after every layout change (workspace /
 /// surface / pane create, close, split, rename, focus) and every <see cref="ShepherdSettings.AutoSaveIntervalSeconds"/>
 /// (default 30 s), so a forced stop or reboot never loses the layout. Saving on close is unchanged.
+/// Layout changes save the layout only (buffer snapshots are reused); the periodic save also
+/// refreshes the buffer snapshots of panes that had output, on the timer thread (never the UI thread).
 /// </summary>
 public partial class MainViewModel
 {
@@ -35,6 +37,7 @@ public partial class MainViewModel
     ];
 
     private SessionAutoSaver? _autoSaver;
+    private readonly PaneBufferSnapshotCache _autoSaveBuffers = new();
     private SavedWindowState? _lastKnownWindow;
 
     private void StartAutoSave(SavedWindowState? savedWindow)
@@ -43,6 +46,7 @@ public partial class MainViewModel
         var interval = TimeSpan.FromSeconds(Math.Clamp(SettingsService.Current.AutoSaveIntervalSeconds, 5, 3600));
         _autoSaver = new SessionAutoSaver(
             CaptureStateForAutoSave,
+            _autoSaveBuffers,
             state => SessionPersistenceService.Save(state),
             AutoSaveDebounce,
             interval,
@@ -62,7 +66,8 @@ public partial class MainViewModel
         saver?.Dispose();
     }
 
-    private void RequestAutoSave() => _autoSaver?.RequestSave();
+    // Every trigger below is a layout change: buffers are refreshed by the periodic save only.
+    private void RequestAutoSave() => _autoSaver?.RequestLayoutSave();
 
     private void OnMainLayoutPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -116,8 +121,11 @@ public partial class MainViewModel
             RequestAutoSave();
     }
 
-    /// <summary>Runs on a timer thread; the state is built on the UI thread (it reads view models and buffers).</summary>
-    private SessionState? CaptureStateForAutoSave()
+    /// <summary>
+    /// Runs on a timer thread; the layout state is built on the UI thread (it reads view models).
+    /// Buffer snapshots are not taken here: the saver takes them afterwards on its own thread.
+    /// </summary>
+    private AutoSaveCapture? CaptureStateForAutoSave(AutoSaveKind kind)
     {
         var dispatcher = Application.Current?.Dispatcher;
         if (dispatcher == null || dispatcher.HasShutdownStarted || App.IsShuttingDown)
@@ -128,15 +136,18 @@ public partial class MainViewModel
             if (_autoSaver == null || App.IsShuttingDown)
                 return null;
 
+            var panes = new List<(string SurfaceId, string PaneId, ShepherdTerm.Core.Terminal.TerminalSession Session)>();
             foreach (var workspace in Workspaces)
                 foreach (var surface in workspace.Surfaces)
-                    surface.CapturePaneSnapshotsForPersistence();
+                    panes.AddRange(surface.PreparePaneStatesForAutoSave(_autoSaveBuffers));
 
             var (x, y, width, height, maximized) = CurrentWindowBounds();
-            return SessionPersistenceService.BuildState(
+            var capture = new AutoSaveCapture(SessionPersistenceService.BuildState(
                 Workspaces.Select(w => w.Workspace).ToList(),
                 SelectedWorkspace != null ? Workspaces.IndexOf(SelectedWorkspace) : null,
-                x, y, width, height, maximized, SidebarWidth, SidebarVisible, CompactSidebar);
+                x, y, width, height, maximized, SidebarWidth, SidebarVisible, CompactSidebar));
+            capture.AddPanes(panes);
+            return capture;
         }, DispatcherPriority.Background);
     }
 

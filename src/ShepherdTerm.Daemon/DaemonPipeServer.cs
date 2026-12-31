@@ -20,12 +20,38 @@ public sealed class DaemonPipeServer : IDisposable
     {
         public readonly string Id = id;
         public readonly NamedPipeServerStream Pipe = pipe;
-        public readonly Channel<string> Outbox = Channel.CreateUnbounded<string>(
+        public readonly Channel<OutboxItem> Outbox = Channel.CreateUnbounded<OutboxItem>(
             new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
         public Task WriterTask = Task.CompletedTask;
 
-        public void Send(string json) => Outbox.Writer.TryWrite(json);
+        public void Send(string json) => Outbox.Writer.TryWrite(new OutboxItem(json, null, null));
+
+        /// <summary>
+        /// Shell output: queued raw, base64/JSON-encoded later by the writer task, so the ConPTY
+        /// read thread that raised it only pays for an enqueue.
+        /// </summary>
+        public void SendOutput(string paneId, byte[] data) => Outbox.Writer.TryWrite(new OutboxItem(null, paneId, data));
     }
+
+    /// <summary>A pre-serialized line (<see cref="Json"/>) or raw output of a pane.</summary>
+    private readonly record struct OutboxItem(string? Json, string? PaneId, byte[]? Output)
+    {
+        public string ToJson() => Json ?? JsonSerializer.Serialize(new DaemonEvent
+        {
+            Type = DaemonMessageTypes.EventOutput,
+            PaneId = PaneId,
+            Data = Convert.ToBase64String(Output!),
+        });
+    }
+
+    /// <summary>
+    /// Adjacent output events of the same pane in one write batch are merged up to this many raw
+    /// bytes (the size of one ConPTY read), so a burst reaches the app as a few large events
+    /// instead of many small ones (each costs the app a JSON parse, a feed and a redraw request).
+    /// </summary>
+    internal const int MaxCoalescedOutputBytes = 64 * 1024;
+
+    private const int MaxBatchBytes = 1024 * 1024;
 
     private readonly IDaemonSessionHost _host;
     private readonly ConcurrentDictionary<string, ClientState> _clients = new();
@@ -43,8 +69,7 @@ public sealed class DaemonPipeServer : IDisposable
         _host = host;
         PipeName = pipeName;
 
-        _host.RawOutput += (paneId, data) =>
-            SendToOwner(paneId, new DaemonEvent { Type = DaemonMessageTypes.EventOutput, PaneId = paneId, Data = Convert.ToBase64String(data) });
+        _host.RawOutput += SendOutputToOwner;
         _host.SessionExited += (paneId, exitCode) =>
             SendToOwner(paneId, new DaemonEvent { Type = DaemonMessageTypes.EventExited, PaneId = paneId, Data = exitCode.ToString() });
         _host.TitleChanged += (paneId, title) =>
@@ -239,31 +264,87 @@ public sealed class DaemonPipeServer : IDisposable
         LogDaemon($"[PipeServer] Client {client.Id} disconnected (remaining: {ConnectedClients}, sessions: {_host.ActiveSessionCount}).");
     }
 
-    private static async Task WriterLoopAsync(ClientState client)
+    private static Task WriterLoopAsync(ClientState client) => WriterLoopCoreAsync(client, client.Pipe);
+
+    private static async Task WriterLoopCoreAsync(ClientState client, Stream pipe)
     {
         var reader = client.Outbox.Reader;
         var batch = new MemoryStream();
+        var json = new Utf8JsonWriter(batch);
+        var output = new MemoryStream();
+        string? outputPane = null;
+
+        void FlushOutput()
+        {
+            if (outputPane == null) return;
+            WriteOutputEvent(json, batch, outputPane, output.GetBuffer().AsSpan(0, (int)output.Length));
+            outputPane = null;
+            output.SetLength(0);
+        }
+
         try
         {
             while (await reader.WaitToReadAsync().ConfigureAwait(false))
             {
                 batch.SetLength(0);
-                while (batch.Length < 1024 * 1024 && reader.TryRead(out var json))
+                while (batch.Length + output.Length * 4 / 3 < MaxBatchBytes && reader.TryRead(out var item))
                 {
-                    var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+                    if (item.Output != null)
+                    {
+                        // Merge with the previous chunk of the same pane while nothing else came between.
+                        if (outputPane != item.PaneId || output.Length + item.Output.Length > MaxCoalescedOutputBytes)
+                        {
+                            FlushOutput();
+                            outputPane = item.PaneId;
+                        }
+                        output.Write(item.Output, 0, item.Output.Length);
+                        continue;
+                    }
+
+                    FlushOutput();
+                    var bytes = System.Text.Encoding.UTF8.GetBytes(item.Json!);
                     batch.Write(bytes, 0, bytes.Length);
                     batch.WriteByte((byte)'\n');
                 }
+                FlushOutput();
                 if (batch.Length > 0)
-                    await client.Pipe.WriteAsync(batch.GetBuffer().AsMemory(0, (int)batch.Length)).ConfigureAwait(false);
+                    await pipe.WriteAsync(batch.GetBuffer().AsMemory(0, (int)batch.Length)).ConfigureAwait(false);
             }
         }
         catch (Exception)
         {
             // Pipe broken: unblock the reader so the client gets cleaned up.
             client.Outbox.Writer.TryComplete();
-            try { client.Pipe.Dispose(); } catch { }
+            try { pipe.Dispose(); } catch { }
         }
+    }
+
+    /// <summary>
+    /// Writes one <see cref="DaemonEvent"/> output line ({"Type","PaneId","Data"}, the shape
+    /// <c>JsonSerializer.Serialize</c> produces) with the base64 written straight into the batch.
+    /// </summary>
+    private static void WriteOutputEvent(Utf8JsonWriter json, MemoryStream batch, string paneId, ReadOnlySpan<byte> data)
+    {
+        json.Reset(batch);
+        json.WriteStartObject();
+        json.WriteString(nameof(DaemonEvent.Type), DaemonMessageTypes.EventOutput);
+        json.WriteString(nameof(DaemonEvent.PaneId), paneId);
+        json.WriteBase64String(nameof(DaemonEvent.Data), data);
+        json.WriteEndObject();
+        json.Flush();
+        batch.WriteByte((byte)'\n');
+    }
+
+    /// <summary>Test seam: what <see cref="WriterLoopAsync"/> puts on the wire for the queued items.</summary>
+    internal static async Task<string> TestWriteBatchAsync(IEnumerable<(string? Json, string? PaneId, byte[]? Output)> items)
+    {
+        var pipe = new MemoryStream();
+        var client = new ClientState("test", null!);
+        foreach (var (j, pane, data) in items)
+            client.Outbox.Writer.TryWrite(new OutboxItem(j, pane, data));
+        client.Outbox.Writer.TryComplete();
+        await WriterLoopCoreAsync(client, pipe).ConfigureAwait(false);
+        return System.Text.Encoding.UTF8.GetString(pipe.ToArray());
     }
 
     /// <summary>Processes a request as an anonymous client that owns nothing (diagnostics/tests).</summary>
@@ -276,7 +357,24 @@ public sealed class DaemonPipeServer : IDisposable
     {
         var client = new ClientState(id, null!);
         _clients[id] = client;
-        return (id, client.Outbox.Reader);
+        return (id, new SerializingReader(client.Outbox.Reader));
+    }
+
+    /// <summary>Test view of an outbox: one JSON line per queued item (no merging).</summary>
+    private sealed class SerializingReader(ChannelReader<OutboxItem> inner) : ChannelReader<string>
+    {
+        public override bool TryRead([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out string item)
+        {
+            if (inner.TryRead(out var queued))
+            {
+                item = queued.ToJson();
+                return true;
+            }
+            item = null;
+            return false;
+        }
+
+        public override ValueTask<bool> WaitToReadAsync(CancellationToken cancellationToken = default) => inner.WaitToReadAsync(cancellationToken);
     }
 
     /// <summary>Test seam: processes a request on behalf of a pseudo-client added with <see cref="TestAddClient"/>.</summary>
@@ -457,6 +555,14 @@ public sealed class DaemonPipeServer : IDisposable
     {
         if (request.PaneId == null) throw new ArgumentException("PaneId required");
         return Ok(_host.GetSnapshot(request.PaneId));
+    }
+
+    private void SendOutputToOwner(string paneId, byte[] data)
+    {
+        ClientState? owner;
+        lock (_ownerLock) _owners.TryGetValue(paneId, out owner);
+        // Unowned panes keep running; their output is still parsed by the daemon-side session.
+        owner?.SendOutput(paneId, data);
     }
 
     private void SendToOwner(string paneId, DaemonEvent evt)
