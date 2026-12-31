@@ -512,7 +512,34 @@ public sealed class PerfRunner(PerfWindow window, PerfOptions options)
         var compositor = global::Avalonia.Rendering.Composition.ElementComposition.GetElementVisual(window)!.Compositor;
         using var bmp = await compositor.CreateCompositionVisualSnapshot(global::Avalonia.Rendering.Composition.ElementComposition.GetElementVisual(window)!, window.RenderScaling);
         bmp.Save(path, new global::Avalonia.Media.Imaging.PngBitmapEncoderOptions());
-        Report($"[screenshot] {path}");
+        Report($"[screenshot] {path}; {InkSummary(path)}");
+    }
+
+    /// <summary>
+    /// Text evidence that the frame really has content (CI can't look at the PNG): the share of
+    /// pixels that differ from the theme background, and how many distinct colors there are.
+    /// </summary>
+    private static string InkSummary(string pngPath)
+    {
+        // The compositor snapshot can't copy its pixels: decode the PNG we just wrote.
+        using var decoded = SkiaSharp.SKBitmap.Decode(pngPath);
+        if (decoded == null)
+            return "screenshot could not be decoded";
+        int w = decoded.Width, h = decoded.Height;
+        using var rgba = decoded.Copy(SkiaSharp.SKColorType.Rgba8888);
+        var pixels = rgba.Bytes;
+        int ink = 0;
+        var colors = new HashSet<int>();
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            // Theme background is (30, 30, 30); count anything clearly different (BGRA or RGBA alike).
+            int r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+            if (Math.Abs(r - 30) + Math.Abs(g - 30) + Math.Abs(b - 30) > 24)
+                ink++;
+            if (colors.Count < 4096)
+                colors.Add((r << 16) | (g << 8) | b);
+        }
+        return $"{w}x{h} px, {100.0 * ink / (w * h):F1}% non-background pixels, {colors.Count} distinct colors";
     }
 
     private void Memory()
