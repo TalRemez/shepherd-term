@@ -40,8 +40,10 @@ public partial class MainWindow
         _settingsOpen = true;
         try
         {
-            var saved = await new SettingsWindow(section).ShowDialog<bool>(this);
-            if (saved)
+            var window = new SettingsWindow(section);
+            var saved = await window.ShowDialog<bool>(this);
+            // Reset to Defaults writes at once (as in WPF), so it applies even when the window is then cancelled.
+            if (saved || window.SettingsWritten)
             {
                 ApplySettingsToTerminals();
                 ViewModel.RefreshActivity();

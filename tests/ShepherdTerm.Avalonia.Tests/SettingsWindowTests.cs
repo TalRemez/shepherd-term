@@ -30,7 +30,7 @@ public sealed class SettingsWindowTests : IDisposable
         try { Directory.Delete(_dir, recursive: true); } catch (IOException) { }
     }
 
-    private SettingsWindowOptions Options(bool withSterm = true) => new()
+    private SettingsWindowOptions Options(bool withSterm = true, Func<Task<bool>>? confirmReset = null) => new()
     {
         ClaudeSettingsPath = Path.Combine(_dir, "claude", "settings.json"),
         CodexConfigPath = Path.Combine(_dir, "codex", "config.toml"),
@@ -38,6 +38,7 @@ public sealed class SettingsWindowTests : IDisposable
         Fonts = () => ["Cascadia Mono", "Consolas"],
         Presets = new LayoutPresetStore(Path.Combine(_dir, "layouts")),
         UpdatesSupported = true,
+        ConfirmReset = confirmReset,
     };
 
     [AvaloniaFact]
@@ -237,15 +238,44 @@ public sealed class SettingsWindowTests : IDisposable
     }
 
     [AvaloniaFact]
-    public void ResetToDefaults_FillsTheForm_ButSavesNothingUntilSave()
+    public async Task ResetToDefaults_AfterConfirming_WritesAndAppliesAtOnce()
     {
         SettingsService.Current.FontSize = 22;
-        var window = new SettingsWindow("Appearance", Options());
+        SettingsService.Current.PaneHeaderBackground = "#FF1E3A8A";
+        SettingsService.Save();
+        var window = new SettingsWindow("Appearance", Options(confirmReset: () => Task.FromResult(true)));
+        int changed = 0;
+        void Count() => changed++;
+        SettingsService.SettingsChanged += Count;
+        try
+        {
+            (await window.ResetToDefaultsAsync()).Should().BeTrue();
+        }
+        finally
+        {
+            SettingsService.SettingsChanged -= Count;
+        }
 
-        window.ResetToDefaults();
+        var defaults = new ShepherdSettings();
+        window.FontSizeSlider.Value.Should().Be(defaults.FontSize);
+        window.PaneHeaderBackgroundBox.Text.Should().BeEmpty();
+        SettingsService.Current.FontSize.Should().Be(defaults.FontSize, "as in WPF, Reset writes without waiting for Save");
+        SettingsService.ReadFile(SettingsService.DefaultPath).FontSize.Should().Be(defaults.FontSize);
+        changed.Should().Be(1, "open terminals re-apply the defaults");
+        window.SettingsWritten.Should().BeTrue("the main window re-applies even if Settings is then cancelled");
+    }
 
-        window.FontSizeSlider.Value.Should().Be(new ShepherdSettings().FontSize);
+    [AvaloniaFact]
+    public async Task ResetToDefaults_WhenDeclined_ChangesNothing()
+    {
+        SettingsService.Current.FontSize = 22;
+        var window = new SettingsWindow("Appearance", Options(confirmReset: () => Task.FromResult(false)));
+
+        (await window.ResetToDefaultsAsync()).Should().BeFalse();
+
+        window.FontSizeSlider.Value.Should().Be(22);
         SettingsService.Current.FontSize.Should().Be(22);
+        window.SettingsWritten.Should().BeFalse();
     }
 
     [AvaloniaFact]

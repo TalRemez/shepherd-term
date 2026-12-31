@@ -28,6 +28,8 @@ public sealed class SettingsWindowOptions
     public bool? UpdatesSupported { get; init; }
     /// <summary>This computer's release RID (default <see cref="Core.Services.Updates.UpdatePlatform.CurrentRid"/>; null result = no package, the card only says so).</summary>
     public Func<string?>? UpdateRid { get; init; }
+    /// <summary>Asks before Reset to Defaults (default: a Yes/No box; tests answer directly).</summary>
+    public Func<Task<bool>>? ConfirmReset { get; init; }
 }
 
 /// <summary>
@@ -167,8 +169,8 @@ public sealed partial class SettingsWindow : Window
         main.Children.Add(scroll);
 
         var reset = SettingsKit.Button("Reset to Defaults");
-        ToolTip.SetTip(reset, "Fill the form with the default values (nothing is saved until you click Save)");
-        reset.Click += (_, _) => ResetToDefaults();
+        ToolTip.SetTip(reset, "Reset every setting to its default (asks first; saved and applied right away)");
+        reset.Click += async (_, _) => await ResetToDefaultsAsync();
         var cancel = SettingsKit.Button("Cancel");
         cancel.Click += (_, _) => Close(false);
         var save = SettingsKit.Button("Save", accent: true);
@@ -500,8 +502,26 @@ public sealed partial class SettingsWindow : Window
         UpdateThemePreview();
     }
 
-    /// <summary>Reset fills the form with defaults; nothing is written until Save.</summary>
-    internal void ResetToDefaults() => LoadSettingsFrom(new ShepherdSettings());
+    /// <summary>True once this window wrote settings outside Save (Reset to Defaults): the owner re-applies them even after Cancel.</summary>
+    public bool SettingsWritten { get; private set; }
+
+    /// <summary>
+    /// Reset to Defaults, as in WPF: after a confirmation every setting goes back to its default and
+    /// is written and applied at once (<see cref="SettingsService.Reset"/>), then the form shows it.
+    /// Returns false when the user said no (nothing changes).
+    /// </summary>
+    internal async Task<bool> ResetToDefaultsAsync()
+    {
+        var confirm = _options.ConfirmReset ?? (() => SettingsKit.ConfirmAsync(this, "Reset to Defaults",
+            "Reset every setting to its default? This is saved and applied right away.", "Reset", "Cancel"));
+        if (!await confirm())
+            return false;
+        SettingsService.Reset();
+        LoadSettingsFrom(SettingsService.Current);
+        SettingsWritten = true;
+        SettingsService.NotifyChanged();
+        return true;
+    }
 
     /// <summary>
     /// Validates the form and writes it into <see cref="SettingsService.Current"/>, saves the file and
