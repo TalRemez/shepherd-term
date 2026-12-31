@@ -633,7 +633,7 @@ public partial class TerminalControl : FrameworkElement
             // Copy everything the frame needs while holding the buffer lock (cheap: a few
             // thousand struct copies), then draw from the copy with the lock released so output
             // parsing is never blocked by WPF text layout.
-            lock (_session.SyncRoot)
+            using (_session.LockForRead())
             {
                 UpdateScrollFollow(_session.Buffer.ScrollbackCount);
                 // Copies the viewport (remapping rows when collapsed command blocks are in view)
@@ -912,7 +912,7 @@ public partial class TerminalControl : FrameworkElement
     internal Rect? GetCursorRect()
     {
         if (_session == null) return null;
-        lock (_session.SyncRoot)
+        using (_session.LockForRead())
         {
             var buffer = _session.Buffer;
             if (buffer.Rows <= 0 || buffer.Cols <= 0) return null;
@@ -1696,7 +1696,7 @@ public partial class TerminalControl : FrameworkElement
 
         if (clickCount == 2 && _session != null)
         {
-            lock (_session.SyncRoot)
+            using (_session.LockForRead())
                 _selection.SelectWord(_session.Buffer, row, col, ScrollOffsetForRow(row));
         }
         else if (clickCount == 3 && _session != null)
@@ -1949,7 +1949,7 @@ public partial class TerminalControl : FrameworkElement
     {
         if (_session == null) return;
 
-        lock (_session.SyncRoot)
+        using (_session.LockForRead())
         {
             _session.Buffer.ClearScreenAndScrollback();
             _session.Buffer.MoveCursorTo(0, 0);
@@ -1995,7 +1995,7 @@ public partial class TerminalControl : FrameworkElement
     internal void ScrollByLines(int lines)
     {
         if (_session == null) return;
-        lock (_session.SyncRoot)
+        using (_session.LockForRead())
         {
             int scrollback = _session.Buffer.ScrollbackCount;
             _scratchHidden.Clear();

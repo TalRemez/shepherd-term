@@ -276,7 +276,7 @@ public partial class TerminalControl
     {
         if (_session == null)
             return "";
-        lock (_session.SyncRoot)
+        using (_session.LockForRead())
         {
             return _rowMapActive
                 ? _selection.GetSelectedText(_session.Buffer, MappedLine)
@@ -474,7 +474,7 @@ public partial class TerminalControl
         if (_session == null || !_blockOptions.Enabled)
             return false;
 
-        lock (_session.SyncRoot)
+        using (_session.LockForRead())
         {
             var buffer = _session.Buffer;
             var tracker = _session.Blocks;
@@ -502,7 +502,7 @@ public partial class TerminalControl
     {
         if (_session == null)
             return;
-        lock (_session.SyncRoot)
+        using (_session.LockForRead())
             ScrollToLineLocked(block.PromptLine);
         _navBlock = block;
         RequestRender(System.Windows.Threading.DispatcherPriority.Render);
