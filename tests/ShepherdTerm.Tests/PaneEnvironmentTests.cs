@@ -111,10 +111,11 @@ public class PaneEnvironmentTests
 
     [Fact]
     [Trait("Category", "Live")]
+    [Trait("OS", "Windows")]
     public void LiveShell_SeesPaneIds()
     {
         // Spawns a real process under ConPTY; opt in with STERM_LIVE_TESTS=1.
-        if (Environment.GetEnvironmentVariable("STERM_LIVE_TESTS") != "1")
+        if (Environment.GetEnvironmentVariable("STERM_LIVE_TESTS") != "1" || !OperatingSystem.IsWindows())
             return;
 
         using var session = new TerminalSession("live-env", 120, 30);

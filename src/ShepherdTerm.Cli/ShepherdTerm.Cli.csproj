@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>ShepherdTerm.Cli</RootNamespace>
     <AssemblyName>sterm</AssemblyName>
   </PropertyGroup>

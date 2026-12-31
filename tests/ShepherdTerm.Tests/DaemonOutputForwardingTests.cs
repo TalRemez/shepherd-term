@@ -139,10 +139,11 @@ public class DaemonOutputForwardingTests
 
     // The daemon's read loop is TerminalSession.ProcessReadChunk: RawOutputReceived (forward) before the parse.
     [Trait("Category", "Live")]
+    [Trait("OS", "Windows")]
     [Fact]
     public void RealShell_DaemonForwardsOutputBeforeParsingIt()
     {
-        if (Environment.GetEnvironmentVariable("STERM_LIVE_TESTS") != "1")
+        if (Environment.GetEnvironmentVariable("STERM_LIVE_TESTS") != "1" || !OperatingSystem.IsWindows())
             return;
 
         using var mgr = new DaemonSessionManager();

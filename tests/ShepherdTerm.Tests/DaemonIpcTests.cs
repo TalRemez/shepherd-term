@@ -422,7 +422,7 @@ public class DaemonIpcServerTests
     public async Task Server_MalformedLines_DoNotKillConnection()
     {
         using var d = new InProcDaemon();
-        using var pipe = new NamedPipeClientStream(".", d.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        using var pipe = new NamedPipeClientStream(".", PipeEndpoint.StreamName(d.PipeName), PipeDirection.InOut, PipeOptions.Asynchronous);
         await pipe.ConnectAsync(5000);
         var reader = new PipeLineReader(pipe);
         await pipe.WriteAsync(Encoding.UTF8.GetBytes("{garbage\n\n[1]\n{\"Id\":5,\"Type\":\"PING\"}\n"));
@@ -441,7 +441,7 @@ public class DaemonIpcServerTests
     public async Task Server_SplitUtf8AcrossReads_IsDecodedCorrectly()
     {
         using var d = new InProcDaemon();
-        using var pipe = new NamedPipeClientStream(".", d.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        using var pipe = new NamedPipeClientStream(".", PipeEndpoint.StreamName(d.PipeName), PipeDirection.InOut, PipeOptions.Asynchronous);
         await pipe.ConnectAsync(5000);
 
         const string cwd = "C:\\Ünï\\世界😀";
@@ -469,7 +469,7 @@ public class DaemonIpcServerTests
         using var d = new InProcDaemon();
         for (int i = 0; i < 5; i++)
         {
-            using var p = new NamedPipeClientStream(".", d.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            using var p = new NamedPipeClientStream(".", PipeEndpoint.StreamName(d.PipeName), PipeDirection.InOut, PipeOptions.Asynchronous);
             p.Connect(5000);
         }
         var client = d.Connect();
@@ -507,8 +507,10 @@ public class DaemonIpcServerTests
     }
 
     [Fact]
+    [Trait("OS", "Windows")]
     public void CurrentUserSecurity_GrantsOnlyCurrentUser()
     {
+        if (!OperatingSystem.IsWindows()) return; // a pipe DACL; Unix sockets use CurrentUserOnly instead
         var sec = DaemonPipeServer.CreateCurrentUserSecurity();
         var rules = sec.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<PipeAccessRule>().ToList();
         rules.Should().ContainSingle();
@@ -1037,10 +1039,11 @@ public class PipeLineReaderTests
 public class DaemonIpcLiveTests
 {
     [Trait("Category", "Live")]
+    [Trait("OS", "Windows")]
     [Fact]
     public async Task RealShell_EchoRoundTrip()
     {
-        if (Environment.GetEnvironmentVariable("STERM_LIVE_TESTS") != "1")
+        if (Environment.GetEnvironmentVariable("STERM_LIVE_TESTS") != "1" || !OperatingSystem.IsWindows())
             return;
 
         var pipe = NewPipeName();
