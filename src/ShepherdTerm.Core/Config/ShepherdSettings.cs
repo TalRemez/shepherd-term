@@ -30,6 +30,8 @@ public partial class ShepherdSettings
     public string DefaultShell { get; set; } = "";
     public string DefaultShellArgs { get; set; } = "";
     public int ScrollbackLines { get; set; } = 10_000;
+    /// <summary>Lines scrolled per mouse-wheel notch; 0 = the Windows setting.</summary>
+    public int ScrollLinesPerNotch { get; set; } = 0;
     public bool BellSound { get; set; } = false;
     public bool VisualBell { get; set; } = true;
     public bool BracketedPaste { get; set; } = true;

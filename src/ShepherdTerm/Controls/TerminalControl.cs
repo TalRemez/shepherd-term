@@ -2015,7 +2015,10 @@ public partial class TerminalControl : FrameworkElement
     /// Lines to scroll for a wheel delta (negative = up), using the Windows "lines per notch"
     /// setting and carrying sub-line remainders between events.
     /// </summary>
-    internal int WheelLines(int delta) => WheelLines(delta, SystemParameters.WheelScrollLines, ref _wheelRemainder);
+    internal int WheelLines(int delta) => WheelLines(delta, LinesPerNotch(SettingsService.Current.ScrollLinesPerNotch, SystemParameters.WheelScrollLines), ref _wheelRemainder);
+
+    /// <summary>The app's own "lines per notch" setting wins; 0 (or less) falls back to the Windows setting.</summary>
+    internal static int LinesPerNotch(int appSetting, int windowsSetting) => appSetting > 0 ? appSetting : windowsSetting;
 
     internal static int WheelLines(int delta, int linesPerNotch, ref int remainder)
     {

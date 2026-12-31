@@ -39,4 +39,19 @@ public class WheelScrollTests
         int rem = 0;
         TerminalControl.WheelLines(-120, -1, ref rem).Should().Be(10);
     }
+
+    [Theory]
+    [InlineData(0, 3, 3)]
+    [InlineData(-1, 3, 3)]
+    [InlineData(1, 3, 1)]
+    [InlineData(5, 3, 5)]
+    public void LinesPerNotch_AppSettingWins_ZeroMeansWindows(int app, int windows, int expected) =>
+        TerminalControl.LinesPerNotch(app, windows).Should().Be(expected);
+
+    [Fact]
+    public void WheelLines_OneLinePerNotch_ScrollsOneLinePerNotch()
+    {
+        int rem = 0;
+        TerminalControl.WheelLines(120, TerminalControl.LinesPerNotch(1, 3), ref rem).Should().Be(-1);
+    }
 }

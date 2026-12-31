@@ -13,6 +13,7 @@ namespace ShepherdTerm.Views;
 public partial class SettingsWindow : Window
 {
     private const string SecretMask = "********";
+    private static readonly int[] ScrollSpeedChoices = [1, 2, 3, 5];
     private bool _suppressTerminalColorEvents;
     private bool _suppressThemeSync;
     private bool _clearOpenAiKey;
@@ -96,6 +97,12 @@ public partial class SettingsWindow : Window
 
         ShellArgsBox.Text = s.DefaultShellArgs;
         ScrollbackBox.Text = s.ScrollbackLines.ToString();
+        ScrollSpeedCombo.Items.Clear();
+        ScrollSpeedCombo.Items.Add($"Windows setting ({SystemParameters.WheelScrollLines} lines)");
+        foreach (var n in ScrollSpeedChoices)
+            ScrollSpeedCombo.Items.Add(n == 1 ? "1 line per notch" : $"{n} lines per notch");
+        int speedIndex = Array.IndexOf(ScrollSpeedChoices, s.ScrollLinesPerNotch);
+        ScrollSpeedCombo.SelectedIndex = s.ScrollLinesPerNotch <= 0 ? 0 : speedIndex >= 0 ? speedIndex + 1 : 0;
         VisualBellCheck.IsChecked = s.VisualBell;
         BracketedPasteCheck.IsChecked = s.BracketedPaste;
 
@@ -215,6 +222,7 @@ public partial class SettingsWindow : Window
         s.DefaultShell = ShellCombo.SelectedValue as string ?? "";
         s.DefaultShellArgs = ShellArgsBox.Text;
         if (int.TryParse(ScrollbackBox.Text, out int sb)) s.ScrollbackLines = sb;
+        s.ScrollLinesPerNotch = ScrollSpeedCombo.SelectedIndex > 0 ? ScrollSpeedChoices[ScrollSpeedCombo.SelectedIndex - 1] : 0;
         s.VisualBell = VisualBellCheck.IsChecked == true;
         s.BracketedPaste = BracketedPasteCheck.IsChecked == true;
 

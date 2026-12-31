@@ -595,6 +595,19 @@
                                      HorizontalAlignment="Left" />
                         </Grid>
 
+                        <!-- Scroll speed -->
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Scroll speed" Style="{StaticResource SectionLabel}" />
+                            <ComboBox x:Name="ScrollSpeedCombo" Grid.Column="1" Style="{StaticResource SettingsCombo}"
+                                      Background="#FF1A1A1A" Foreground="{StaticResource ForegroundBrush}"
+                                      Width="220" HorizontalAlignment="Left"
+                                      ToolTip="Lines scrolled per mouse-wheel notch" />
+                        </Grid>
+
                         <!-- Visual Bell -->
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
