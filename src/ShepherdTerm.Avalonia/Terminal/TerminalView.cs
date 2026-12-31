@@ -85,6 +85,7 @@ public sealed partial class TerminalView : Control
         _metrics = CellMetrics.For(new FontMetricsKey(_theme.FontFamily, _theme.FontSize, 1.0));
 
         _onFrameDrawnUi = OnFrameDrawnUi;
+        _pacedBuild = OnPacedBuild;
         Focusable = true;
         ClipToBounds = true;
         Cursor = new Cursor(StandardCursorType.Ibeam);
@@ -240,7 +241,32 @@ public sealed partial class TerminalView : Control
             DispatcherTimer.RunOnce(RunQueuedRender, InFlightTimeout);
             return;
         }
+        BuildPaced();
+    }
+
+    private bool _pacedBuildPending;
+    private readonly Action _pacedBuild;
+
+    /// <summary>Builds now, or at the end of the current display refresh period if the last frame was built less than one period ago.</summary>
+    private void BuildPaced()
+    {
+        if (_pacedBuildPending)
+            return;
+        long last = LastBuildTimestamp;
+        if (last != 0 && Stopwatch.GetElapsedTime(last) < FramePacer.MinFrameInterval)
+        {
+            _pacedBuildPending = true;
+            FramePacer.Schedule(last + (long)(FramePacer.MinFrameInterval.TotalSeconds * Stopwatch.Frequency), _pacedBuild);
+            return;
+        }
         BuildAndSendFrame();
+    }
+
+    private void OnPacedBuild()
+    {
+        _pacedBuildPending = false;
+        if (Volatile.Read(ref _renderQueued) == 1)
+            BuildAndSendFrame();
     }
 
     // Latency probe (perf harness): the first frame built after a timestamp, then when it's drawn.
@@ -283,7 +309,7 @@ public sealed partial class TerminalView : Control
     {
         _inFlightSequence = 0;
         if (Volatile.Read(ref _renderQueued) == 1)
-            BuildAndSendFrame();
+            BuildPaced();
     }
 
     /// <summary>Builds the frame now and hands it to the render thread (UI thread).</summary>
@@ -306,6 +332,7 @@ public sealed partial class TerminalView : Control
         Stats.OnFrameBuilt(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
         LastBuiltSequence = frame.Sequence;
         LastBuildTimestamp = Stopwatch.GetTimestamp();
+        frame.BuiltTimestamp = LastBuildTimestamp;
         Volatile.Write(ref _inFlightSequence, frame.Sequence);
         _inFlightSince = LastBuildTimestamp;
         _visual.SendHandlerMessage(frame);

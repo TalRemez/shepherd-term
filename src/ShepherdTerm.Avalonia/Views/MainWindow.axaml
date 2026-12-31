@@ -76,7 +76,7 @@
             <Button Grid.Column="2" Classes="icon" Content="⇤" x:Name="CompactSidebarButton"
                     Command="{Binding ToggleCompactSidebarCommand}" />
           </Grid>
-          <TextBox DockPanel.Dock="Top" x:Name="WorkspaceFilterBox" Watermark="Filter workspaces" Margin="8,0,8,6"
+          <TextBox DockPanel.Dock="Top" x:Name="WorkspaceFilterBox" PlaceholderText="Filter workspaces" Margin="8,0,8,6"
                    FontSize="12" Background="{DynamicResource InputBackgroundBrush}" />
           <StackPanel DockPanel.Dock="Bottom" x:Name="SidebarFooter" Margin="8,4,8,8" Spacing="2">
             <Button x:Name="NotificationsButton" Classes="icon" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"

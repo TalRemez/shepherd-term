@@ -117,6 +117,9 @@ try
         Query("PANE.SEND", new() { ["paneId"] = pane, ["text"] = "x" });
         var frame = capture.WaitForChange(baseline, t0, 1000);
         latencies.Add(frame is { } f ? Stopwatch.GetElapsedTime(t0, f).TotalMilliseconds : double.NaN);
+        // STERM_E2E_TRACE=<file>: raw QPC "sent screen" per sample (pairs with the app's STERM_FRAME_TRACE).
+        if (Environment.GetEnvironmentVariable("STERM_E2E_TRACE") is { } trace && frame is { } shown)
+            File.AppendAllText(trace, $"{t0} {shown}{Environment.NewLine}");
     }
     Native.SetWindowPos(hwnd, -2 /* HWND_NOTOPMOST */, 0, 0, 0, 0, 0x1 | 0x2 | 0x10);
     Console.WriteLine($"desktop frames seen {capture.FrameCount}, window changes {capture.ChangeCount}");

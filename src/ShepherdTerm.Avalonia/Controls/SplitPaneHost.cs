@@ -79,7 +79,7 @@ public sealed class SplitPaneHost : ContentControl
     private void OnPaneActivityChanged(string paneId, PaneActivityInfo info)
     {
         if (_chrome.TryGetValue(paneId, out var chrome))
-            chrome.Apply(info.State);
+            chrome.Apply(info.State, info.Acknowledged);
     }
 
     private void RefreshActivityChrome()
@@ -150,7 +150,8 @@ public sealed class SplitPaneHost : ContentControl
         }
         pane.Refresh();
         _chrome[paneId] = pane.Chrome;
-        pane.Chrome.Apply(surface.GetPaneActivity(paneId).State);
+        var activity = surface.GetPaneActivity(paneId);
+        pane.Chrome.Apply(activity.State, activity.Acknowledged);
         return pane;
     }
 

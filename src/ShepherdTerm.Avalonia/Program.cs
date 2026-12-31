@@ -26,6 +26,10 @@ internal static class Program
                 RenderingMode = RenderingModeFromEnvironment(),
                 CompositionMode = CompositionModeFromEnvironment(),
                 ShouldRenderOnUIThread = Environment.GetEnvironmentVariable("STERM_AVALONIA_UITHREAD_RENDER") == "1",
+                // A DXGI composition swapchain instead of DComp virtual surfaces: one vblank less from
+                // "frame drawn" to "on screen" (measured with bench/perf/screen-latency: ~44 → ~30 ms
+                // keystroke → echo on screen, at parity with the WPF app). STERM_AVALONIA_SWAPCHAIN=0 turns it off.
+                UseCompositionSwapChain = Environment.GetEnvironmentVariable("STERM_AVALONIA_SWAPCHAIN") != "0",
             });
         }
         return builder;

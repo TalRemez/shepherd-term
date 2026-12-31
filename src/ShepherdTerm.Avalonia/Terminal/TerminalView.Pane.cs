@@ -87,14 +87,18 @@ public sealed partial class TerminalView
         };
         var search = new MenuItem { Header = "Search", InputGesture = Shortcuts.Gesture("F", shift: true) };
         search.Click += (_, _) => SearchRequested?.Invoke();
-        return new ContextMenu
+        var items = new List<object>
         {
-            ItemsSource = new object[]
-            {
-                copy, paste, selectAll, new Separator(), splitRight, splitDown, new Separator(), zoom, close, new Separator(), clear, search,
-            },
+            copy, paste, selectAll, new Separator(), splitRight, splitDown, new Separator(), zoom, close, new Separator(), clear, search,
         };
+        // Feature partials add their entries (command blocks, agent quick keys).
+        ExtendContextMenuBlocks(items);
+        ExtendContextMenuQuickKeys(items);
+        return new ContextMenu { ItemsSource = items };
     }
+
+    partial void ExtendContextMenuBlocks(List<object> items);
+    partial void ExtendContextMenuQuickKeys(List<object> items);
 
     private void ClearTerminalView()
     {

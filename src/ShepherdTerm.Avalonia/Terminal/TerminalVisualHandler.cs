@@ -96,6 +96,7 @@ public sealed class RenderStats
             _latency[j % Capacity] = Stopwatch.GetElapsedTime(frame.ChangeTimestamp, timestamp).TotalMilliseconds;
         }
         LastDrawCalls = drawCalls;
+        FrameTrace.Record(frame.ChangeTimestamp, frame.BuiltTimestamp, timestamp);
         Volatile.Write(ref LastDrawnTimestamp, timestamp);
         Volatile.Write(ref LastDrawnSequence, frame.Sequence);
         Interlocked.Exchange(ref _drawnSignal, null)?.TrySetResult(frame.Sequence);
@@ -134,4 +135,30 @@ public sealed class RenderStats
 
     private static List<double> Copy(double[] ring, long count) =>
         ring.Take((int)Math.Min(count, Capacity)).ToList();
+}
+
+/// <summary>
+/// Opt-in per-frame latency trace (<c>STERM_FRAME_TRACE=&lt;file&gt;</c>): one line per drawn frame with
+/// the raw Stopwatch (QPC) timestamps "change built drawn", so an external tool that timestamps the
+/// screen with the same clock can split end-to-end latency into its phases. Off by default.
+/// </summary>
+internal static class FrameTrace
+{
+    private static readonly string? Path = Environment.GetEnvironmentVariable("STERM_FRAME_TRACE");
+    private static readonly ConcurrentQueue<string> Lines = new();
+    private static readonly Timer? Flusher = Path == null ? null : new Timer(_ => Flush(), null, 500, 500);
+
+    public static void Record(long change, long built, long drawn)
+    {
+        if (Path != null && Flusher != null)
+            Lines.Enqueue($"{change} {built} {drawn}");
+    }
+
+    private static void Flush()
+    {
+        if (Lines.IsEmpty || Path == null) return;
+        var batch = new List<string>();
+        while (Lines.TryDequeue(out var l)) batch.Add(l);
+        try { File.AppendAllLines(Path, batch); } catch { }
+    }
 }

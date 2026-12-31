@@ -131,6 +131,9 @@ public sealed class ActivityBadge : StackPanel
     /// <summary>Tooltip / screen reader text override (e.g. "2 panes need you · 1 working").</summary>
     public static readonly StyledProperty<string?> DescriptionProperty =
         AvaloniaProperty.Register<ActivityBadge, string?>(nameof(Description));
+    /// <summary>The user has seen this pane (clicked or focused it): needs-you stays visible but stops pulsing.</summary>
+    public static readonly StyledProperty<bool> AcknowledgedProperty =
+        AvaloniaProperty.Register<ActivityBadge, bool>(nameof(Acknowledged));
 
     private readonly Grid _dotHost = new() { Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly Ellipse _dot = new() { Width = 10, Height = 10 };
@@ -157,6 +160,7 @@ public sealed class ActivityBadge : StackPanel
         StateProperty.Changed.AddClassHandler<ActivityBadge>((b, _) => b.Render());
         KindProperty.Changed.AddClassHandler<ActivityBadge>((b, _) => b.Render());
         DescriptionProperty.Changed.AddClassHandler<ActivityBadge>((b, _) => b.Render());
+        AcknowledgedProperty.Changed.AddClassHandler<ActivityBadge>((b, _) => b.Render());
     }
 
     public ActivityBadge()
@@ -192,6 +196,7 @@ public sealed class ActivityBadge : StackPanel
     public PaneActivity State { get => GetValue(StateProperty); set => SetValue(StateProperty, value); }
     public ActivityBadgeKind Kind { get => GetValue(KindProperty); set => SetValue(KindProperty, value); }
     public string? Description { get => GetValue(DescriptionProperty); set => SetValue(DescriptionProperty, value); }
+    public bool Acknowledged { get => GetValue(AcknowledgedProperty); set => SetValue(AcknowledgedProperty, value); }
 
     /// <summary>The non-color cue currently shown ("!", spinner, "" for idle/none).</summary>
     public string GlyphText { get; private set; } = "";
@@ -244,7 +249,7 @@ public sealed class ActivityBadge : StackPanel
             StopSpin();
         }
 
-        var pulse = state == PaneActivity.NeedsInput && animate && o.Pulse && IsAttached;
+        var pulse = state == PaneActivity.NeedsInput && animate && o.Pulse && !Acknowledged && IsAttached;
         if (pulse && _pulse == null)
             _pulse = ActivityVisualSettings.StartPulse(this, OpacityProperty);
         else if (!pulse)
@@ -379,6 +384,7 @@ public sealed class AttentionFlash : Border
 public sealed class PaneActivityChrome(Border header, Border frame, ActivityBadge badge, IBrush frameDefault)
 {
     private PaneActivity _state;
+    private bool _acknowledged;
     private CancellationTokenSource? _pulse;
 
     public ActivityBadge Badge { get; } = badge;
@@ -386,14 +392,16 @@ public sealed class PaneActivityChrome(Border header, Border frame, ActivityBadg
     public IBrush? FrameBrush => frame.BorderBrush;
     public bool IsPulsing => _pulse != null;
 
-    public void Apply(PaneActivity state)
+    public void Apply(PaneActivity state, bool acknowledged = false)
     {
         _state = state;
+        _acknowledged = acknowledged;
         var o = ActivityVisualSettings.Current;
         if (!o.Enabled)
             state = PaneActivity.None;
         header.BorderThickness = new Thickness(0, 0, 0, 2);
         Badge.State = state;
+        Badge.Acknowledged = acknowledged;
         _pulse?.Cancel();
         _pulse = null;
         switch (state)
@@ -412,7 +420,8 @@ public sealed class PaneActivityChrome(Border header, Border frame, ActivityBadg
                 break;
             case PaneActivity.NeedsInput:
                 var accent = new SolidColorBrush(o.NeedsInput);
-                if (o.Pulse && o.Animations)
+                // Once the user clicked or focused the pane it stays red with "!", but stops pulsing.
+                if (o.Pulse && o.Animations && !acknowledged)
                     _pulse = ActivityVisualSettings.StartPulse(accent, Brush.OpacityProperty);
                 header.BorderBrush = accent;
                 frame.BorderBrush = accent;
@@ -422,7 +431,7 @@ public sealed class PaneActivityChrome(Border header, Border frame, ActivityBadg
     }
 
     /// <summary>Re-applies after a settings change.</summary>
-    public void Refresh() => Apply(_state);
+    public void Refresh() => Apply(_state, _acknowledged);
 
     public void Detach()
     {

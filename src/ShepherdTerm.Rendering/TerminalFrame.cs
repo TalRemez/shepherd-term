@@ -92,6 +92,8 @@ public sealed class TerminalFrame
     public long Sequence;
     /// <summary>Stopwatch timestamp of the oldest change this frame shows (latency probes; 0 = unknown).</summary>
     public long ChangeTimestamp;
+    /// <summary>Stopwatch timestamp when the UI thread finished building the frame (latency tracing).</summary>
+    public long BuiltTimestamp;
 
     public void Reset()
     {
@@ -102,6 +104,7 @@ public sealed class TerminalFrame
         ScrollIndicator = null;
         BellFlash = NotificationRing = FocusRing = false;
         ChangeTimestamp = 0;
+        BuiltTimestamp = 0;
     }
 
     public void AddBackground(int row, int col, int span, uint argb, RectKind kind = RectKind.Cell)
