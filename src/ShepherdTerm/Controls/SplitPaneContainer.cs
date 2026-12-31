@@ -19,6 +19,8 @@ public class SplitPaneContainer : ContentControl
     private readonly Dictionary<string, TerminalControl> _terminalCache = [];
     // Status accents of the panes currently shown (rebuilt with the layout).
     private readonly Dictionary<string, PaneActivityChrome> _activityChrome = [];
+    // Agent quick-key bars of the panes currently shown (rebuilt with the layout).
+    private readonly Dictionary<string, AgentQuickKeyBar> _quickKeyBars = [];
 
     public event Action? SearchRequested;
 
@@ -36,8 +38,14 @@ public class SplitPaneContainer : ContentControl
         {
             ActivityVisualSettings.Changed -= RefreshActivityChrome;
             ActivityVisualSettings.Changed += RefreshActivityChrome;
+            ShepherdTerm.Services.AgentQuickKeysHub.PaneChanged -= OnQuickKeysChanged;
+            ShepherdTerm.Services.AgentQuickKeysHub.PaneChanged += OnQuickKeysChanged;
         };
-        Unloaded += (_, _) => ActivityVisualSettings.Changed -= RefreshActivityChrome;
+        Unloaded += (_, _) =>
+        {
+            ActivityVisualSettings.Changed -= RefreshActivityChrome;
+            ShepherdTerm.Services.AgentQuickKeysHub.PaneChanged -= OnQuickKeysChanged;
+        };
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -85,6 +93,29 @@ public class SplitPaneContainer : ContentControl
             chrome.Apply(info.State);
     }
 
+    /// <summary>A pane's agent or the quick-key settings changed (empty id = all panes). UI thread.</summary>
+    private void OnQuickKeysChanged(string paneId)
+    {
+        if (paneId.Length == 0)
+        {
+            foreach (var pane in _quickKeyBars.Keys)
+                UpdateQuickKeys(pane);
+        }
+        else if (_quickKeyBars.ContainsKey(paneId))
+        {
+            UpdateQuickKeys(paneId);
+        }
+    }
+
+    private void UpdateQuickKeys(string paneId)
+    {
+        if (!_quickKeyBars.TryGetValue(paneId, out var bar))
+            return;
+        bar.SetKeys(ShepherdTerm.Services.AgentQuickKeysHub.ButtonsFor(paneId), ShepherdTerm.Services.AgentQuickKeysHub.AgentLabel(paneId));
+        if (_terminalCache.TryGetValue(paneId, out var terminal))
+            terminal.QuickKeysMenuChecked = ShepherdTerm.Services.AgentQuickKeysHub.MenuState(paneId);
+    }
+
     /// <summary>Re-applies the status accents (settings changed).</summary>
     public void RefreshActivityChrome()
     {
@@ -118,6 +149,7 @@ public class SplitPaneContainer : ContentControl
         if (_surface == null) return;
 
         _activityChrome.Clear();
+        _quickKeyBars.Clear();
 
         // Zoom mode: show only the focused pane full-size
         if (_surface.IsZoomed && _surface.FocusedPaneId != null)
@@ -194,6 +226,7 @@ public class SplitPaneContainer : ContentControl
             ShepherdTerm.Services.TeamsNotificationBridge.OnLocalInput(paneId);
             ShepherdTerm.Services.PaneActivityHub.OnLocalInput(paneId);
         };
+        terminal.QuickKeysToggleRequested += () => ShepherdTerm.Services.AgentQuickKeysHub.Toggle(paneId);
         terminal.IsPaneFocused = paneId == _surface?.FocusedPaneId;
         terminal.IsSurfaceZoomed = _surface?.IsZoomed == true;
 
@@ -300,6 +333,16 @@ public class SplitPaneContainer : ContentControl
         header.Child = headerGrid;
 
         panel.Children.Add(header);
+
+        // Agent quick keys: docked below the terminal, so the grid (and ConPTY) shrinks by the bar.
+        var quickKeys = new AgentQuickKeyBar { Target = terminal };
+        DockPanel.SetDock(quickKeys, Dock.Bottom);
+        terminal.ThemeApplied += quickKeys.RefreshColors;
+        panel.SizeChanged += (_, e) => quickKeys.SetHostSize(e.NewSize);
+        panel.Children.Add(quickKeys);
+        _quickKeyBars[paneId] = quickKeys;
+        UpdateQuickKeys(paneId);
+
         panel.Children.Add(terminal);
 
         var focusedAccent = GetThemeColor("AccentColor");
