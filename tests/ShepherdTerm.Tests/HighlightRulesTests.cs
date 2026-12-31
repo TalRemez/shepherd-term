@@ -521,6 +521,25 @@ public class HighlightEngineTests
         cache.GetRowStyles(row).IsEmpty.Should().BeTrue();
         cache.Misses.Should().Be(2);
     }
+
+    [Fact]
+    public void RowCache_WhenFull_KeepsRecentlyUsedRows()
+    {
+        // The rows on screen are used every frame: filling the cache with scrollback rows must
+        // not evict them all at once (that re-ran every rule on every visible row).
+        var cache = new HighlightRowCache(capacity: 8) { Rules = Defaults };
+        var onScreen = Row("error on screen");
+        cache.GetRowStyles(onScreen);
+
+        for (int i = 0; i < 20; i++)
+        {
+            cache.GetRowStyles(Row($"error in scrollback {i}"));
+            cache.GetRowStyles(onScreen);
+        }
+
+        cache.Misses.Should().Be(21, "only the new rows are evaluated");
+        cache.Count.Should().BeLessThanOrEqualTo(8);
+    }
 }
 
 /// <summary>Highlighting must keep large scrolls smooth.</summary>

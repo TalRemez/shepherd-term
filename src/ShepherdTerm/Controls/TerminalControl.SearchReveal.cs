@@ -16,7 +16,7 @@ public partial class TerminalControl
             return -1;
 
         int scrollbackCount;
-        lock (_session.SyncRoot)
+        using (_session.LockForRead())
             scrollbackCount = _session.Buffer.ScrollbackCount;
 
         int rows = Math.Max(1, _rows);

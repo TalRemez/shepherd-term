@@ -315,6 +315,7 @@ public class RenderPerfTests(ITestOutputHelper output)
             var framesPerKey = new List<double>();
             for (int i = 0; i < 40; i++)
             {
+                Thread.Sleep(20); // ~50 keys/s: faster than anyone types
                 int f0 = Frame();
                 var sw = Stopwatch.StartNew();
                 h.Control.HandleTextInput("a");
@@ -326,7 +327,10 @@ public class RenderPerfTests(ITestOutputHelper output)
                 feeder.Join();
                 long t0 = Stopwatch.GetTimestamp();
                 int before = Frame();
-                Sta.DoEvents(DispatcherPriority.ApplicationIdle);
+                // Renders are capped at about one per display frame, so a frame may be deferred
+                // to the next composition tick: pump until it is drawn (or give up after 500 ms).
+                while (Frame() == before && Stopwatch.GetElapsedTime(t0).TotalMilliseconds < 500)
+                    Sta.DoEvents(DispatcherPriority.ApplicationIdle);
                 keyToEchoFrame.Add(Frame() > before ? Stopwatch.GetElapsedTime(t0).TotalMilliseconds : double.NaN);
                 framesPerKey.Add(Frame() - f0);
             }

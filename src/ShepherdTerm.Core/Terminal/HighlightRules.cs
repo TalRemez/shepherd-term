@@ -305,7 +305,12 @@ public sealed class HighlightRowCache(int capacity = 4096)
 {
     private readonly record struct Entry(string Text, ushort[] Styles);
 
-    private readonly Dictionary<int, Entry> _entries = [];
+    // Two generations: when the current one fills up it becomes the previous one (instead of
+    // clearing everything), and hits there are promoted. Clearing outright dropped the rows on
+    // screen too, so the frame after the cache filled up (long scrollback sessions) re-ran
+    // every rule on every visible row.
+    private Dictionary<int, Entry> _entries = [];
+    private Dictionary<int, Entry> _previous = [];
     private char[] _text = [];
     private HighlightRuleSet _rules = HighlightRuleSet.Empty;
 
@@ -318,8 +323,12 @@ public sealed class HighlightRowCache(int capacity = 4096)
                 return;
             _rules = value;
             _entries.Clear();
+            _previous.Clear();
         }
     }
+
+    /// <summary>Cached rows (both generations).</summary>
+    public int Count => _entries.Count + _previous.Count;
 
     public int Hits { get; private set; }
     public int Misses { get; private set; }
@@ -346,15 +355,31 @@ public sealed class HighlightRowCache(int capacity = 4096)
             return hit.Styles;
         }
 
+        if (_previous.TryGetValue(hash, out hit) && text.SequenceEqual(hit.Text))
+        {
+            Hits++;
+            _previous.Remove(hash);
+            Add(hash, hit);
+            return hit.Styles;
+        }
+
         Misses++;
         var s = new string(text);
         var styles = _rules.Evaluate(s, out bool timedOut);
         if (timedOut)
             return styles; // incomplete: evaluate again next frame instead of caching it
-        if (_entries.Count >= capacity)
-            _entries.Clear();
-        _entries[hash] = new Entry(s, styles);
+        Add(hash, new Entry(s, styles));
         return styles;
+    }
+
+    private void Add(int hash, Entry entry)
+    {
+        if (_entries.Count >= Math.Max(1, capacity / 2) && !_entries.ContainsKey(hash))
+        {
+            (_previous, _entries) = (_entries, _previous);
+            _entries.Clear();
+        }
+        _entries[hash] = entry;
     }
 }
 
