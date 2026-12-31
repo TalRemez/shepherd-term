@@ -197,6 +197,20 @@ jobs:
           pkill -f "sterm-daemon.*--instance ciapp"
           exit 0
 
+      # End to end through the CLI only: start the packaged app (own instance + daemon), then
+      # `sterm workspace create` / `send` / `pane text` / `pane list`; the shell must compute and echo
+      # a marker, and the pane must come back after an app restart (daemon reattach).
+      - name: End-to-end smoke (sterm → app → daemon → shell)
+        if: always()
+        shell: bash
+        env:
+          E2E_HOME: ${{ runner.temp }}/sterm-e2e-home
+          E2E_OUT: ${{ runner.temp }}/out/e2e
+          E2E_LAUNCH: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }}
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then BIN="dist/macos-${{ matrix.rid }}/Shepherd Term.app/Contents/MacOS"; else BIN="dist/linux-${{ matrix.rid }}"; fi
+          bash scripts/e2e-smoke.sh "$BIN" cie2e
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
