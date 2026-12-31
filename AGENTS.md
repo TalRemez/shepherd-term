@@ -78,7 +78,7 @@ More Avalonia rules:
 
 - On a Windows host the app also builds `net10.0-windows10.0.17763.0` (Windows toasts, `#if WINDOWS`); a Windows release must publish that framework (`-f net10.0-windows10.0.17763.0`). macOS/Linux only build `net10.0`.
 - OS notifications pass title and body as **separate process arguments** (`osascript` reads them via `on run argv`; `notify-send` gets `--` first, markup escaped); never splice user text into script text. URLs open via `ArgumentList` (`open` / `xdg-open` / shell-execute), http/https/ftp/file only.
-- Updates off Windows: check and show the release page only; never download or run anything.
+- Updates off Windows: check, then link the release page and this computer's package (`UpdatePlatform.PackageFor`, https github.com links only), opened in the browser via `open` / `xdg-open` (`UpdateHub.BrowserStartInfo`, URL as one `ArgumentList` entry); never download or run anything in-app.
 - Command blocks: the block snapshot is `BlockLayout.Prepare`, taken in `TerminalView.BuildFrame` inside the same `LockForRead` as the viewport copy; mouse code uses `TerminalView.CellFromPoint` (accounts for the gutter, which is a whole number of cells). Overlay text goes through `UiText` (memoised; keep slow paths out of lambdas on the fast path). `BlockFrameTests.Build_SteadyState_WithBlocksOn_DoesNotAllocate` guards the no-allocation rule.
 - In-pane search copies the pane text under the lock and searches the copy off the UI thread (regex timeout, debounce, cancellation); highlights are stored by absolute line.
 - `TextBox.TextChanged` is raised after the assignment returns: don't guard programmatic text changes with a "loading" flag, compare against the value you set. Code-built `FuncDataTemplate`s use `supportsRecycling: false` and handle a null item.
@@ -90,10 +90,12 @@ Commands:
 dotnet test tests/ShepherdTerm.Rendering.Tests --filter "Category!=Perf"
 dotnet test tests/ShepherdTerm.Avalonia.Tests
 dotnet run --project src/ShepherdTerm.Avalonia -- --instance dev --home $env:TEMP\sterm-dev   # separate instance
-bash scripts/package-macos.sh [osx-arm64|osx-x64] [version]                                 # unsigned .app (on macOS)
+bash scripts/package-macos.sh [osx-arm64|osx-x64] [version]                                 # unsigned .app + zip + dmg + .sha256 (on macOS)
+bash scripts/sign-macos.sh [osx-arm64|osx-x64] [version]                                    # sign/notarise/staple; no-op without the secrets (docs/macos-signing.md)
+bash scripts/package-linux.sh [linux-x64] [version]                                         # tar.gz + .sha256 (app, daemon, CLI, .desktop, icon)
 ```
 
-CI for the port: `.github/workflows/avalonia-port.yml` (pushes to `avalonia-port` only; Windows, macOS, Linux).
+CI for the port: `.github/workflows/avalonia-port.yml` (pushes to `avalonia-port` only; Windows, macOS, Linux). Release assets for macOS/Linux: `.github/workflows/avalonia-release-macos.yml` (dispatch / `avalonia-port-2`; builds and collects a `release-assets` artifact, never creates tags or releases).
 
 ## 2. Key files
 
@@ -267,7 +269,7 @@ Toolchain: .NET 10 SDK, C# 14 (`LangVersion 14`), nullable enabled, implicit usi
 
 **Updates & releases**
 - **One version:** `<Version>` lives only in `Directory.Build.props` (release builds pass `-p:Version` from the tag). The app reads it from `AssemblyInformationalVersion` (`SemVersion.FromAssembly`, the SDK's `+commit` suffix is ignored). Don't put `<Version>` in a csproj.
-- **Release asset contract:** `ShepherdTerm-<version>-win-x64.zip` (self-contained, ReadyToRun app + CLI + daemon at the zip root, never single-file: the daemon build id hashes `sterm-daemon.dll`/`ShepherdTerm.Core.dll`) plus `ShepherdTerm-<version>-win-x64.zip.sha256` in sha256sum format. `ReleaseInfo.ZipAsset`/`ChecksumAsset`, `build-release.ps1` and `install-release.ps1` must agree.
+- **Release asset contract:** `ShepherdTerm-<version>-win-x64.zip` (self-contained, ReadyToRun app + CLI + daemon at the zip root, never single-file: the daemon build id hashes `sterm-daemon.dll`/`ShepherdTerm.Core.dll`) plus `ShepherdTerm-<version>-win-x64.zip.sha256` in sha256sum format. `ReleaseInfo.ZipAsset`/`ChecksumAsset`, `build-release.ps1` and `install-release.ps1` must agree. Other platforms (Avalonia app, linked only, never installed in-app): `ShepherdTerm-<version>-osx-arm64.dmg`/`.zip`, `-osx-x64.dmg`/`.zip` (`package-macos.sh`, one build per arch: the self-contained .NET output can't be lipo'd), `-linux-x64.tar.gz` (`package-linux.sh`), each with a `.sha256`; `ReleaseInfo.AssetFor(rid, ext)`/`ChecksumFor(asset)` and `UpdatePlatform` (OS/arch → RID, dmg before zip) select them.
 - **Never install silently.** Checks only report; `UpdateHub` installs only after the user clicks Update. No checksum asset, an unparsable one, a mismatch, or a mismatch with GitHub's `digest` = refuse (and delete the zip). `UpdateService` never throws, sends `User-Agent`, times out after 10 s, and on 403/429 waits for `x-ratelimit-reset`/`Retry-After` without sending anything (also for manual checks). The repository setting must match `owner/name` (`IsValidRepository`).
 - **The daemon is stopped only with consent** (`UpdaterDaemonPolicy`): no live sessions → stop; live or unknown count → ask (`RestartWarning`), "No" cancels the update; app not connected → the script cancels if a daemon runs from the install folder. The updater script only touches processes whose path is in the install folder.
 - **Script injection:** every value in the generated updater script goes through `UpdaterScriptBuilder.Quote` (single-quoted literal; `'` and U+2018–U+201B doubled); the version must parse as `SemVersion`; the file is written UTF-8 **with BOM** (Windows PowerShell 5.1 reads BOM-less scripts as ANSI). Tests parse a hostile-path script with PowerShell's real parser: keep that test.
