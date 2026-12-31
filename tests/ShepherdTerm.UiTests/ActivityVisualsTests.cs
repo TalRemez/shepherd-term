@@ -42,6 +42,23 @@ public class ActivityVisualsTests
     }
 
     [Fact]
+    public void Pane_NeedsInputAcknowledged_StaysMarkedButStopsPulsing() => WithOptions(new ActivityVisualOptions(), () =>
+    {
+        var chrome = NewPane(out _, out var frame);
+
+        chrome.Apply(PaneActivity.NeedsInput);
+        chrome.IsPulsing.Should().BeTrue();
+        chrome.Badge.IsPulsing.Should().BeTrue();
+
+        // Clicking/focusing the pane acknowledges it: still red with "!", no pulse.
+        chrome.Apply(PaneActivity.NeedsInput, acknowledged: true);
+        chrome.IsPulsing.Should().BeFalse();
+        chrome.Badge.IsPulsing.Should().BeFalse();
+        chrome.Badge.GlyphText.Should().Be("!");
+        frame.BorderBrush.Should().NotBe(Brushes.Gray);
+    });
+
+    [Fact]
     public void PaneHeader_GetsTheBrushOfEachState() => WithOptions(new ActivityVisualOptions(), () =>
     {
         var chrome = NewPane(out _, out var frame);

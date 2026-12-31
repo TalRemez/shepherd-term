@@ -90,7 +90,7 @@ public class SplitPaneContainer : ContentControl
     private void OnPaneActivityChanged(string paneId, ShepherdTerm.Core.Services.PaneActivityInfo info)
     {
         if (_activityChrome.TryGetValue(paneId, out var chrome))
-            chrome.Apply(info.State);
+            chrome.Apply(info.State, info.Acknowledged);
     }
 
     /// <summary>A pane's agent or the quick-key settings changed (empty id = all panes). UI thread.</summary>
@@ -356,7 +356,8 @@ public class SplitPaneContainer : ContentControl
             BorderThickness = new Thickness(1),
         };
         var chrome = new PaneActivityChrome(header, frame, activityBadge, frameBrush);
-        chrome.Apply(_surface?.GetPaneActivity(paneId).State ?? ShepherdTerm.Core.Services.PaneActivity.None);
+        var activity = _surface?.GetPaneActivity(paneId) ?? default;
+        chrome.Apply(activity.State, activity.Acknowledged);
         _activityChrome[paneId] = chrome;
         return frame;
     }

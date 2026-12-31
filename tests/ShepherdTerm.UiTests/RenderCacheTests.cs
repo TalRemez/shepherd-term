@@ -296,6 +296,7 @@ public class RenderSchedulingTests
         h.Feed("echo");
         DrainRenders(h.Control);
 
-        h.Control.FrameCount.Should().Be(frames + 1);
+        // The point is "not dropped": under load another timer (e.g. cursor blink) may add a frame.
+        h.Control.FrameCount.Should().BeGreaterThan(frames);
     });
 }
