@@ -30,6 +30,8 @@ public sealed class SettingsWindowOptions
     public Func<string?>? UpdateRid { get; init; }
     /// <summary>Whether the macOS Option-key card is shown (default: macOS only).</summary>
     public bool? MacKeyboard { get; init; }
+    /// <summary>Asks before Reset to Defaults (default: a Yes/No box; tests answer directly).</summary>
+    public Func<Task<bool>>? ConfirmReset { get; init; }
 }
 
 /// <summary>
@@ -168,8 +170,8 @@ public sealed partial class SettingsWindow : Window
         main.Children.Add(scroll);
 
         var reset = SettingsKit.Button("Reset to Defaults");
-        ToolTip.SetTip(reset, "Fill the form with the default values (nothing is saved until you click Save)");
-        reset.Click += (_, _) => ResetToDefaults();
+        ToolTip.SetTip(reset, "Reset every setting to its default (asks first; saved and applied right away)");
+        reset.Click += async (_, _) => await ResetToDefaultsAsync();
         var cancel = SettingsKit.Button("Cancel");
         cancel.Click += (_, _) => Close(false);
         var save = SettingsKit.Button("Save", accent: true);
@@ -242,6 +244,7 @@ public sealed partial class SettingsWindow : Window
         _themePreview.BorderBrush = SettingsKit.Border;
         _themePreview.Child = _themePreviewText;
         s.Children.Add(SettingsKit.Row("Theme", SettingsKit.Horizontal(ThemeCombo, _themePreview)));
+        s.Children.Add(BuildPaneHeaderRow());
 
         OpacitySlider.ValueChanged += (_, _) => _opacityText.Text = $"{OpacitySlider.Value:P0}";
         s.Children.Add(SettingsKit.Row("Opacity", SettingsKit.Horizontal(OpacitySlider, _opacityText)));
@@ -328,7 +331,8 @@ public sealed partial class SettingsWindow : Window
         s.Children.Add(SettingsKit.Row("Default Shell", ShellCombo));
         s.Children.Add(SettingsKit.Row("Shell Arguments", ShellArgsBox));
         s.Children.Add(SettingsKit.Row("Scrollback Lines", ScrollbackBox));
-        ScrollSpeedCombo.ItemsSource = new[] { "Default (3 lines per notch)" }
+        // 0 = the Windows "lines per notch" setting (as in WPF); macOS/Linux have none, so 0 is 3 lines there.
+        ScrollSpeedCombo.ItemsSource = new[] { ScrollSpeedDefaultLabel(Services.WheelScroll.SystemLinesPerNotch()) }
             .Concat(ScrollSpeedChoices.Select(n => n == 1 ? "1 line per notch" : $"{n} lines per notch"))
             .ToList();
         s.Children.Add(SettingsKit.Row("Scroll speed", ScrollSpeedCombo));
@@ -336,6 +340,10 @@ public sealed partial class SettingsWindow : Window
         s.Children.Add(SettingsKit.Row("Bracketed Paste", BracketedPasteCheck));
         s.Children.Add(BuildBlockSettingsCard());
     }
+
+    internal static string ScrollSpeedDefaultLabel(int? systemLines) => systemLines is { } n
+        ? $"Windows setting ({n} {(n == 1 ? "line" : "lines")})"
+        : $"Default ({Services.WheelScroll.DefaultLinesPerNotch} lines per notch)";
 
     private ColorField[] TerminalColorFields => [BackgroundColor, ForegroundColor, CursorColor, SelectionColor];
 
@@ -460,6 +468,7 @@ public sealed partial class SettingsWindow : Window
         _opacityText.Text = $"{OpacitySlider.Value:P0}";
         CursorStyleCombo.SelectedItem = CursorStyles.FirstOrDefault(c => string.Equals(c, s.CursorStyle, StringComparison.OrdinalIgnoreCase)) ?? "bar";
         CursorBlinkCheck.IsChecked = s.CursorBlink;
+        LoadPaneHeaderSettings(s);
 
         var shellIndex = _shells.FindIndex(sh => string.Equals(sh.Path, s.DefaultShell, StringComparison.OrdinalIgnoreCase));
         ShellCombo.SelectedIndex = shellIndex >= 0 ? shellIndex : _shells.Count > 0 ? 0 : -1;
@@ -502,8 +511,26 @@ public sealed partial class SettingsWindow : Window
         UpdateThemePreview();
     }
 
-    /// <summary>Reset fills the form with defaults; nothing is written until Save.</summary>
-    internal void ResetToDefaults() => LoadSettingsFrom(new ShepherdSettings());
+    /// <summary>True once this window wrote settings outside Save (Reset to Defaults): the owner re-applies them even after Cancel.</summary>
+    public bool SettingsWritten { get; private set; }
+
+    /// <summary>
+    /// Reset to Defaults, as in WPF: after a confirmation every setting goes back to its default and
+    /// is written and applied at once (<see cref="SettingsService.Reset"/>), then the form shows it.
+    /// Returns false when the user said no (nothing changes).
+    /// </summary>
+    internal async Task<bool> ResetToDefaultsAsync()
+    {
+        var confirm = _options.ConfirmReset ?? (() => SettingsKit.ConfirmAsync(this, "Reset to Defaults",
+            "Reset every setting to its default? This is saved and applied right away.", "Reset", "Cancel"));
+        if (!await confirm())
+            return false;
+        SettingsService.Reset();
+        LoadSettingsFrom(SettingsService.Current);
+        SettingsWritten = true;
+        SettingsService.NotifyChanged();
+        return true;
+    }
 
     /// <summary>
     /// Validates the form and writes it into <see cref="SettingsService.Current"/>, saves the file and
@@ -533,6 +560,7 @@ public sealed partial class SettingsWindow : Window
         s.Opacity = OpacitySlider.Value;
         s.CursorStyle = CursorStyleCombo.SelectedItem as string ?? "bar";
         s.CursorBlink = CursorBlinkCheck.IsChecked == true;
+        SavePaneHeaderSettings(s);
 
         s.DefaultShell = ShellCombo.SelectedIndex >= 0 && ShellCombo.SelectedIndex < _shells.Count ? _shells[ShellCombo.SelectedIndex].Path : s.DefaultShell;
         s.DefaultShellArgs = ShellArgsBox.Text ?? "";

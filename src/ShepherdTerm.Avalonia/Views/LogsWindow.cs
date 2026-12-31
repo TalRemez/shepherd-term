@@ -16,11 +16,16 @@ namespace ShepherdTerm.Avalonia.Views;
 /// Command logs (port of the WPF LogsWindow): pick a date, filter by workspace / tab / pane / text,
 /// copy a command, insert it into the focused pane (typed, no Enter) or run it there; open the logs
 /// and terminal-capture folders or the session vault. Names come from the open workspaces, then
-/// session.json, else short ids.
+/// session.json, else short ids. Click a column header to sort by it (again = reverse; ▲/▼ marks
+/// the column); the default is newest first.
 /// </summary>
 public sealed class LogsWindow : Window
 {
     private const string ColumnLayout = "70,150,120,72,*,190,44,72";
+    internal static readonly string[] ColumnNames = ["Time", "Workspace", "Tab", "Pane", "Command", "Working Dir", "Exit", "Duration"];
+    internal const int TimeColumn = 0;
+    private const int ExitColumn = 6;
+    private const int DurationColumn = 7;
 
     private readonly CommandLogService _log;
     private readonly MainViewModel? _owner;
@@ -32,6 +37,11 @@ public sealed class LogsWindow : Window
     private readonly TextBlock _summary = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0), FontSize = 12 };
     private readonly TextBlock _status = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private bool _suppressFilterEvents;
+    private readonly List<Button> _headerButtons = [];
+
+    /// <summary>The column the rows are sorted by (<see cref="ColumnNames"/> index) and the direction.</summary>
+    internal int SortColumn { get; private set; } = TimeColumn;
+    internal bool SortDescending { get; private set; } = true;
 
     internal ComboBox DateCombo { get; } = new() { Width = 140 };
     internal ComboBox WorkspaceFilter { get; } = new() { Width = 200 };
@@ -99,7 +109,7 @@ public sealed class LogsWindow : Window
         foreach (var (combo, name) in new[] { (WorkspaceFilter, "Workspace filter"), (SurfaceFilter, "Tab filter"), (PaneFilter, "Pane filter"), (DateCombo, "Date") })
             global::Avalonia.Automation.AutomationProperties.SetName(combo, name);
 
-        var header = RowGrid(["Time", "Workspace", "Tab", "Pane", "Command", "Working Dir", "Exit", "Duration"], header: true);
+        var header = HeaderGrid();
         header.Margin = new Thickness(10, 0, 10, 4);
         EntriesList.ItemTemplate = new global::Avalonia.Controls.Templates.FuncDataTemplate<Row>((row, _) => row is null ? new Panel() :
             RowGrid([row.Time, row.Workspace, row.Surface, row.Pane, row.Command, row.Directory, row.Exit, row.Entry.DurationDisplay], header: false), supportsRecycling: false);
@@ -147,6 +157,95 @@ public sealed class LogsWindow : Window
     }
 
     private static Control Spacer() => new Border { Width = 12 };
+
+    /// <summary>Column headers as flat buttons: a click sorts by that column (again = reverse).</summary>
+    private Grid HeaderGrid()
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions(ColumnLayout) };
+        for (int i = 0; i < ColumnNames.Length; i++)
+        {
+            int column = i;
+            var button = new Button
+            {
+                Template = Controls.FlatButton.Template,
+                Background = Brushes.Transparent,
+                Foreground = SettingsKit.ForegroundDim,
+                FontSize = 11,
+                FontWeight = FontWeight.SemiBold,
+                Padding = new Thickness(0),
+                Margin = new Thickness(0, 0, 8, 0),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Cursor = new Cursor(StandardCursorType.Hand),
+            };
+            ToolTip.SetTip(button, $"Sort by {ColumnNames[i]}");
+            button.Click += (_, _) => SortBy(column);
+            Grid.SetColumn(button, i);
+            grid.Children.Add(button);
+            _headerButtons.Add(button);
+        }
+        UpdateHeaderLabels();
+        return grid;
+    }
+
+    /// <summary>Header text with the sort mark (a glyph, not a color): ▲ ascending, ▼ descending.</summary>
+    internal string HeaderLabel(int column) =>
+        column == SortColumn ? $"{ColumnNames[column]} {(SortDescending ? "▼" : "▲")}" : ColumnNames[column];
+
+    private void UpdateHeaderLabels()
+    {
+        for (int i = 0; i < _headerButtons.Count; i++)
+        {
+            _headerButtons[i].Content = HeaderLabel(i);
+            global::Avalonia.Automation.AutomationProperties.SetName(_headerButtons[i], i == SortColumn
+                ? $"{ColumnNames[i]}, sorted {(SortDescending ? "descending" : "ascending")}"
+                : $"Sort by {ColumnNames[i]}");
+        }
+    }
+
+    /// <summary>Sorts by <paramref name="column"/>: the same column again reverses; a new one starts ascending (Time: newest first).</summary>
+    internal void SortBy(int column)
+    {
+        if (column < 0 || column >= ColumnNames.Length)
+            return;
+        if (column == SortColumn)
+        {
+            SortDescending = !SortDescending;
+        }
+        else
+        {
+            SortColumn = column;
+            SortDescending = column == TimeColumn;
+        }
+        UpdateHeaderLabels();
+        ApplyFilters();
+    }
+
+    /// <summary>Rows sorted by a column; ties keep newest first. Exit and Duration sort numerically, unknown values (running) last.</summary>
+    internal static IEnumerable<Row> Sort(IEnumerable<Row> rows, int column, bool descending)
+    {
+        var newestFirst = rows.OrderByDescending(r => r.Entry.StartedAt).ToList();
+        if (column == TimeColumn)
+            return descending ? newestFirst : Enumerable.Reverse(newestFirst);
+        if (column is ExitColumn or DurationColumn)
+        {
+            Func<Row, double?> key = column == ExitColumn ? r => r.Entry.ExitCode : r => r.Entry.Duration?.TotalMilliseconds;
+            var known = newestFirst.Where(r => key(r) != null);
+            var sorted = descending ? known.OrderByDescending(r => key(r)) : known.OrderBy(r => key(r));
+            return sorted.Concat(newestFirst.Where(r => key(r) == null));
+        }
+        Func<Row, string> text = column switch
+        {
+            1 => r => r.Workspace,
+            2 => r => r.Surface,
+            3 => r => r.Pane,
+            4 => r => r.Command,
+            _ => r => r.Directory,
+        };
+        return descending
+            ? newestFirst.OrderByDescending(text, StringComparer.OrdinalIgnoreCase)
+            : newestFirst.OrderBy(text, StringComparer.OrdinalIgnoreCase);
+    }
 
     private static Grid RowGrid(string[] cells, bool header)
     {
@@ -270,9 +369,8 @@ public sealed class LogsWindow : Window
             query = query.Where(e => e.Command?.Contains(search, StringComparison.OrdinalIgnoreCase) == true
                 || e.WorkingDirectory?.Contains(search, StringComparison.OrdinalIgnoreCase) == true);
 
-        var rows = query.OrderByDescending(e => e.StartedAt)
-            .Select(e => new Row(e, WorkspaceName(e.WorkspaceId), SurfaceName(e.SurfaceId), ShortId(e.PaneId)))
-            .ToList();
+        var rows = Sort(query.Select(e => new Row(e, WorkspaceName(e.WorkspaceId), SurfaceName(e.SurfaceId), ShortId(e.PaneId))),
+            SortColumn, SortDescending).ToList();
         EntriesList.ItemsSource = rows;
         _summary.Text = rows.Count == _entriesForDate.Count
             ? (rows.Count == 1 ? "1 entry" : $"{rows.Count} entries")

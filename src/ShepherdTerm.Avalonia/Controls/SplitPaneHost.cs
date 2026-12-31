@@ -56,8 +56,20 @@ public sealed class SplitPaneHost : ContentControl
     public SplitPaneHost()
     {
         ActivityVisualSettings.Changed += RefreshActivityChrome;
+        PaneHeaderSettings.Changed += RefreshHeaderStyles;
         AgentQuickKeysHub.PaneChanged += OnQuickKeysChanged;
     }
+
+    /// <summary>Re-applies the pane header colors to every cached pane (settings changed, no rebuild).</summary>
+    public void RefreshHeaderStyles()
+    {
+        foreach (var pane in _cache.Values.SelectMany(d => d.Values))
+            pane.ApplyHeaderColors();
+    }
+
+    /// <summary>The header background and title brushes of a pane of the current tab (tests).</summary>
+    internal (IBrush? Background, IBrush? Title)? HeaderBrushesFor(string paneId) =>
+        _surface != null && _cache.TryGetValue(_surface, out var panes) && panes.TryGetValue(paneId, out var pane) ? pane.HeaderBrushes : null;
 
     /// <summary>A pane's agent or the quick-key settings changed (empty id = all panes). UI thread.</summary>
     private void OnQuickKeysChanged(string paneId)
@@ -236,6 +248,7 @@ public sealed class SplitPaneHost : ContentControl
         private readonly Border _focusMark;
         private readonly TextBlock _title;
         private readonly IBrush _frameDefault;
+        private readonly PaneHeaderStyle _headerStyle;
 
         public TerminalView Terminal { get; } = new();
         public PaneActivityChrome Chrome { get; }
@@ -294,6 +307,8 @@ public sealed class SplitPaneHost : ContentControl
             dock.SizeChanged += (_, e) => QuickKeys.SetHostSize(e.NewSize);
             Child = dock;
             Chrome = new PaneActivityChrome(_header, this, badge, _frameDefault);
+            _headerStyle = new PaneHeaderStyle(_header, _title, close);
+            ApplyHeaderColors();
 
             Terminal.GotFocus += (_, _) => _surface.FocusPane(_paneId);
             Terminal.UserInputWritten += () => _host.RaiseLocalInput(_paneId);
@@ -337,6 +352,16 @@ public sealed class SplitPaneHost : ContentControl
             SetFocused(_paneId == _surface.FocusedPaneId);
             UpdateQuickKeys();
         }
+
+        /// <summary>Header background/title colors (Settings → Appearance → Pane header), also the sticky command header.</summary>
+        public void ApplyHeaderColors()
+        {
+            var colors = PaneHeaderSettings.Current;
+            _headerStyle.Apply(colors);
+            Terminal.StickyHeaderColors = colors;
+        }
+
+        public (IBrush? Background, IBrush? Title) HeaderBrushes => (_header.Background, _title.Foreground);
 
         public void UpdateQuickKeys()
         {

@@ -16,17 +16,18 @@ public sealed record PaneHeaderOptions
 
     public bool IsDefault => Background == null && Foreground == null;
 
-    public static PaneHeaderOptions FromSettings(ShepherdSettings s) => new()
+    /// <summary>Parsing and the contrast rule live in Core (<see cref="PaneHeaderColors"/>, shared with the Avalonia app).</summary>
+    public static PaneHeaderOptions FromSettings(ShepherdSettings s)
     {
-        Background = ParseOrNull(s.PaneHeaderBackground),
-        Foreground = ParseOrNull(s.PaneHeaderForeground),
-    };
+        var colors = PaneHeaderColors.FromSettings(s);
+        return new() { Background = ToColor(colors.Background), Foreground = ToColor(colors.Foreground) };
+    }
 
     /// <summary>The title color on <paramref name="background"/>: the user's choice, else automatic contrast.</summary>
-    public Color TitleOn(Color background) => Foreground ?? ActivityVisualSettings.ContrastOn(background);
+    public Color TitleOn(Color background) =>
+        Foreground ?? ToColor(PaneHeaderColors.ContrastOn(new Core.Terminal.TerminalColor(background.R, background.G, background.B)))!.Value;
 
-    private static Color? ParseOrNull(string? hex) =>
-        TerminalThemes.TryParseHexColor(hex, out var c) ? Color.FromRgb(c.R, c.G, c.B) : null;
+    private static Color? ToColor(Core.Terminal.TerminalColor? c) => c is { } v ? Color.FromRgb(v.R, v.G, v.B) : null;
 }
 
 /// <summary>The current <see cref="PaneHeaderOptions"/> (UI thread). Pane containers re-apply on <see cref="Changed"/>.</summary>

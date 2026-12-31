@@ -35,6 +35,23 @@ public sealed partial class TerminalView
         }
     }
 
+    /// <summary>
+    /// Pane header colors (Settings → Appearance → Pane header), also used by the sticky command
+    /// header. Default = derived from the terminal background as before.
+    /// </summary>
+    public PaneHeaderColors StickyHeaderColors
+    {
+        get => _builder.HeaderColors;
+        set
+        {
+            if (value == _builder.HeaderColors)
+                return;
+            _builder.HeaderColors = value;
+            if (_builder.StickyBlock != null)
+                RequestRender();
+        }
+    }
+
     /// <summary>Width of the block gutter left of the cell grid in DIPs (0 when off).</summary>
     public double GridLeft => _blocks.Options.GutterCells * _metrics.CellWidth;
 

@@ -21,6 +21,7 @@ public partial class MainWindow
         InitNotifications();
         InitSearch();
         InitMacMenu();      // macOS menu bar (no-op elsewhere)
+        InitTabs();
         AddPaletteSource(FeaturePaletteItems);
     }
 
@@ -39,8 +40,11 @@ public partial class MainWindow
         if (!handled) handled = SearchShortcut(key, primary, shift, alt);
     }
 
-    partial void ExtendWorkspaceMenu(WorkspaceViewModel workspace, List<object> items) =>
+    partial void ExtendWorkspaceMenu(WorkspaceViewModel workspace, List<object> items)
+    {
+        ExtendSidebarWorkspaceMenu(workspace, items);
         ExtendLayoutsWorkspaceMenu(workspace, items);
+    }
 
     /// <summary>Command palette entries contributed by the features.</summary>
     private IEnumerable<PaletteEntry> FeaturePaletteItems() =>
