@@ -113,6 +113,7 @@ public partial class SettingsWindow : Window
         AutoSaveBox.Text = s.AutoSaveIntervalSeconds.ToString();
         LoadResumeSettings(s);
         LoadAgentDashboardSettings(s);
+        LoadQuickKeySettings(s);
         LoadBlockSettings(s);
         LoadUpdateSettings(s);
         LogRetentionDaysBox.Text = Math.Clamp(s.CommandLogRetentionDays, 0, 3650).ToString();
@@ -209,6 +210,9 @@ public partial class SettingsWindow : Window
 
     private bool SaveSettings()
     {
+        // Validate the quick-key lists first: an invalid key sequence saves nothing.
+        if (!TryReadQuickKeySettings(out var quickKeys))
+            return false;
         var s = SettingsService.Current;
         s.FontFamily = FontFamilyCombo.SelectedItem as string ?? FontFamilyCombo.Text;
         s.FontSize = (int)Math.Round(FontSizeSlider.Value);
@@ -233,6 +237,7 @@ public partial class SettingsWindow : Window
         if (int.TryParse(AutoSaveBox.Text, out int asv)) s.AutoSaveIntervalSeconds = asv;
         SaveResumeSettings(s);
         SaveAgentDashboardSettings(s);
+        ApplyQuickKeySettings(s, quickKeys);
         SaveBlockSettings(s);
         SaveUpdateSettings(s);
         if (int.TryParse(LogRetentionDaysBox.Text, out int retentionDays))

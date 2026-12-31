@@ -113,6 +113,8 @@ public partial class TerminalControl : FrameworkElement
         ClosePaneRequested = null;
         SearchRequested = null;
         UserInputWritten = null;
+        ThemeApplied = null;
+        QuickKeysToggleRequested = null;
     }
 
     /// <summary>Whether this pane has notification state (blue ring).</summary>
@@ -1938,6 +1940,8 @@ public partial class TerminalControl : FrameworkElement
         search.Click += (_, _) => SearchRequested?.Invoke();
         menu.Items.Add(search);
 
+        AddQuickKeysMenuItem(menu);
+
         menu.IsOpen = true;
         e.Handled = true;
     }
@@ -2197,6 +2201,7 @@ public partial class TerminalControl : FrameworkElement
         CalculateCellSize();
         CalculateTerminalSize();
         RequestRender(System.Windows.Threading.DispatcherPriority.Render);
+        ThemeApplied?.Invoke();
     }
 
     private static void OnHasNotificationChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)

@@ -1155,6 +1155,7 @@ public partial class MainWindow : Window
             new() { Id = "layout-main-stack", Label = "Layout: Main + Stack", Icon = "\uE745", Category = "Layout", Execute = () => ApplyMainStackLayout() },
             .. AgentDashboardPaletteItems(),
             .. SessionFeaturePaletteItems(),
+            .. QuickKeyPaletteItems(),
         ];
     }
 

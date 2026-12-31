@@ -24,6 +24,7 @@ Shepherd Term is a fun family project: I built it for my own agent-heavy days an
 - [Notifications from AI agents](#notifications-from-ai-agents)
 - [Agent status colors](#agent-status-colors) (and [Agent attention](#agent-attention))
 - [Agent dashboard](#agent-dashboard)
+- [Agent quick keys](#agent-quick-keys)
 - [Microsoft Teams notifications (experimental)](#microsoft-teams-notifications-experimental)
 - [Restart & resume](#restart--resume)
 - [Search all panes](#search-all-panes)
@@ -45,6 +46,7 @@ Shepherd Term is a fun family project: I built it for my own agent-heavy days an
 | Too many projects and shells | **Workspaces + surfaces (tabs)** | `Ctrl+N` workspace, `Ctrl+T` tab, `Ctrl+1..9` to switch |
 | One terminal is never enough | **Split panes** | `Ctrl+D` split right, `Ctrl+Shift+D` split down |
 | Which agent needs me? | **Agent status colors**: panes, tabs and workspaces turn red (needs you, flashing), blue (working) or dark (idle), with symbols for color-blind users | Automatic; exact with `sterm hook` |
+| Claude Code keys that are awkward to type (or eaten by the terminal) | **Agent quick keys**: a slim button bar at the bottom of Claude Code panes: `Ctrl+B` (background), `Ctrl+X Ctrl+S` (send now), `Esc`, `Shift+Tab` | Automatic while the agent runs; Settings → Agent → Agent quick keys |
 | Missing an agent waiting for input | **Agent notifications** (OSC 9/99/777, `sterm notify`), unread tracking, **Teams cards you can answer** (`sterm ask`) | `Ctrl+I` notifications, `Ctrl+Shift+U` jump to latest unread |
 | Losing sessions on restart/crash | **Session daemon + persistence**: shells keep running when the window closes | Automatic |
 | Finding what you ran | **Command logs + history picker**, transcripts, Session Vault | `Ctrl+Shift+L`, `Ctrl+Alt+H`, `Ctrl+Shift+V` |
@@ -318,6 +320,27 @@ Each pane keeps a timeline of its agent's last 500 events: status changes with t
 Timelines are also appended to `%LOCALAPPDATA%\ShepherdTerm\logs\agent-timeline\<date>.jsonl` (one JSON object per line), kept 14 days. They contain no prompt or answer text: notification text is cut to one short line with secrets redacted and URLs reduced to their host, and session ids are shortened.
 
 **Settings → Agent → Agent dashboard:** show the toolbar button, save timelines to disk, and how many days to keep them (all on by default; 0 days = keep forever).
+
+---
+
+## Agent quick keys
+
+While Claude Code runs in a pane, a slim bar of buttons sits along the bottom of that pane:
+
+| Button | Sends | In Claude Code |
+|---|---|---|
+| `Ctrl+B` | `0x02` | Move the running command or agent to the background |
+| `Ctrl+X Ctrl+S` | `0x18`, then `0x13` | Send now: the queued messages and the draft, without waiting for Claude to finish |
+| `Esc` | `ESC` | Interrupt |
+| `Shift+Tab` | `ESC [ Z` | Cycle permission modes |
+
+- **When:** the bar appears when Shepherd Term sees the agent (a `sterm hook` event such as SessionStart, or the agent's process under the pane's shell) and disappears when it exits (hook SessionEnd, the shell's prompt marker, or the shell has no child process left). Panes smaller than about 160 × 120 px get no bar.
+- **Like typing:** a click sends the keys to the pane exactly like the keyboard, one key press at a time with a 40 ms pause (so `Ctrl+X Ctrl+S` arrives as two presses), counts as your input (it answers a pane that needs you) and puts the focus back in the terminal.
+- **No hidden text:** the terminal grid gets shorter by the bar's height (the shell is resized), so the bar never covers output. Buttons stay dim until you hover the bar; each has a tooltip.
+- **Hide it for one pane:** right-click the terminal → **Show Quick Keys**, or **Show quick keys (focused pane)** in the command palette.
+- `Ctrl+S` really reaches Claude Code: ConPTY passes `0x13` through as a key press, and only consoles in line-input (cooked) mode treat it as "pause output"; TUIs run in raw mode.
+
+**Settings → Agent → Agent quick keys:** on/off (on by default) and the buttons per agent (Claude Code, and Codex, which has none by default), one per line as `Label | Keys | Description`. Keys are pressed one after another, separated by spaces: `Ctrl+A`…`Ctrl+Z`, `Alt+<letter/digit>`, `Esc`, `Enter`, `Alt+Enter`, `Tab`, `Shift+Tab`, `Backspace`, `Space`, arrows, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `Delete`, `F1`–`F12`, a single character, or `text:/compact` (`text:"two words"`) for typed text. For example `Compact | text:/compact Enter`. Raw escape sequences are not accepted: only these named keys.
 
 ---
 

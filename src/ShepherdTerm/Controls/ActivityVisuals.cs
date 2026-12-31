@@ -119,6 +119,11 @@ public sealed class ActivityBadge : StackPanel
         new PropertyMetadata(ActivityBadgeKind.Pane, (d, _) => ((ActivityBadge)d).Render()));
 
     /// <summary>Tooltip / screen reader text override (e.g. "2 panes need you · 1 working").</summary>
+    /// <summary>The user has seen this pane (clicked or focused it): needs-you stays visible but stops pulsing.</summary>
+    public static readonly DependencyProperty AcknowledgedProperty = DependencyProperty.Register(
+        nameof(Acknowledged), typeof(bool), typeof(ActivityBadge),
+        new PropertyMetadata(false, (d, _) => ((ActivityBadge)d).Render()));
+
     public static readonly DependencyProperty DescriptionProperty = DependencyProperty.Register(
         nameof(Description), typeof(string), typeof(ActivityBadge),
         new PropertyMetadata(null, (d, _) => ((ActivityBadge)d).Render()));
@@ -174,6 +179,12 @@ public sealed class ActivityBadge : StackPanel
         set => SetValue(KindProperty, value);
     }
 
+    public bool Acknowledged
+    {
+        get => (bool)GetValue(AcknowledgedProperty);
+        set => SetValue(AcknowledgedProperty, value);
+    }
+
     public string? Description
     {
         get => (string?)GetValue(DescriptionProperty);
@@ -227,7 +238,7 @@ public sealed class ActivityBadge : StackPanel
             IsSpinning = spin;
         }
 
-        var pulse = state == PaneActivity.NeedsInput && animate && o.Pulse;
+        var pulse = state == PaneActivity.NeedsInput && animate && o.Pulse && !Acknowledged;
         if (pulse != IsPulsing)
         {
             BeginAnimation(OpacityProperty, pulse ? ActivityVisualSettings.CreatePulse() : null);
@@ -357,6 +368,7 @@ public sealed class PaneActivityChrome
     private readonly Border _frame;
     private readonly Brush _frameDefault;
     private PaneActivity _state;
+    private bool _acknowledged;
 
     public PaneActivityChrome(Border header, Border frame, ActivityBadge badge, Brush frameDefault)
     {
@@ -373,14 +385,16 @@ public sealed class PaneActivityChrome
     public Brush FrameBrush => _frame.BorderBrush;
     public bool IsPulsing { get; private set; }
 
-    public void Apply(PaneActivity state)
+    public void Apply(PaneActivity state, bool acknowledged = false)
     {
         _state = state;
+        _acknowledged = acknowledged;
         var o = ActivityVisualSettings.Current;
         if (!o.Enabled)
             state = PaneActivity.None;
 
         Badge.State = state;
+        Badge.Acknowledged = acknowledged;
         IsPulsing = false;
         switch (state)
         {
@@ -399,7 +413,8 @@ public sealed class PaneActivityChrome
                 break;
             case PaneActivity.NeedsInput:
                 var accent = new SolidColorBrush(o.NeedsInput);
-                if (o.Pulse && o.Animations)
+                // Once the user clicked or focused the pane it stays red with "!", but stops pulsing.
+                if (o.Pulse && o.Animations && !acknowledged)
                 {
                     accent.BeginAnimation(Brush.OpacityProperty, ActivityVisualSettings.CreatePulse());
                     IsPulsing = true;
@@ -413,5 +428,5 @@ public sealed class PaneActivityChrome
     }
 
     /// <summary>Re-applies after a settings change.</summary>
-    public void Refresh() => Apply(_state);
+    public void Refresh() => Apply(_state, _acknowledged);
 }
