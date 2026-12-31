@@ -199,6 +199,13 @@ public sealed class DaemonClient : IDisposable
         return true;
     }
 
+    /// <summary>True if the daemon pipe exists (even with every instance busy), without waiting for a connect timeout.</summary>
+    private bool PipeExists()
+    {
+        try { return NamedPipeClient.PipeNameExists(PipeName); }
+        catch { return true; } // unknown: fall back to the normal connect attempt
+    }
+
     /// <summary>Fires the Connected event. Call after TryConnect succeeds.</summary>
     public void RaiseConnected() => Connected?.Invoke();
 
@@ -209,6 +216,14 @@ public sealed class DaemonClient : IDisposable
     /// </summary>
     public bool ConnectOrStartDaemon(int quickTimeoutMs = 300)
     {
+        // No daemon pipe at all (first start, after a reboot): Connect would poll for the whole
+        // timeout before giving up, so start the daemon right away.
+        if (!PipeExists())
+        {
+            LogDaemon($"[Connect] No pipe {PipeName}; starting the daemon without waiting");
+            return StartDaemonAndConnect();
+        }
+
         if (!TryConnect(quickTimeoutMs))
             return StartDaemonAndConnect();
 

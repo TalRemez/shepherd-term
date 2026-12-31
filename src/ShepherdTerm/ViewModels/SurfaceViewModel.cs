@@ -341,8 +341,19 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         return captured;
     }
 
-    public void CapturePaneSnapshotsForPersistence()
+    public void CapturePaneSnapshotsForPersistence() => CapturePaneStates(bufferCache: null);
+
+    /// <summary>
+    /// Autosave (UI thread): refreshes the cheap per-pane state (cwd, shell, agent, history) but
+    /// takes no buffer snapshot; a pane keeps the latest snapshot <paramref name="bufferCache"/>
+    /// took. Returns the live panes, whose buffers the autosaver snapshots off the UI thread.
+    /// </summary>
+    public List<(string SurfaceId, string PaneId, TerminalSession Session)> PreparePaneStatesForAutoSave(PaneBufferSnapshotCache bufferCache)
+        => CapturePaneStates(bufferCache);
+
+    private List<(string SurfaceId, string PaneId, TerminalSession Session)> CapturePaneStates(PaneBufferSnapshotCache? bufferCache)
     {
+        var live = new List<(string SurfaceId, string PaneId, TerminalSession Session)>();
         var activePaneIds = RootNode.GetLeaves()
             .Select(l => l.PaneId)
             .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -361,8 +372,11 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
             state.CapturedAt = DateTime.UtcNow;
             state.WorkingDirectory = session.WorkingDirectory;
             state.Shell = _paneShells.GetValueOrDefault(paneId);
-            state.BufferSnapshot = session.CreateBufferSnapshot(maxScrollbackLines: 3000);
+            state.BufferSnapshot = bufferCache == null
+                ? session.CreateBufferSnapshot(maxScrollbackLines: PaneBufferSnapshotCache.MaxScrollbackLines)
+                : bufferCache.Track(session) ?? state.BufferSnapshot;
             state.AgentSession = GetAgentSession(paneId);
+            live.Add((Surface.Id, paneId, session));
 
             if (_paneCommandHistory.TryGetValue(paneId, out var history))
                 state.CommandHistory = history.TakeLast(500).ToList();
@@ -373,6 +387,7 @@ public partial class SurfaceViewModel : ObservableObject, IDisposable
         var stalePaneIds = Surface.PaneSnapshots.Keys.Where(id => !activePaneIds.Contains(id)).ToList();
         foreach (var paneId in stalePaneIds)
             Surface.PaneSnapshots.Remove(paneId);
+        return live;
     }
 
     public void RegisterCommandSubmission(string paneId, string command)
