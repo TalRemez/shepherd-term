@@ -56,7 +56,28 @@ public sealed class SplitPaneHost : ContentControl
     public SplitPaneHost()
     {
         ActivityVisualSettings.Changed += RefreshActivityChrome;
+        AgentQuickKeysHub.PaneChanged += OnQuickKeysChanged;
     }
+
+    /// <summary>A pane's agent or the quick-key settings changed (empty id = all panes). UI thread.</summary>
+    private void OnQuickKeysChanged(string paneId)
+    {
+        if (_surface == null || !_cache.TryGetValue(_surface, out var panes))
+            return;
+        if (paneId.Length == 0)
+        {
+            foreach (var pane in panes.Values)
+                pane.UpdateQuickKeys();
+        }
+        else if (panes.TryGetValue(paneId, out var pane))
+        {
+            pane.UpdateQuickKeys();
+        }
+    }
+
+    /// <summary>The quick-key bar of a pane of the current tab (tests).</summary>
+    internal AgentQuickKeyBar? QuickKeyBarFor(string paneId) =>
+        _surface != null && _cache.TryGetValue(_surface, out var panes) && panes.TryGetValue(paneId, out var pane) ? pane.QuickKeys : null;
 
     /// <summary>The terminal view of a pane of the current tab (null when not shown).</summary>
     public TerminalView? TerminalFor(string paneId) =>
@@ -218,6 +239,8 @@ public sealed class SplitPaneHost : ContentControl
 
         public TerminalView Terminal { get; } = new();
         public PaneActivityChrome Chrome { get; }
+        /// <summary>Agent quick keys: docked below the terminal, so the grid (and the PTY) shrinks by the bar.</summary>
+        public AgentQuickKeyBar QuickKeys { get; } = new();
 
         public PaneView(SplitPaneHost host, SurfaceViewModel surface, string paneId)
         {
@@ -265,7 +288,11 @@ public sealed class SplitPaneHost : ContentControl
             };
             _header.ContextMenu = BuildHeaderMenu();
             DockPanel.SetDock(_header, Dock.Top);
-            Child = new DockPanel { LastChildFill = true, Children = { _header, Terminal } };
+            DockPanel.SetDock(QuickKeys, Dock.Bottom);
+            QuickKeys.Target = Terminal;
+            var dock = new DockPanel { LastChildFill = true, Children = { _header, QuickKeys, Terminal } };
+            dock.SizeChanged += (_, e) => QuickKeys.SetHostSize(e.NewSize);
+            Child = dock;
             Chrome = new PaneActivityChrome(_header, this, badge, _frameDefault);
 
             Terminal.GotFocus += (_, _) => _surface.FocusPane(_paneId);
@@ -280,6 +307,7 @@ public sealed class SplitPaneHost : ContentControl
             Terminal.ClosePaneRequested += () => _surface.ClosePane(_paneId);
             Terminal.ClearRequested += () => _surface.CapturePaneTranscript(_paneId, "clear-terminal");
             Terminal.SearchRequested += _host.RaiseSearchRequested;
+            Terminal.QuickKeysToggleRequested += () => AgentQuickKeysHub.Toggle(_paneId);
             AddHandler(PointerPressedEvent, (_, _) => _surface.FocusPane(_paneId), global::Avalonia.Interactivity.RoutingStrategies.Tunnel);
         }
 
@@ -295,7 +323,7 @@ public sealed class SplitPaneHost : ContentControl
             };
             var reset = new MenuItem { Header = "Reset Pane Name" };
             reset.Click += (_, _) => _surface.SetPaneCustomName(_paneId, "");
-            return new ContextMenu { ItemsSource = new object[] { rename, reset } };
+            return new ContextMenu { ItemsSource = new object[] { rename, reset, new Separator(), AgentDashboardHub.CreateTimelineMenuItem(_paneId) } };
         }
 
         public void Refresh()
@@ -306,6 +334,14 @@ public sealed class SplitPaneHost : ContentControl
             _title.Text = _surface.GetPaneTitle(_paneId, session?.Title);
             Terminal.IsSurfaceZoomed = _surface.IsZoomed;
             SetFocused(_paneId == _surface.FocusedPaneId);
+            UpdateQuickKeys();
+        }
+
+        public void UpdateQuickKeys()
+        {
+            QuickKeys.RefreshColors();
+            QuickKeys.SetKeys(AgentQuickKeysHub.ButtonsFor(_paneId), AgentQuickKeysHub.AgentLabel(_paneId));
+            Terminal.QuickKeysMenuChecked = AgentQuickKeysHub.MenuState(_paneId);
         }
 
         public void SetFocused(bool focused)

@@ -84,12 +84,31 @@ public static class PaneResume
         Tracker.Remove(paneId);
     }
 
+    /// <summary>Feeds the quick-key bar's agent presence (agent kind from the command line, also for node installs).</summary>
+    private static void ReportPresence(string paneId, AgentDetection detection, DateTimeOffset observedAt)
+    {
+        var presence = AgentQuickKeysHub.Presence;
+        switch (detection.State)
+        {
+            case PaneProcessState.Agent when detection.Launch != null:
+                presence.OnAgentProcess(paneId, detection.Launch.Agent);
+                break;
+            case PaneProcessState.Idle:
+                presence.OnShellIdle(paneId, observedAt);
+                break;
+            case PaneProcessState.Other:
+                presence.OnNoAgentProcess(paneId, observedAt);
+                break;
+        }
+    }
+
     private static void ScanOnce()
     {
         if (Interlocked.CompareExchange(ref _scanning, 1, 0) != 0) return;
         try
         {
             if (Sessions.IsEmpty || AppServices.IsShuttingDown) return;
+            var observedAt = DateTimeOffset.UtcNow;
             var processes = ProcessTree.GetProcesses();
             var now = DateTimeOffset.Now;
             foreach (var (paneId, session) in Sessions)
@@ -97,6 +116,7 @@ public static class PaneResume
                 if (session.ShellProcessId is not int pid || pid <= 0) continue;
                 var detection = AgentProcessDetector.Detect(pid, processes, ProcessTree.GetCommandLine);
                 Tracker.Observe(paneId, detection, session.WorkingDirectory, session.PromptCount, now);
+                ReportPresence(paneId, detection, observedAt);
             }
         }
         catch (Exception ex)
