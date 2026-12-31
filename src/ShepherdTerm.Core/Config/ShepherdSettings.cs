@@ -18,6 +18,10 @@ public partial class ShepherdSettings
     public string CustomTerminalForeground { get; set; } = "";
     public string CustomTerminalCursor { get; set; } = "";
     public string CustomTerminalSelection { get; set; } = "";
+    /// <summary>Background of the strip at the top of each pane (and the sticky command header), hex; empty = theme default.</summary>
+    public string PaneHeaderBackground { get; set; } = "";
+    /// <summary>Pane header title color, hex; empty = black or white, whichever reads better on the background.</summary>
+    public string PaneHeaderForeground { get; set; } = "";
     public double Opacity { get; set; } = 1.0;
     public string CursorStyle { get; set; } = "bar"; // bar | block | underline
     public bool CursorBlink { get; set; } = true;
