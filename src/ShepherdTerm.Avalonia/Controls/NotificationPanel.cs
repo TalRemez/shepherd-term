@@ -48,7 +48,7 @@ public sealed class NotificationPanel : Border
         Width = 360;
         HorizontalAlignment = HorizontalAlignment.Right;
         VerticalAlignment = VerticalAlignment.Stretch;
-        Background = SplitPaneHost.Brush("OverlayBackgroundBrush", Color.FromRgb(0x1A, 0x1A, 0x26));
+        Background = OpaqueOverlay();
         BorderBrush = SplitPaneHost.Brush("BorderBrush", Color.FromRgb(0x2A, 0x2A, 0x3A));
         BorderThickness = new Thickness(1, 0, 0, 0);
         CornerRadius = new CornerRadius(12, 0, 0, 12);
@@ -208,16 +208,8 @@ public sealed class NotificationPanel : Border
         grid.Children.Add(text);
         if (!n.IsRead)
         {
-            var markRead = new Button
-            {
-                Content = "✓",
-                FontSize = 11,
-                Padding = new Thickness(5, 1, 5, 1),
-                Background = Brushes.Transparent,
-                BorderThickness = new Thickness(0),
-                Foreground = Dim,
-                VerticalAlignment = VerticalAlignment.Top,
-            };
+            var markRead = FlatButton.Create("✓", Dim, Hover, 11, new Thickness(5, 1, 5, 1));
+            markRead.VerticalAlignment = VerticalAlignment.Top;
             ToolTip.SetTip(markRead, "Mark as read");
             AutomationProperties.SetName(markRead, "Mark as read");
             markRead.Click += (_, e) =>
@@ -272,21 +264,21 @@ public sealed class NotificationPanel : Border
 
     private static Button HeaderButton(string text, string tooltip)
     {
-        var button = new Button
-        {
-            Content = text,
-            FontSize = 11,
-            Padding = new Thickness(8, 3, 8, 3),
-            Margin = new Thickness(4, 0, 0, 0),
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0),
-            Foreground = Dim,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
+        var button = FlatButton.Create(text, Dim, Hover, 11, new Thickness(8, 3, 8, 3));
+        button.Margin = new Thickness(4, 0, 0, 0);
+        button.VerticalAlignment = VerticalAlignment.Center;
         ToolTip.SetTip(button, tooltip);
         AutomationProperties.SetName(button, tooltip);
         return button;
     }
+
+    private static IBrush Hover => SplitPaneHost.Brush("SidebarItemHoverBrush", Color.FromRgb(0x22, 0x22, 0x30));
+
+    /// <summary>The theme's overlay color, made opaque: terminal text must not show through the list.</summary>
+    private static IBrush OpaqueOverlay() =>
+        SplitPaneHost.Brush("OverlayBackgroundBrush", Color.FromRgb(0x14, 0x14, 0x14)) is ISolidColorBrush solid
+            ? new SolidColorBrush(Color.FromRgb(solid.Color.R, solid.Color.G, solid.Color.B))
+            : new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x14));
 
     private static IBrush Fg => SplitPaneHost.Brush("ForegroundBrush", Color.FromRgb(0xE4, 0xE4, 0xEF));
     private static IBrush Dim => SplitPaneHost.Brush("ForegroundDimBrush", Color.FromRgb(0x9A, 0x9A, 0xB0));

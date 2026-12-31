@@ -1,9 +1,6 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Presenters;
-using Avalonia.Controls.Primitives;
-using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -19,7 +16,7 @@ namespace ShepherdTerm.Avalonia.Controls;
 /// text. Each button sends its key presses through <see cref="TerminalView.SendKeyPressesAsync"/>:
 /// the same write path as typing, counted as local input, focus back to the terminal.
 /// <para>
-/// Code-only (no app theme resources, no Fluent button template) so it renders the same in tests;
+/// Code-only (no app theme resources; <see cref="FlatButton"/> instead of the Fluent template) so it renders the same in tests;
 /// colors follow the terminal theme. Buttons are dim until the pointer is over the bar; each has a
 /// tooltip and an automation name, and none can take focus.
 /// </para>
@@ -151,7 +148,10 @@ public sealed class AgentQuickKeyBar : Border
         var button = new Button
         {
             Content = key.Label,
-            Template = ButtonTemplate,
+            Template = FlatButton.Template,
+            CornerRadius = new CornerRadius(3),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
             FontSize = 11,
             Padding = new Thickness(7, 0, 7, 0),
             Margin = new Thickness(0, 0, 4, 0),
@@ -186,20 +186,4 @@ public sealed class AgentQuickKeyBar : Border
     }
 
     private static Color WithAlpha(Color c, byte alpha) => Color.FromArgb(alpha, c.R, c.G, c.B);
-
-    // A flat rounded button that only uses its own Background/BorderBrush/Foreground (the Fluent
-    // template would repaint hover/pressed states with theme brushes).
-    private static readonly FuncControlTemplate<Button> ButtonTemplate = new((button, _) => new ContentPresenter
-    {
-        Name = "PART_ContentPresenter",
-        CornerRadius = new CornerRadius(3),
-        HorizontalContentAlignment = HorizontalAlignment.Center,
-        VerticalContentAlignment = VerticalAlignment.Center,
-        [!ContentPresenter.ContentProperty] = button[!ContentControl.ContentProperty],
-        [!ContentPresenter.BackgroundProperty] = button[!TemplatedControl.BackgroundProperty],
-        [!ContentPresenter.BorderBrushProperty] = button[!TemplatedControl.BorderBrushProperty],
-        [!ContentPresenter.BorderThicknessProperty] = button[!TemplatedControl.BorderThicknessProperty],
-        [!ContentPresenter.PaddingProperty] = button[!TemplatedControl.PaddingProperty],
-        [!ContentPresenter.ForegroundProperty] = button[!TemplatedControl.ForegroundProperty],
-    });
 }

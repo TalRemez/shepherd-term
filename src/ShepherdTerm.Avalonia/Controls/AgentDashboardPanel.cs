@@ -221,17 +221,8 @@ public sealed class AgentDashboardPanel : Border
 
     private static Button IconButton(string glyph, string tooltip)
     {
-        var button = new Button
-        {
-            Content = glyph,
-            FontSize = 12,
-            Padding = new Thickness(5, 2, 5, 2),
-            Margin = new Thickness(2, 0, 0, 0),
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0),
-            Foreground = Dim,
-            Cursor = new Cursor(StandardCursorType.Hand),
-        };
+        var button = FlatButton.Create(glyph, Dim, SplitPaneHost.Brush("SidebarItemHoverBrush", Color.FromRgb(0x22, 0x22, 0x30)), 12, new Thickness(5, 2, 5, 2));
+        button.Margin = new Thickness(2, 0, 0, 0);
         ToolTip.SetTip(button, tooltip);
         AutomationProperties.SetName(button, tooltip);
         return button;
