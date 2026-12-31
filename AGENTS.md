@@ -62,6 +62,28 @@ Avalonia renderer invariants (measured; see the report before changing them):
 - Colour-blind rules apply unchanged: status is never colour alone (spinner, "!", pulse, text).
 - Perf scenarios: `ShepherdTermX --perf <startup|render|contention|scroll|drag|echo|shell|shell-local|screenshot|memory> --home <temp>`; end to end key → screen on Windows: `bench/perf/screen-latency` (Windows.Graphics.Capture of the test window only — never capture other windows or the desktop).
 
+Avalonia feature files (same Core services as WPF; the WPF rows in Key files name the Core side):
+
+| Feature | Avalonia files (`src/ShepherdTerm.Avalonia/`) |
+|---|---|
+| Feature wiring | `Views/MainWindow.Features.cs` is the only implementation of the window's partial hooks (`InitializeFeatures`, `FeaturesOnOpened`, `FeatureShortcut`, `ExtendWorkspaceMenu`) and calls each feature's `Init*` / `*Shortcut`; palette entries come from `AddPaletteSource` (`Views/MainWindow.Palette.cs`, `Controls/CommandPalette.cs` `PaletteRegistry`) |
+| Agent status, dashboard, timeline, quick keys | `Services/PaneActivityHub.cs`, `AgentDashboardHub.cs`, `AgentQuickKeysHub.cs`, `PaneNavigator.cs`; `Controls/ActivityVisuals.cs`, `AgentDashboardPanel.cs`, `AgentQuickKeyBar.cs` (docked in `SplitPaneHost`); `Views/AgentTimelineWindow.cs`, `MainWindow.Dashboard.cs`, `MainWindow.QuickKeys.cs`; `Terminal/TerminalView.QuickKeys.cs` |
+| Notifications | `Services/PaneNotificationRelay.cs`, `DesktopNotifications.cs`, `Platform/OsNotifications.cs` (Windows toast / macOS `osascript` / Linux `notify-send`), `Controls/NotificationPanel.cs`, `Views/MainWindow.Notifications.cs` |
+| Blocks, file links, search | Renderer `src/ShepherdTerm.Rendering/BlockLayout.cs`, `FrameBuilder.Blocks.cs`, `UiText.cs`; `Terminal/TerminalView.Blocks.cs`, `TerminalView.FileLinks.cs`, `TerminalView.SearchReveal.cs`; `Controls/SearchBar.cs`, `SearchAllPanel.cs`; `Views/MainWindow.Search.cs`, `MainWindow.SearchAll.cs`, `MainWindow.Blocks.cs` |
+| Settings & tool windows | `Views/SettingsWindow*.cs` (code-built), `LayoutPresetsWindow.cs`, `SaveLayoutPresetWindow.cs`, `HistoryWindow.cs`, `LogsWindow.cs`, `SessionVaultWindow.cs`, `AboutWindow.cs`, `ShortcutsWindow.cs`, `ColorPickerWindow.cs`, `Controls/SnippetPicker.cs`; `Views/MainWindow.Settings.cs`, `MainWindow.Layouts.cs`, `MainWindow.Windows.cs` |
+| Updates | `Services/UpdateHub.cs`, `Controls/UpdateBanner.cs`, `Views/MainWindow.Updates.cs` |
+| Restore & resume, session wiring | `Services/PaneResume.cs`, `ViewModels/SurfaceViewModel.cs` (non-blocking daemon connect), `ViewModels/MainViewModel.AutoSave.cs` |
+
+More Avalonia rules:
+
+- On a Windows host the app also builds `net10.0-windows10.0.17763.0` (Windows toasts, `#if WINDOWS`); a Windows release must publish that framework (`-f net10.0-windows10.0.17763.0`). macOS/Linux only build `net10.0`.
+- OS notifications pass title and body as **separate process arguments** (`osascript` reads them via `on run argv`; `notify-send` gets `--` first, markup escaped); never splice user text into script text. URLs open via `ArgumentList` (`open` / `xdg-open` / shell-execute), http/https/ftp/file only.
+- Updates off Windows: check and show the release page only; never download or run anything.
+- Command blocks: the block snapshot is `BlockLayout.Prepare`, taken in `TerminalView.BuildFrame` inside the same `LockForRead` as the viewport copy; mouse code uses `TerminalView.CellFromPoint` (accounts for the gutter, which is a whole number of cells). Overlay text goes through `UiText` (memoised; keep slow paths out of lambdas on the fast path). `BlockFrameTests.Build_SteadyState_WithBlocksOn_DoesNotAllocate` guards the no-allocation rule.
+- In-pane search copies the pane text under the lock and searches the copy off the UI thread (regex timeout, debounce, cancellation); highlights are stored by absolute line.
+- `TextBox.TextChanged` is raised after the assignment returns: don't guard programmatic text changes with a "loading" flag, compare against the value you set. Code-built `FuncDataTemplate`s use `supportsRecycling: false` and handle a null item.
+- Teams, agent chat (OpenAI/Anthropic/MCP) and the WebView2 browser pane are WPF-only for now.
+
 Commands:
 
 ```powershell
