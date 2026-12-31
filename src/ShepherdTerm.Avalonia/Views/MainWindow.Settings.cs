@@ -1,0 +1,56 @@
+using Avalonia.Input;
+
+namespace ShepherdTerm.Avalonia.Views;
+
+// Settings: the sidebar button, Ctrl/Cmd+, and re-applying settings to every terminal after a save.
+public partial class MainWindow
+{
+    private bool _settingsOpen;
+
+    /// <summary>Wire-up (coordinator: call from InitializeFeatures).</summary>
+    private void InitSettings()
+    {
+        SettingsButton.Click += (_, _) => _ = OpenSettingsAsync();
+        global::Avalonia.Controls.ToolTip.SetTip(SettingsButton, $"Settings ({Terminal.Shortcuts.Label(",")})");
+    }
+
+    /// <summary>Ctrl/Cmd+, (coordinator: call from FeatureShortcut).</summary>
+    private bool SettingsShortcut(Key key, bool primary, bool shift, bool alt)
+    {
+        if (primary && !shift && !alt && key == Key.OemComma)
+        {
+            _ = OpenSettingsAsync();
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Opens Settings (once at a time); after Save every terminal re-reads theme, font, cursor and highlighting.</summary>
+    public async Task OpenSettingsAsync(string section = "Appearance")
+    {
+        if (_settingsOpen)
+            return;
+        _settingsOpen = true;
+        try
+        {
+            var saved = await new SettingsWindow(section).ShowDialog<bool>(this);
+            if (saved)
+            {
+                ApplySettingsToTerminals();
+                ViewModel.RefreshActivity();
+            }
+        }
+        finally
+        {
+            _settingsOpen = false;
+            FocusCurrentTerminal();
+        }
+    }
+
+    /// <summary>Re-applies the saved settings to every open terminal (all workspaces and tabs).</summary>
+    public void ApplySettingsToTerminals()
+    {
+        foreach (var terminal in SplitHost.AllTerminals)
+            terminal.ApplySettings();
+    }
+}
