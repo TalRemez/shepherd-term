@@ -186,14 +186,14 @@ public class CliAskArgsTests
     };
 
     [Fact]
-    public void Ask_SetsAskFlag_AndOptions()
+    public void Ask_SetsAskFlag_OldOptionsAreIgnored()
     {
+        // --options / --menu were answer hints in older versions; scripts may still pass them.
         var args = ShepherdTerm.Cli.Program.BuildNotifyArgs(["--title", "Claude", "--body", "Proceed?", "--options", "Yes,Yes don't ask again,No"], ask: true, _ => null);
         args.Should().BeEquivalentTo(new Dictionary<string, string>
         {
             ["title"] = "Claude",
             ["body"] = "Proceed?",
-            ["options"] = "Yes,Yes don't ask again,No",
             ["ask"] = "true",
         });
     }
@@ -202,7 +202,7 @@ public class CliAskArgsTests
     public void Notify_AcceptsOptions_ButIsNotAnAsk()
     {
         var args = ShepherdTerm.Cli.Program.BuildNotifyArgs(["--title", "T", "--options=a,b"], ask: false, _ => null);
-        args["options"].Should().Be("a,b");
+        args.Should().NotContainKey("options");
         args.Should().NotContainKey("ask");
     }
 
@@ -238,11 +238,11 @@ public class CliAskArgsTests
     }
 
     [Fact]
-    public void Ask_PassesMenu()
+    public void Ask_OldMenuIsIgnored()
     {
         var args = ShepherdTerm.Cli.Program.BuildNotifyArgs(["--body", "Proceed?", "--menu", "Yes,Yes always,No"], ask: true, _ => null);
-        args["menu"].Should().Be("Yes,Yes always,No");
-        args.Should().NotContainKey("options");
+        args.Should().NotContainKey("menu");
+        args["body"].Should().Be("Proceed?");
     }
 
     [Fact]
