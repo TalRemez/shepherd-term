@@ -27,7 +27,7 @@
     Answer our own question after this many seconds when nobody types (0 = wait for input).
 
 .PARAMETER NoNotify
-    Don't call `sterm notify` (no notification toast, nothing forwarded to Teams); the pane still
+    Don't call `sterm notify` (no notification toast); the pane still
     turns "needs you" through `sterm state needs-input`.
 
 .PARAMETER ExitWhenDone

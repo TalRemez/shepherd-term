@@ -17,7 +17,7 @@ public class AutomationCommandTests
     private static readonly string[] Titles =
     [
         "New Workspace", "Search", "Search all panes", "Agent dashboard", "Agent timeline (focused pane)",
-        "Toggle away from Shepherd Term", "Toggle Agent Chat", "Save layout as preset…",
+        "Toggle Sidebar", "Toggle Agent Chat", "Save layout as preset…",
     ];
 
     // ── PaletteCommandMatcher ───────────────────────────────────
@@ -37,7 +37,7 @@ public class AutomationCommandTests
     [Fact]
     public void Match_UniquePrefix_Runs()
     {
-        PaletteCommandMatcher.Match(Titles, "toggle away").Title.Should().Be("Toggle away from Shepherd Term");
+        PaletteCommandMatcher.Match(Titles, "toggle side").Title.Should().Be("Toggle Sidebar");
         PaletteCommandMatcher.Match(Titles, "Save layout as preset").Title.Should().Be("Save layout as preset…");
     }
 
@@ -169,7 +169,7 @@ public class AutomationCommandTests
         reply.GetProperty("ok").GetBoolean().Should().BeFalse();
         reply.GetProperty("error").GetString().Should().Contain("Ambiguous");
         reply.GetProperty("candidates").EnumerateArray().Select(e => e.GetString())
-            .Should().BeEquivalentTo("Toggle away from Shepherd Term", "Toggle Agent Chat");
+            .Should().BeEquivalentTo("Toggle Sidebar", "Toggle Agent Chat");
         host.Ran.Should().BeEmpty();
     }
 

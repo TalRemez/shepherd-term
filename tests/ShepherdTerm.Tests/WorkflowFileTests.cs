@@ -100,7 +100,7 @@ public class WorkflowFileTests
             script.Should().Contain(project);
             File.Exists(Path.Combine(Root, project)).Should().BeTrue(project);
         }
-        foreach (var file in new[] { "README.md", "LICENSE", @"docs\teams-flow\sterm-teams-flow.zip", @"scripts\install-release.ps1" })
+        foreach (var file in new[] { "README.md", "LICENSE", @"scripts\install-release.ps1" })
         {
             script.Should().Contain(file);
             File.Exists(Path.Combine(Root, file)).Should().BeTrue(file);

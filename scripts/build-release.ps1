@@ -6,7 +6,7 @@
     Publishes the desktop app (ShepherdTerm.exe), the CLI (sterm.exe) and the session daemon
     (sterm-daemon.exe) self-contained and ReadyToRun for win-x64 (users don't need .NET) into one folder,
     plus the deprecated cmux.exe (a copy of sterm.exe for agent hooks written before the rename;
-    the CLI project's publish adds it), adds README.md, LICENSE, the Teams flow package and install-release.ps1, zips the folder
+    the CLI project's publish adds it), adds README.md, LICENSE and install-release.ps1, zips the folder
     (files at the zip root) and writes the SHA-256 in sha256sum format ("<hash>  <file>").
 
     Used by .github/workflows/release.yml; runs locally too.
@@ -48,7 +48,7 @@ foreach ($project in $projects) {
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for $project" }
 }
 
-foreach ($file in 'README.md', 'LICENSE', 'docs\teams-flow\sterm-teams-flow.zip', 'scripts\install-release.ps1') {
+foreach ($file in 'README.md', 'LICENSE', 'scripts\install-release.ps1') {
     Copy-Item (Join-Path $repo $file) $stage
 }
 
