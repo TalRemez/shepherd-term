@@ -1483,7 +1483,7 @@
                         </StackPanel>
                     </StackPanel>
 
-                    <!-- ═══ Notifications Section (Microsoft Teams) ═══ -->
+                    <!-- ═══ Notifications Section ═══ -->
                     <StackPanel x:Name="NotificationsSection" Visibility="Collapsed">
                         <TextBlock Text="Notifications" FontSize="18" FontWeight="SemiBold"
                                    Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,20" />
@@ -1635,7 +1635,7 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="" Style="{StaticResource SectionLabel}" />
                                     <CheckBox x:Name="AttentionHookNotificationCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}" Margin="22,0,0,0"
-                                              Content="Hook &quot;needs your input&quot; also creates a Shepherd Term notification (panel, badge, Teams)" />
+                                              Content="Hook &quot;needs your input&quot; also creates a Shepherd Term notification (panel, badge, toast)" />
                                 </Grid>
                                 <Grid Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
@@ -1665,15 +1665,6 @@
                                     <TextBox x:Name="AttentionBellDebounceBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
                                              HorizontalAlignment="Left"
                                              ToolTip="Bells within this many seconds count as one (agents may ring repeatedly). Default 2." />
-                                </Grid>
-                                <Grid x:Name="AttentionTeamsRow" Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Teams" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="AttentionTeamsCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Teams questions (experimental)" />
                                 </Grid>
                                 <TextBlock Text="Actions" FontWeight="SemiBold" FontSize="12"
                                            Foreground="{StaticResource ForegroundBrush}" Margin="0,6,0,8" />
@@ -1808,192 +1799,6 @@
                                            Foreground="{StaticResource ForegroundDimBrush}" />
                             </StackPanel>
                         </Border>
-
-                        <Border x:Name="TeamsCard" Background="#FF1A1A1A" CornerRadius="6" Padding="14,12" Margin="0,0,0,10">
-                            <StackPanel>
-                                <TextBlock Text="Microsoft Teams (experimental)" FontWeight="SemiBold" FontSize="14"
-                                           Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,4" />
-                                <TextBlock Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"
-                                           Text="Experimental, off by default: setup involves Power Automate and may change. Get agent questions as cards in Teams and answer them with a tap, even from your phone. Setup: 1) import the Shepherd Term flow in Power Automate (docs/teams-flow.md), 2) paste its trigger URL below or put STERM_TEAMS_WEBHOOK_URL=... in %LOCALAPPDATA%\ShepherdTerm\sterm.env, 3) click Test round trip. Answers are only typed into the pane that asked, never run by Shepherd Term." />
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Enable" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="TeamsEnabledCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Send notifications to Teams" />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Flow URL" Style="{StaticResource SectionLabel}" />
-                                    <PasswordBox x:Name="TeamsWebhookUrlBox" Grid.Column="1" Style="{StaticResource SettingsPasswordBox}"
-                                                 ToolTip="Paste the flow's HTTP POST URL. Stored encrypted with Windows DPAPI, never in settings.json, and never shown again." />
-                                    <Button Grid.Column="2" Content="Clear" Style="{StaticResource ShepherdButton}" Padding="10,5"
-                                            Margin="8,0,0,0" Click="ClearTeamsWebhook_Click" />
-                                </Grid>
-                                <TextBlock x:Name="TeamsUrlSourceText" Margin="160,-4,0,10" FontSize="12" TextWrapping="Wrap"
-                                           Foreground="{StaticResource ForegroundDimBrush}"
-                                           ToolTip="The URL is resolved on every send, first match wins: %LOCALAPPDATA%\ShepherdTerm\sterm.env (STERM_TEAMS_WEBHOOK_URL=...), then the STERM_TEAMS_WEBHOOK_URL user/process environment variable, then the URL saved here." />
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Recipient" Style="{StaticResource SectionLabel}" />
-                                    <TextBox x:Name="TeamsRecipientBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}"
-                                             ToolTip="Optional: your Teams sign-in (e.g. you@company.com). Empty = your Windows sign-in, else learned from your first answer. When set here, only answers from this account are accepted." />
-                                </Grid>
-                                <TextBlock x:Name="TeamsRecipientText" Margin="160,-4,0,10" FontSize="12" TextWrapping="Wrap"
-                                           Foreground="{StaticResource ForegroundDimBrush}" />
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Two-way" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="TeamsTwoWayCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Two-way replies: pane notifications become answerable cards (sterm ask and updates always are)" />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Answers folder" Style="{StaticResource SectionLabel}" />
-                                    <TextBox x:Name="TeamsAnswersFolderBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}"
-                                             ToolTip="Leave empty for %OneDriveCommercial%\cmux\answers (or %OneDrive%\cmux\answers). The flow saves answers to /cmux/answers in your OneDrive. Environment variables are expanded." />
-                                    <Button Grid.Column="2" Content="Browse..." Style="{StaticResource ShepherdButton}" Padding="10,5"
-                                            Margin="8,0,0,0" Click="TeamsAnswersBrowse_Click" />
-                                </Grid>
-                                <TextBlock x:Name="TeamsAnswersFolderHint" Margin="160,-4,0,10" FontSize="12" TextWrapping="Wrap"
-                                           Foreground="{StaticResource ForegroundDimBrush}" />
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Question lifetime (h)" Style="{StaticResource SectionLabel}" />
-                                    <TextBox x:Name="TeamsQuestionLifetimeBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
-                                             HorizontalAlignment="Left" ToolTip="Any unanswered card (question, update, Message an agent) can be answered for this many hours, as long as its pane is open. Default 24; up to 720 (30 days, the flow's wait limit)." />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Message an agent" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="TeamsMessageCardCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Keep a &quot;Message an agent&quot; card in Teams"
-                                              ToolTip="Shepherd Term keeps one card in your Teams chat with a list of open panes and a text box: pick a pane, type, Send, and Shepherd Term types it into that pane (then Enter). A fresh card follows each use, and when panes open or close (at most every 5 minutes). Nothing is typed into a pane that is at a shell prompt." />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Still waiting after (sec)" Style="{StaticResource SectionLabel}" />
-                                    <TextBox x:Name="TeamsFollowUpBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
-                                             HorizontalAlignment="Left"
-                                             ToolTip="If the pane prints no new line this many seconds after an answer from Teams was typed, the agent is probably still waiting: Shepherd Term sends a new card (at most 3 per question). 0 = off, up to 600." />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="When" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="TeamsOnlyWhenInactiveCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Only when Shepherd Term isn't focused (questions wait until you switch away or go idle)"
-                                              ToolTip="Plain notifications raised while Shepherd Term is focused are skipped. Questions wait instead: they are sent when the Shepherd Term window loses focus or is minimized, or after the idle time below. Typing into the pane first cancels them (you answered locally)." />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Away from Shepherd Term" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="TeamsAwayAutoOffCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Turn off Away when I return (keyboard/mouse in Shepherd Term)"
-                                              ToolTip="The Away pill in the title bar (Ctrl+Shift+Y) sends questions and notifications to Teams right away, even while Shepherd Term is focused. With this on, typing or clicking in Shepherd Term switches it off again." />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Idle before sending (sec)" Style="{StaticResource SectionLabel}" />
-                                    <TextBox x:Name="TeamsQuestionIdleBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
-                                             HorizontalAlignment="Left"
-                                             ToolTip="A question that waits because Shepherd Term is focused is sent to Teams after this many seconds without keyboard or mouse input (anywhere on this PC). 5-86400." />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Which" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="TeamsOnlyAgentCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Only notifications from coding agents (Claude Code, Codex, ...)" />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Min Interval (sec)" Style="{StaticResource SectionLabel}" />
-                                    <TextBox x:Name="TeamsMinIntervalBox" Grid.Column="1" Style="{StaticResource SettingsTextBox}" Width="80"
-                                             HorizontalAlignment="Left"
-                                             ToolTip="At most one plain notification (and one update) per pane in this many seconds; bursts are collapsed and counted in the next message. Questions are never rate limited. 0 = no limit." />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Details" Style="{StaticResource SectionLabel}" />
-                                    <CheckBox x:Name="TeamsIncludeCwdCheck" Grid.Column="1" Style="{StaticResource SettingsCheck}"
-                                              Content="Include working directory" />
-                                </Grid>
-
-                                <Grid Margin="0,4,0,6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Button x:Name="TeamsRoundTripButton" Grid.Column="1" Content="Test round trip"
-                                            Style="{StaticResource ShepherdButton}" Padding="10,5" Click="TeamsRoundTrip_Click"
-                                            ToolTip="Sends a question card to Teams. Tap Send on it; Shepherd Term confirms when the answer arrives." />
-                                    <TextBlock x:Name="TeamsRoundTripText" Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center"
-                                               Foreground="{StaticResource ForegroundBrush}" FontSize="12" TextWrapping="Wrap" />
-                                </Grid>
-
-                                <TextBlock x:Name="TeamsStatusText" Margin="160,0,0,2" FontSize="12" TextWrapping="Wrap"
-                                           Foreground="{StaticResource ForegroundDimBrush}" />
-                                <TextBlock x:Name="TeamsAnswerStatusText" Margin="160,0,0,0" FontSize="12" TextWrapping="Wrap"
-                                           Foreground="{StaticResource ForegroundDimBrush}" />
-                            </StackPanel>
-                        </Border>
                     </StackPanel>
 
                     <!-- ═══ Highlighting Section ═══ -->
@@ -2053,17 +1858,6 @@
                     <StackPanel x:Name="AboutSection" Visibility="Collapsed">
                         <TextBlock Text="About" FontSize="18" FontWeight="SemiBold"
                                    Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,20" />
-
-                        <Border Background="#FF1A1A1A" CornerRadius="6" Padding="14,12" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="Experimental features" FontWeight="SemiBold" FontSize="14"
-                                           Foreground="{StaticResource ForegroundBrush}" Margin="0,0,0,4" />
-                                <TextBlock Text="Features that work but whose setup may still change. Currently: Microsoft Teams integration (Settings → Notifications)."
-                                           Foreground="{StaticResource ForegroundDimBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8" />
-                                <CheckBox x:Name="ShowExperimentalCheck" Style="{StaticResource SettingsCheck}"
-                                          Content="Show experimental features" Checked="ShowExperimental_Changed" Unchecked="ShowExperimental_Changed" />
-                            </StackPanel>
-                        </Border>
 
                         <Border Background="#FF1A1A1A" CornerRadius="6" Padding="20,16" Margin="0,0,0,12">
                             <StackPanel>

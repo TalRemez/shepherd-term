@@ -44,32 +44,6 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private double _agentPanelWidth = 380;
 
-    public const string TeamsIdleLabel = "Teams ⇄";
-
-    /// <summary>
-    /// "Teams ⇄", "Teams ⇄ away" while Away from Shepherd Term is on, or "Teams ⇄ (2 waiting)" while
-    /// questions wait for Shepherd Term to lose focus.
-    /// </summary>
-    public static string TeamsLabel(int pendingQuestions, bool away = false)
-    {
-        var label = away ? $"{TeamsIdleLabel} away" : TeamsIdleLabel;
-        return pendingQuestions > 0 ? $"{label} ({pendingQuestions} waiting)" : label;
-    }
-
-    /// <summary>"Away from Shepherd Term": the title bar pill, palette entry and shortcut.</summary>
-    public TeamsAwayState TeamsAway { get; }
-
-    /// <summary>Answers from Teams are being watched (status bar indicator).</summary>
-    [ObservableProperty]
-    private bool _teamsInboundActive;
-
-    [ObservableProperty]
-    private string _teamsInboundTooltip = "";
-
-    /// <summary>Status bar text: "Teams ⇄", briefly "Answered from Teams → pane" after a delivery.</summary>
-    [ObservableProperty]
-    private string _teamsInboundLabel = TeamsIdleLabel;
-
     /// <summary>Status bar: "2 need you · 1 working" (agent status counts over all workspaces).</summary>
     [ObservableProperty]
     private string _activityStatusText = "";
@@ -136,11 +110,6 @@ public partial class MainViewModel : ObservableObject
             TotalUnreadCount = _notificationService.UnreadCount;
             UpdateWorkspaceNotificationCounts();
         };
-        TeamsAway = new TeamsAwayState(
-            () => SettingsService.Current,
-            s => SettingsService.Save(s),
-            ShepherdTerm.Services.TeamsNotificationBridge.IsTeamsConfigured);
-        ShepherdTerm.Services.TeamsNotificationBridge.Attach(this);
         ShepherdTerm.Services.PaneActivityHub.Attach(this);
         ShepherdTerm.Services.AgentDashboardHub.Attach(this);
 

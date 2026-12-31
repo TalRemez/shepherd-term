@@ -12,8 +12,8 @@ namespace ShepherdTerm.Services;
 
 /// <summary>
 /// App glue for the agent dashboard and the per-pane agent timeline. Consumes the existing status
-/// events (never changes them): <see cref="PaneActivityTracker.StateChanged"/>, notifications, Teams
-/// questions / answers / follow-ups, agent session records and resume. Records into
+/// events (never changes them): <see cref="PaneActivityTracker.StateChanged"/>, notifications,
+/// local input, agent session records and resume. Records into
 /// <see cref="Recorder"/> (in memory, 500 events per pane) and appends to the daily JSONL files.
 /// Nothing here runs per output chunk.
 /// </summary>
@@ -53,31 +53,8 @@ public static class AgentDashboardHub
             {
                 if (string.IsNullOrEmpty(n.PaneId))
                     return;
-                Recorder.OnNotification(n.PaneId, n.Title, n.Body, question: n.Ask || n.Options != null || n.Menu != null);
+                Recorder.OnNotification(n.PaneId, n.Title, n.Body, question: n.Ask);
             };
-
-            var ask = TeamsNotificationBridge.Ask;
-            ask.QuestionIssued += q =>
-            {
-                if (!q.IsTest && !q.IsUpdate && !q.IsMessageCard && !string.IsNullOrEmpty(q.PaneId))
-                    Recorder.OnTeamsQuestion(q.PaneId);
-            };
-            // Handled (not Answered): a "Message an agent" answer's pane is the decision's target.
-            ask.Processor.Handled += d =>
-            {
-                if (d.Delivered && d.Question is { IsTest: false } && d.Target is { } target && !string.IsNullOrEmpty(target.PaneId))
-                    Recorder.OnTeamsAnswer(target.PaneId);
-            };
-            // Follow-ups only have a send hook (set by the Teams bridge, which attaches first): wrap it.
-            if (ask.FollowUps.Send is { } send)
-            {
-                ask.FollowUps.Send = n =>
-                {
-                    if (!string.IsNullOrEmpty(n.PaneId))
-                        Recorder.OnFollowUp(n.PaneId, n.Title);
-                    return send(n);
-                };
-            }
 
             foreach (var (pane, info) in PaneActivityHub.AgentSessions.All())
                 Recorder.OnAgentSession(pane, info);
@@ -186,7 +163,6 @@ public static class AgentDashboardHub
                             // The branch is known per workspace folder only (no git call per pane).
                             GitBranch = folder == null || AgentDashboard.SameFolder(folder, workspace.WorkingDirectory) ? workspace.GitBranch : null,
                             LastMessage = summary?.LastMessage,
-                            TeamsQuestionPending = summary?.TeamsQuestionPending == true,
                             HadAgent = summary?.HadAgent == true || agent != null,
                             Order = order,
                         });
