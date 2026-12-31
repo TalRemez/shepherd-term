@@ -14,6 +14,7 @@ public partial class MainWindow
     {
         InitDashboard();
         InitNotifications();
+        InitSearch();
     }
 
     partial void FeaturesOnOpened()
@@ -24,6 +25,7 @@ public partial class MainWindow
     partial void FeatureShortcut(Key key, bool primary, bool shift, bool alt, ref bool handled)
     {
         if (!handled) handled = DashboardShortcut(key, primary, shift, alt);
+        if (!handled) handled = SearchShortcut(key, primary, shift, alt);
     }
 
     partial void ExtendWorkspaceMenu(WorkspaceViewModel workspace, List<object> items)
@@ -32,5 +34,6 @@ public partial class MainWindow
 
     /// <summary>Command palette entries contributed by the features.</summary>
     private IEnumerable<PaletteEntry> FeaturePaletteItems() =>
-        DashboardPaletteItems().Concat(QuickKeyPaletteItems()).Concat(UpdatePaletteItems());
+        DashboardPaletteItems().Concat(QuickKeyPaletteItems()).Concat(UpdatePaletteItems())
+            .Concat(SearchPaletteEntries()).Concat(BlocksPaletteEntries());
 }
