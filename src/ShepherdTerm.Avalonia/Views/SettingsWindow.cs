@@ -24,8 +24,10 @@ public sealed class SettingsWindowOptions
     public Func<IEnumerable<string>>? Fonts { get; init; }
     /// <summary>The layout presets offered as the default for new workspaces.</summary>
     public LayoutPresetStore? Presets { get; init; }
-    /// <summary>Whether the Updates card is offered (default: Windows only; releases ship win-x64 only).</summary>
+    /// <summary>Whether updates install in-app (default: Windows only; elsewhere the notice links the download).</summary>
     public bool? UpdatesSupported { get; init; }
+    /// <summary>This computer's release RID (default <see cref="Core.Services.Updates.UpdatePlatform.CurrentRid"/>; null result = no package, the card only says so).</summary>
+    public Func<string?>? UpdateRid { get; init; }
 }
 
 /// <summary>

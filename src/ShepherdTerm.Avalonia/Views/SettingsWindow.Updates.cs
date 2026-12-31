@@ -6,13 +6,15 @@ using ShepherdTerm.Core.Services.Updates;
 namespace ShepherdTerm.Avalonia.Views;
 
 /// <summary>
-/// The "Updates" card in Behavior. Releases ship a win-x64 zip and a PowerShell updater only, so the
-/// card is offered on Windows; elsewhere it says so and the update keys are left untouched.
+/// The "Updates" card in Behavior, on every OS. Only Windows installs in-app (win-x64 zip + the
+/// PowerShell updater); on macOS/Linux the notice links this computer's package
+/// (<see cref="UpdatePlatform"/>) and the release page, opened in the browser.
 /// "Check now" only reports (it never downloads or installs anything).
 /// </summary>
 public sealed partial class SettingsWindow
 {
-    internal const string UpdatesUnsupportedText = "Updates are Windows-only in this preview: get new versions of the macOS/Linux build from the releases page.";
+    internal const string UpdatesUnsupportedText = "Updates are not available for this build: get new versions from the releases page.";
+    internal const string UpdatesLinkOnlyText = "Shepherd Term asks GitHub for a newer release and shows a notice with the download for this computer; it never downloads or installs anything itself.";
 
     internal readonly CheckBox UpdateAutoCheck = SettingsKit.Check("Check for updates automatically");
     internal readonly TextBox UpdateRepoBox = SettingsKit.Text();
@@ -20,12 +22,16 @@ public sealed partial class SettingsWindow
     internal readonly TextBlock UpdateRepoError = new() { Text = "⚠ Expected owner/name, e.g. TalRemez/shepherd-term. The previous value is kept.", FontSize = 11, IsVisible = false };
     internal readonly TextBlock UpdateCheckText = new() { FontSize = 12, TextWrapping = global::Avalonia.Media.TextWrapping.Wrap, Margin = new Thickness(SettingsKit.LabelWidth, 4, 0, 0) };
 
+    /// <summary>Whether this OS installs updates in-app (Windows); elsewhere updates are links only.</summary>
     internal bool UpdatesSupported => _options.UpdatesSupported ?? OperatingSystem.IsWindows();
+
+    /// <summary>This computer's release RID (null: no package is published for it).</summary>
+    internal string? UpdateRid => _options.UpdateRid != null ? _options.UpdateRid() : UpdatePlatform.CurrentRid;
 
     private Border BuildUpdatesCard()
     {
         var intro = $"Running Shepherd Term {SemVersion.CurrentText}. ";
-        if (!UpdatesSupported)
+        if (!UpdatesSupported && UpdateRid == null)
             return SettingsKit.Card("Updates", intro + UpdatesUnsupportedText);
 
         UpdateRepoError.Foreground = SettingsKit.Warning;
@@ -50,7 +56,9 @@ public sealed partial class SettingsWindow
         };
         UpdateCheckText.Foreground = SettingsKit.ForegroundDim;
         return SettingsKit.Card("Updates",
-            intro + "Shepherd Term asks GitHub for a newer release and shows a notice; it only installs when you click Update.",
+            intro + (UpdatesSupported
+                ? "Shepherd Term asks GitHub for a newer release and shows a notice; it only installs when you click Update."
+                : UpdatesLinkOnlyText),
             SettingsKit.Row("Automatic check", UpdateAutoCheck),
             SettingsKit.Row("Repository", UpdateRepoBox),
             UpdateRepoError,
@@ -65,11 +73,21 @@ public sealed partial class SettingsWindow
         var probe = new ShepherdSettings { UpdateRepository = UpdateService.IsValidRepository(repo) ? repo : UpdateService.EffectiveRepository(SettingsService.Current) };
         using var http = new HttpClient();
         var current = SemVersion.Parse(SemVersion.CurrentText) ?? SemVersion.Parse("0.0.0")!;
-        var result = await new UpdateService(http, current, () => probe).CheckAsync(manual: true);
+        // The check only reads the latest release, so it runs on every OS (like UpdateHub's).
+        var result = await new UpdateService(http, current, () => probe) { IsSupported = true }.CheckAsync(manual: true);
+        return CheckResultText(result, UpdatesSupported, UpdateRid);
+    }
+
+    /// <summary>What "Check now" says. Off Windows an available version names this computer's package.</summary>
+    internal static string CheckResultText(UpdateCheckResult result, bool installsInApp, string? rid)
+    {
         return result.Status switch
         {
             UpdateCheckStatus.UpToDate => "You're up to date.",
-            UpdateCheckStatus.UpdateAvailable or UpdateCheckStatus.Skipped => $"Version {result.Release?.Version} is available (install it from the update notice or the releases page).",
+            UpdateCheckStatus.UpdateAvailable or UpdateCheckStatus.Skipped when installsInApp => $"Version {result.Release?.Version} is available (install it from the update notice or the releases page).",
+            UpdateCheckStatus.UpdateAvailable or UpdateCheckStatus.Skipped when result.Release != null && UpdatePlatform.PackageFor(result.Release, rid) is { } package =>
+                $"Version {result.Release.Version} is available: download {package.Name} from the update notice or the releases page.",
+            UpdateCheckStatus.UpdateAvailable or UpdateCheckStatus.Skipped => $"Version {result.Release?.Version} is available on the releases page.",
             UpdateCheckStatus.NoRelease => "The repository has no published release.",
             UpdateCheckStatus.RateLimited => "GitHub's rate limit was hit; try again later.",
             UpdateCheckStatus.Unsupported => UpdatesUnsupportedText,
@@ -87,7 +105,7 @@ public sealed partial class SettingsWindow
 
     private void SaveUpdateSettings(ShepherdSettings s)
     {
-        if (!UpdatesSupported)
+        if (!UpdatesSupported && UpdateRid == null)
             return;
         s.CheckForUpdatesAutomatically = UpdateAutoCheck.IsChecked == true;
         var repo = (UpdateRepoBox.Text ?? "").Trim();

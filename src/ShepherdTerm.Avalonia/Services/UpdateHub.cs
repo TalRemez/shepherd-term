@@ -7,6 +7,8 @@ using Avalonia.Layout;
 using Avalonia.Threading;
 using ShepherdTerm.Avalonia.Controls;
 using ShepherdTerm.Core.Config;
+using ShepherdTerm.Core.Platform;
+using ShepherdTerm.Core.Services;
 using ShepherdTerm.Core.Services.Updates;
 
 namespace ShepherdTerm.Avalonia.Services;
@@ -20,7 +22,9 @@ namespace ShepherdTerm.Avalonia.Services;
 /// <para>
 /// Installing works only on Windows, from an installed Shepherd Term folder (the release zip and the
 /// PowerShell updater are Windows-only). Elsewhere, and from a build folder, the check still runs
-/// (it only reads GitHub's latest release) and the banner offers the release page, never a download.
+/// (it only reads GitHub's latest release) and the banner offers the release page and, when the
+/// release has one, this computer's package (<see cref="UpdatePlatform"/>) as a link opened in the
+/// browser: the app never downloads or runs anything there.
 /// </para>
 /// </summary>
 public static class UpdateHub
@@ -135,12 +139,38 @@ public static class UpdateHub
             _banner = new UpdateBanner();
             _banner.UpdateRequested += () => _ = UpdateAsync();
             _banner.NotesRequested += () => _ = OpenReleasePageAsync(_banner.Release);
+            _banner.DownloadRequested += () => _ = OpenLinkAsync(DownloadLink(_banner.DownloadAsset) ?? ReleasePage(_banner.Release));
             _banner.SkipRequested += SkipCurrent;
             _banner.Dismissed += HideBanner;
             _host.Children.Add(_banner);
         }
-        _banner.ShowRelease(release, CanInstall);
+        _banner.ShowRelease(release, CanInstall, OfferedDownload(release, CanInstall, UpdatePlatform.CurrentRid));
         _banner.IsVisible = true;
+    }
+
+    /// <summary>
+    /// The package the banner links where the app can't install (macOS, Linux, a build folder):
+    /// this RID's asset (dmg before zip on macOS), only when its URL is an https github.com link.
+    /// Null where Update installs (Windows keeps its unchanged flow) or no package matches.
+    /// </summary>
+    internal static ReleaseAsset? OfferedDownload(ReleaseInfo release, bool canInstall, string? rid) =>
+        !canInstall && UpdatePlatform.PackageFor(release, rid) is { } asset && DownloadLink(asset) != null ? asset : null;
+
+    /// <summary>The asset's download URL, only as an https github.com link.</summary>
+    internal static Uri? DownloadLink(ReleaseAsset? asset) => UpdatePlatform.GitHubLink(asset?.DownloadUrl);
+
+    /// <summary>
+    /// macOS/Linux: the browser is started with <c>open</c> / <c>xdg-open</c> and the URL as a single
+    /// argument (never through a shell). Null on Windows (Avalonia's launcher shell-executes there)
+    /// and for anything but an https github.com link.
+    /// </summary>
+    internal static ProcessStartInfo? BrowserStartInfo(Uri? uri, OsKind os)
+    {
+        if (os == OsKind.Windows || UpdatePlatform.GitHubLink(uri?.AbsoluteUri) is not { } link)
+            return null;
+        var psi = new ProcessStartInfo(FileOpenerCommandBuilder.UnixOpener(os)) { UseShellExecute = false };
+        psi.ArgumentList.Add(link.AbsoluteUri);
+        return psi;
     }
 
     private static void HideBanner()
@@ -162,12 +192,21 @@ public static class UpdateHub
     internal static Uri? ReleasePage(ReleaseInfo? release) =>
         release != null && Uri.TryCreate(release.HtmlUrl, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps ? uri : null;
 
-    private static async Task OpenReleasePageAsync(ReleaseInfo? release)
+    private static Task OpenReleasePageAsync(ReleaseInfo? release) => OpenLinkAsync(ReleasePage(release));
+
+    /// <summary>Opens a release page or download in the user's browser; the app itself never downloads it.</summary>
+    private static async Task OpenLinkAsync(Uri? uri)
     {
-        if (ReleasePage(release) is not { } uri || _window == null)
+        if (uri == null || _window == null)
             return;
-        try { await _window.Launcher.LaunchUriAsync(uri); }
-        catch (Exception ex) { Debug.WriteLine($"[Update] open release page failed: {ex.Message}"); }
+        try
+        {
+            if (HostOs.Current == OsKind.Windows)
+                await _window.Launcher.LaunchUriAsync(uri);
+            else if (BrowserStartInfo(uri, HostOs.Current) is { } psi)
+                Process.Start(psi)?.Dispose();
+        }
+        catch (Exception ex) { Debug.WriteLine($"[Update] open link failed: {ex.Message}"); }
     }
 
     private static async Task UpdateAsync()

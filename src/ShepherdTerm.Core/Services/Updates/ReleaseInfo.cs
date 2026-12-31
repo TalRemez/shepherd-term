@@ -27,6 +27,26 @@ public sealed record ReleaseInfo(
         : null;
 
     /// <summary>
+    /// The asset <c>ShepherdTerm-&lt;version&gt;-&lt;rid&gt;&lt;extension&gt;</c> (e.g. <c>osx-arm64</c> +
+    /// <c>.dmg</c>), or null. <paramref name="rid"/> is a whole RID (<see cref="UpdatePlatform"/>);
+    /// <paramref name="extension"/> includes the dot. For <c>win-x64</c> + <c>.zip</c> this is <see cref="ZipAsset"/>.
+    /// </summary>
+    public ReleaseAsset? AssetFor(string rid, string extension)
+    {
+        if (string.IsNullOrWhiteSpace(rid) || string.IsNullOrWhiteSpace(extension) || !extension.StartsWith('.'))
+            return null;
+        var suffix = "-" + rid + extension;
+        return Assets.FirstOrDefault(a => a.Name.StartsWith("ShepherdTerm-", StringComparison.OrdinalIgnoreCase)
+                                          && a.Name.Length > "ShepherdTerm-".Length + suffix.Length
+                                          && a.Name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The checksum file published next to <paramref name="asset"/> (<c>&lt;asset&gt;.sha256</c>), or null.</summary>
+    public ReleaseAsset? ChecksumFor(ReleaseAsset? asset) => asset is null
+        ? null
+        : Assets.FirstOrDefault(a => string.Equals(a.Name, asset.Name + ".sha256", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Parses the GitHub API JSON. Returns null for anything unusable: malformed JSON, a missing or
     /// non-version tag, drafts, or a release page outside https://github.com.
     /// </summary>
