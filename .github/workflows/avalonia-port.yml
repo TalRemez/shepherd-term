@@ -161,8 +161,8 @@ jobs:
           set +e +o pipefail
           if [ -s "$RUNNER_TEMP/out/shell.png" ]; then echo "::notice title=GUI smoke::window screenshot saved ($(wc -c < "$RUNNER_TEMP/out/shell.png") bytes)"; else echo "::warning title=GUI smoke::no screenshot"; fi
           LOG="$RUNNER_TEMP/sterm-home/logs/startup-avalonia.log"
-          if [ -f "$LOG" ]; then grep -h -E "daemon connect|window opened|first shell output|first frame|memory" "$LOG" | head -6 | while read -r l; do echo "::notice title=startup::$l"; done; else echo "::warning title=startup::no startup log"; fi
-          if [ -f "$RUNNER_TEMP/out/perf.txt" ]; then grep -h "^\[" "$RUNNER_TEMP/out/perf.txt" | head -12 | while read -r l; do echo "::notice title=perf::$l"; done; grep -h "FAILED" "$RUNNER_TEMP/out/perf.txt" | head -2 | while read -r l; do echo "::warning title=perf::${l:0:400}"; done; else echo "::warning title=perf::no perf output"; fi
+          if [ -f "$LOG" ]; then grep -h -E "daemon connect|window opened|first shell output|first frame|memory" "$LOG" | head -6 | paste -sd ';' - | while read -r l; do echo "::notice title=startup::$l"; done; else echo "::warning title=startup::no startup log"; fi
+          if [ -f "$RUNNER_TEMP/out/perf.txt" ]; then grep -h "^\[" "$RUNNER_TEMP/out/perf.txt" | head -16 | paste -d '|' - - - - | while read -r l; do echo "::notice title=perf::$l"; done; grep -h "FAILED" "$RUNNER_TEMP/out/perf.txt" | head -2 | while read -r l; do echo "::warning title=perf::${l:0:400}"; done; else echo "::warning title=perf::no perf output"; fi
           if [ -s "$RUNNER_TEMP/out/perf-screenshot.png" ]; then echo "::notice title=perf screenshot::saved ($(wc -c < "$RUNNER_TEMP/out/perf-screenshot.png") bytes)"; fi
           exit 0
 
