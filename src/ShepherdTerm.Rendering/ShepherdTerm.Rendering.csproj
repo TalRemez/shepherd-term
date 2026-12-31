@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    GPU glyph-atlas terminal renderer, shared by the Avalonia app on every platform.
+    UI thread: FrameBuilder turns a TerminalViewport copy into a compact TerminalFrame (colors
+    resolved, runs merged). Render thread: GlyphAtlas rasterises each glyph once into atlas pages
+    and AtlasRenderer draws the frame as a handful of instanced-quad draws (sk_canvas_draw_atlas).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>ShepherdTerm.Rendering</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ShepherdTerm.Core\ShepherdTerm.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Same versions Avalonia.Skia 12.2.2 ships with. -->
+    <PackageReference Include="SkiaSharp" Version="3.119.4" />
+    <PackageReference Include="HarfBuzzSharp" Version="8.3.1.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ShepherdTerm.Rendering.Tests" />
+    <InternalsVisibleTo Include="ShepherdTermX" />
+  </ItemGroup>
+
+</Project>

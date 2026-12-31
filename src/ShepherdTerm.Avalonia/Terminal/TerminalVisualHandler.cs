@@ -1,0 +1,127 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Media;
+using Avalonia.Rendering.Composition;
+using Avalonia.Skia;
+using ShepherdTerm.Rendering;
+
+namespace ShepherdTerm.Avalonia.Terminal;
+
+/// <summary>
+/// Render-thread side of a terminal pane: a composition custom visual that keeps the last frame
+/// the UI thread sent and draws it with <see cref="AtlasRenderer"/> on Avalonia's Skia canvas
+/// (GPU-backed: ANGLE/D3D11 on Windows, Metal on macOS, OpenGL on Linux). The UI thread never
+/// waits for drawing; replaced frames go back to the pane's pool for reuse.
+/// </summary>
+internal sealed class TerminalVisualHandler(ConcurrentQueue<TerminalFrame> pool, RenderStats stats, Action<long> drawn) : CompositionCustomVisualHandler
+{
+    private readonly AtlasRenderer _renderer = new();
+    private TerminalFrame? _frame;
+    private long _drawnSequence = -1;
+
+    public override void OnMessage(object message)
+    {
+        if (message is TerminalFrame frame)
+        {
+            if (_frame != null && !ReferenceEquals(_frame, frame))
+                pool.Enqueue(_frame);
+            _frame = frame;
+            Invalidate();
+        }
+        else if (message is DisposeMessage)
+        {
+            _renderer.Dispose();
+        }
+    }
+
+    public override void OnRender(ImmediateDrawingContext drawingContext)
+    {
+        var frame = _frame;
+        if (frame == null)
+            return;
+        if (drawingContext.TryGetFeature(typeof(ISkiaSharpApiLeaseFeature)) is not ISkiaSharpApiLeaseFeature leaseFeature)
+            return;
+
+        long t0 = Stopwatch.GetTimestamp();
+        using (var lease = leaseFeature.Lease())
+            _renderer.Render(lease.SkCanvas, lease.GrContext, frame);
+        long t1 = Stopwatch.GetTimestamp();
+
+        if (frame.Sequence != _drawnSequence)
+        {
+            _drawnSequence = frame.Sequence;
+            stats.OnFrameDrawn(frame, Stopwatch.GetElapsedTime(t0, t1).TotalMilliseconds, t1, _renderer.LastDrawCalls);
+            drawn(frame.Sequence);
+        }
+    }
+
+    public override Rect GetRenderBounds() => new(0, 0, EffectiveSize.X, EffectiveSize.Y);
+
+    internal sealed class DisposeMessage;
+}
+
+/// <summary>
+/// Frame timings for the perf harness and diagnostics: UI-thread build cost, render-thread encode
+/// cost, and change → drawn latency (output arrival or input to the render thread finishing the
+/// frame that shows it). Lock-free ring buffers; readers copy.
+/// </summary>
+public sealed class RenderStats
+{
+    private const int Capacity = 4096;
+    private readonly double[] _build = new double[Capacity];
+    private readonly double[] _draw = new double[Capacity];
+    private readonly double[] _latency = new double[Capacity];
+    private long _buildCount, _drawCount, _latencyCount;
+
+    public long FramesDrawn => Interlocked.Read(ref _drawCount);
+    public long FramesBuilt => Interlocked.Read(ref _buildCount);
+    public long LastDrawnSequence;
+    public long LastDrawnTimestamp;
+    public int LastDrawCalls;
+
+    public void OnFrameBuilt(double ms)
+    {
+        long i = Interlocked.Increment(ref _buildCount) - 1;
+        _build[i % Capacity] = ms;
+    }
+
+    public void OnFrameDrawn(TerminalFrame frame, double drawMs, long timestamp, int drawCalls)
+    {
+        long i = Interlocked.Increment(ref _drawCount) - 1;
+        _draw[i % Capacity] = drawMs;
+        if (frame.ChangeTimestamp != 0)
+        {
+            long j = Interlocked.Increment(ref _latencyCount) - 1;
+            _latency[j % Capacity] = Stopwatch.GetElapsedTime(frame.ChangeTimestamp, timestamp).TotalMilliseconds;
+        }
+        LastDrawCalls = drawCalls;
+        Volatile.Write(ref LastDrawnTimestamp, timestamp);
+        Volatile.Write(ref LastDrawnSequence, frame.Sequence);
+        Interlocked.Exchange(ref _drawnSignal, null)?.TrySetResult(frame.Sequence);
+    }
+
+    private TaskCompletionSource<long>? _drawnSignal;
+
+    /// <summary>Completes (off the render thread) when the next frame has been drawn.</summary>
+    public Task<long> NextFrameDrawn()
+    {
+        var tcs = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var existing = Interlocked.CompareExchange(ref _drawnSignal, tcs, null);
+        return (existing ?? tcs).Task;
+    }
+
+    public void Reset()
+    {
+        Interlocked.Exchange(ref _buildCount, 0);
+        Interlocked.Exchange(ref _drawCount, 0);
+        Interlocked.Exchange(ref _latencyCount, 0);
+    }
+
+    public List<double> BuildTimes() => Copy(_build, Interlocked.Read(ref _buildCount));
+    public List<double> DrawTimes() => Copy(_draw, Interlocked.Read(ref _drawCount));
+    public List<double> Latencies() => Copy(_latency, Interlocked.Read(ref _latencyCount));
+
+    private static List<double> Copy(double[] ring, long count) =>
+        ring.Take((int)Math.Min(count, Capacity)).ToList();
+}

@@ -1,0 +1,634 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Rendering.Composition;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using ShepherdTerm.Core.Config;
+using ShepherdTerm.Core.Models;
+using ShepherdTerm.Core.Terminal;
+using ShepherdTerm.Rendering;
+
+namespace ShepherdTerm.Avalonia.Terminal;
+
+/// <summary>
+/// A terminal pane: keyboard/mouse input, scrollback view state and render scheduling on the UI
+/// thread; drawing on the render thread through a composition custom visual
+/// (<see cref="TerminalVisualHandler"/>). Per frame the UI thread only copies the viewport under
+/// <c>LockForRead</c> and turns it into a compact <see cref="TerminalFrame"/>; glyph rasterisation
+/// (once per glyph) and drawing (instanced quads) happen on the render thread.
+/// </summary>
+public sealed class TerminalView : Control
+{
+    private TerminalSession? _session;
+    private readonly TerminalSelection _selection = new();
+    private readonly TerminalViewport _viewport = new();
+    private readonly FrameBuilder _builder;
+    private readonly ConcurrentQueue<TerminalFrame> _framePool = new();
+    private CompositionCustomVisual? _visual;
+    private GhosttyTheme _theme;
+    private CellMetrics _metrics;
+    private int _cols, _rows;
+    private int _scrollOffset;
+    private bool _followOutput = true;
+    private int _lastScrollbackCount;
+    private long _frameSequence;
+    private bool _mouseDown;
+    private int _wheelRemainderTenths;
+    private bool _suppressTextInput;
+    private string _cursorStyle;
+    private bool _cursorBlink;
+    private bool _cursorOn = true;
+    private readonly DispatcherTimer _cursorTimer;
+    private DateTime _bellUntil;
+
+    // Render scheduling: every request (output thread, input, selection, timers) collapses into
+    // one pending dispatch, and at most one frame is in flight: the next frame is built only once
+    // the render thread has drawn the previous one (it posts back), so streaming output builds
+    // one frame per compositor tick, paced by the display, with no timers on the hot path. An
+    // idle pane builds and sends straight away (lowest echo latency). If the render thread stops
+    // drawing (minimized, occluded), InFlightTimeout lets the UI state keep moving.
+    private static readonly TimeSpan InFlightTimeout = TimeSpan.FromMilliseconds(100);
+    private int _renderQueued;
+    private long _pendingChangeTimestamp;
+    private long _inFlightSequence;
+    private long _inFlightSince;
+    private readonly Action _onFrameDrawnUi;
+
+    public RenderStats Stats { get; } = new();
+    /// <summary>Sequence and Stopwatch timestamp of the last frame sent to the render thread.</summary>
+    public long LastBuiltSequence { get; private set; }
+    public long LastBuildTimestamp { get; private set; }
+    public TerminalSession? Session => _session;
+    public int Columns => _cols;
+    public int VisibleRows => _rows;
+    public double CellWidth => _metrics.CellWidth;
+    public double CellHeight => _metrics.CellHeight;
+    public bool IsPaneFocused => IsFocused;
+
+    /// <summary>Keyboard or paste input was written to the session.</summary>
+    public event Action? UserInputWritten;
+
+    public TerminalView()
+    {
+        var settings = SettingsService.Current;
+        _theme = GhosttyConfigReader.HasConfigFile()
+            ? GhosttyConfigReader.ReadConfig()
+            : ToGhosttyTheme(TerminalThemes.GetEffective(settings), settings.FontFamily, settings.FontSize);
+        _builder = new FrameBuilder(_theme) { Highlighting = HighlightRuleSet.FromSettings(settings) };
+        _cursorStyle = settings.CursorStyle;
+        _cursorBlink = settings.CursorBlink;
+        _metrics = CellMetrics.For(new FontMetricsKey(_theme.FontFamily, _theme.FontSize, 1.0));
+
+        _onFrameDrawnUi = OnFrameDrawnUi;
+        Focusable = true;
+        ClipToBounds = true;
+        Cursor = new Cursor(StandardCursorType.Ibeam);
+        _selection.SelectionChanged += () => RequestRender();
+
+        _cursorTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(530) };
+        _cursorTimer.Tick += (_, _) =>
+        {
+            bool was = _cursorOn;
+            _cursorOn = !_cursorBlink || !_cursorOn;
+            if (was != _cursorOn)
+                RequestRender();
+        };
+    }
+
+    internal static GhosttyTheme ToGhosttyTheme(TerminalTheme theme, string fontFamily, double fontSize) => new()
+    {
+        Background = theme.Background,
+        Foreground = theme.Foreground,
+        Palette = theme.Palette,
+        SelectionBackground = theme.SelectionBg,
+        CursorColor = theme.CursorColor,
+        FontFamily = fontFamily,
+        FontSize = fontSize,
+    };
+
+    /// <summary>Overrides theme and font (tests, perf harness).</summary>
+    public void SetTheme(GhosttyTheme theme)
+    {
+        _theme = theme;
+        _builder.Theme = theme;
+        UpdateMetrics();
+        RequestRender();
+    }
+
+    public HighlightRuleSet Highlighting
+    {
+        get => _builder.Highlighting;
+        set
+        {
+            _builder.Highlighting = value;
+            RequestRender();
+        }
+    }
+
+    public void AttachSession(TerminalSession session)
+    {
+        if (_session != null)
+        {
+            _session.Redraw -= OnRedraw;
+            _session.BellReceived -= OnBell;
+        }
+        _session = session;
+        _selection.ClearSelection();
+        _scrollOffset = 0;
+        _followOutput = true;
+        _lastScrollbackCount = session.Buffer.ScrollbackCount;
+        session.Redraw += OnRedraw;
+        session.BellReceived += OnBell;
+        _cols = _rows = 0;
+        UpdateGridSize();
+        RequestRender();
+    }
+
+    // Raised on the output thread: only schedules a frame.
+    private void OnRedraw() => RequestRender();
+
+    private void OnBell()
+    {
+        _bellUntil = DateTime.UtcNow.AddMilliseconds(150);
+        RequestRender();
+        DispatcherTimer.RunOnce(RequestRender, TimeSpan.FromMilliseconds(170));
+    }
+
+    // --- Composition visual ---
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        var compositor = ElementComposition.GetElementVisual(this)?.Compositor;
+        if (compositor != null)
+        {
+            _visual = compositor.CreateCustomVisual(new TerminalVisualHandler(_framePool, Stats, OnFrameDrawn));
+            ElementComposition.SetElementChildVisual(this, _visual);
+            _visual.Size = new Vector(Bounds.Width, Bounds.Height);
+        }
+        UpdateMetrics();
+        _cursorTimer.Start();
+        RequestRender();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _cursorTimer.Stop();
+        _visual?.SendHandlerMessage(new TerminalVisualHandler.DisposeMessage());
+        ElementComposition.SetElementChildVisual(this, null);
+        _visual = null;
+    }
+
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        if (_visual != null)
+            _visual.Size = new Vector(e.NewSize.Width, e.NewSize.Height);
+        UpdateMetrics();
+        RequestRender();
+    }
+
+    private double RenderScale => TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+
+    private void UpdateMetrics()
+    {
+        var key = new FontMetricsKey(_theme.FontFamily, _theme.FontSize, RenderScale);
+        if (key != _metrics.Key)
+            _metrics = CellMetrics.For(key);
+        UpdateGridSize();
+    }
+
+    private void UpdateGridSize()
+    {
+        if (Bounds.Width <= 0 || Bounds.Height <= 0)
+            return;
+        int cols = Math.Max(1, (int)(Bounds.Width / _metrics.CellWidth));
+        int rows = Math.Max(1, (int)(Bounds.Height / _metrics.CellHeight));
+        if (cols != _cols || rows != _rows)
+        {
+            _cols = cols;
+            _rows = rows;
+            _session?.Resize(cols, rows);
+        }
+    }
+
+    // --- Render scheduling ---
+
+    /// <summary>Schedules a frame. Callable from any thread; coalesced.</summary>
+    public void RequestRender()
+    {
+        Interlocked.CompareExchange(ref _pendingChangeTimestamp, Stopwatch.GetTimestamp(), 0);
+        if (Interlocked.Exchange(ref _renderQueued, 1) == 1)
+            return;
+        Dispatcher.UIThread.Post(RunQueuedRender, DispatcherPriority.Render);
+    }
+
+    private void RunQueuedRender()
+    {
+        if (Volatile.Read(ref _renderQueued) == 0)
+            return;
+        if (_inFlightSequence != 0 && Stopwatch.GetElapsedTime(_inFlightSince) < InFlightTimeout)
+        {
+            // The render thread hasn't drawn the last frame yet: OnFrameDrawnUi builds the next one.
+            // Re-check after the timeout in case it never draws (window hidden).
+            DispatcherTimer.RunOnce(RunQueuedRender, InFlightTimeout);
+            return;
+        }
+        BuildAndSendFrame();
+    }
+
+    // Render thread → UI thread: the in-flight frame (or a later one) has been drawn.
+    private void OnFrameDrawn(long sequence)
+    {
+        if (sequence >= Volatile.Read(ref _inFlightSequence))
+            Dispatcher.UIThread.Post(_onFrameDrawnUi, DispatcherPriority.Render);
+    }
+
+    private void OnFrameDrawnUi()
+    {
+        _inFlightSequence = 0;
+        if (Volatile.Read(ref _renderQueued) == 1)
+            BuildAndSendFrame();
+    }
+
+    /// <summary>Builds the frame now and hands it to the render thread (UI thread).</summary>
+    public void BuildAndSendFrame()
+    {
+        Interlocked.Exchange(ref _renderQueued, 0);
+        long changeTs = Interlocked.Exchange(ref _pendingChangeTimestamp, 0);
+        if (_session == null || _visual == null || _cols <= 0 || _rows <= 0)
+            return;
+
+        long t0 = Stopwatch.GetTimestamp();
+        var frame = BuildFrame();
+        frame.ChangeTimestamp = changeTs;
+        Stats.OnFrameBuilt(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
+        LastBuiltSequence = frame.Sequence;
+        LastBuildTimestamp = Stopwatch.GetTimestamp();
+        Volatile.Write(ref _inFlightSequence, frame.Sequence);
+        _inFlightSince = LastBuildTimestamp;
+        _visual.SendHandlerMessage(frame);
+    }
+
+    /// <summary>Copies the viewport under the lock and builds a frame (UI thread; also used by benchmarks).</summary>
+    public TerminalFrame BuildFrame()
+    {
+        var session = _session!;
+        using (session.LockForRead())
+        {
+            UpdateScrollFollow(session.Buffer.ScrollbackCount);
+            session.Buffer.CopyViewport(_viewport, _scrollOffset, _rows, _cols);
+        }
+
+        if (!_framePool.TryDequeue(out var frame))
+            frame = new TerminalFrame();
+        var state = new FrameState
+        {
+            Selection = _selection.GetNormalizedRange(),
+            PaneFocused = IsFocused,
+            CursorBlinkOn = _cursorOn,
+            CursorStyleSetting = _cursorStyle,
+            CursorBlinkSetting = _cursorBlink,
+            BellFlash = DateTime.UtcNow < _bellUntil,
+        };
+        _builder.Build(frame, _viewport, _cols, _rows, state);
+        frame.Font = _metrics.Key;
+        frame.Width = Bounds.Width;
+        frame.Height = Bounds.Height;
+        frame.Sequence = ++_frameSequence;
+        return frame;
+    }
+
+    /// <summary>Returns a frame built with <see cref="BuildFrame"/> but not sent (benchmarks).</summary>
+    public void RecycleFrame(TerminalFrame frame) => _framePool.Enqueue(frame);
+
+    private void UpdateScrollFollow(int currentScrollback)
+    {
+        int delta = currentScrollback - _lastScrollbackCount;
+        if (_followOutput || _scrollOffset == 0)
+        {
+            _scrollOffset = 0;
+            _followOutput = true;
+        }
+        else if (_scrollOffset < 0 && delta > 0)
+        {
+            _scrollOffset -= delta; // freeze the viewed history lines while output streams
+        }
+        _scrollOffset = Math.Clamp(_scrollOffset, -currentScrollback, 0);
+        if (_scrollOffset == 0)
+            _followOutput = true;
+        _lastScrollbackCount = currentScrollback;
+    }
+
+    // --- Keyboard ---
+
+    protected override void OnGotFocus(FocusChangedEventArgs e)
+    {
+        base.OnGotFocus(e);
+        _cursorOn = true;
+        RequestRender();
+    }
+
+    protected override void OnLostFocus(FocusChangedEventArgs e)
+    {
+        base.OnLostFocus(e);
+        RequestRender();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        _suppressTextInput = false;
+        if (_session == null || e.Key is Key.ImeProcessed or Key.None)
+            return;
+        if (HandleKey(e.Key, e.KeyModifiers))
+            e.Handled = true;
+    }
+
+    /// <summary>Key → input; true when consumed (then its TextInput echo is ignored).</summary>
+    public bool HandleKey(Key key, KeyModifiers modifiers)
+    {
+        if (_session == null) return false;
+        bool ctrl = modifiers.HasFlag(KeyModifiers.Control);
+        bool shift = modifiers.HasFlag(KeyModifiers.Shift);
+        bool alt = modifiers.HasFlag(KeyModifiers.Alt);
+        bool meta = modifiers.HasFlag(KeyModifiers.Meta);
+
+        // App shortcuts bubble to the window: Ctrl+Alt (also AltGr text), Ctrl+Shift, Ctrl+Tab,
+        // Alt+F4, and Cmd on macOS. Terminal Ctrl keys still go to the shell.
+        if (meta && OperatingSystem.IsMacOS())
+        {
+            if (key == Key.C) { _ = CopySelectionAsync(); return true; }
+            if (key == Key.V) { _ = PasteAsync(); return true; }
+            return false;
+        }
+        if (ctrl && alt) return false;
+        if (ctrl && shift) return false;
+        if (ctrl && key == Key.Tab) return false;
+        if (alt && key == Key.F4) return false;
+
+        if (ctrl && key == Key.Back)
+        {
+            Consume();
+            WriteUserInput("\x17");
+            return true;
+        }
+        if (ctrl && key == Key.C)
+        {
+            if (_selection.HasSelection)
+                _ = CopySelectionAsync();
+            else
+            {
+                Consume();
+                WriteUserInput("\x03");
+            }
+            return true;
+        }
+        if ((ctrl && key == Key.V) || (shift && key == Key.Insert))
+        {
+            _ = PasteAsync();
+            return true;
+        }
+        if (ctrl && VtInput.TryGetCtrlLetterSequence(key, out var ctrlSeq))
+        {
+            Consume();
+            WriteUserInput(ctrlSeq);
+            return true;
+        }
+        if (alt && !ctrl && VtInput.TryGetAltSequence(key, shift, out var altSeq))
+        {
+            Consume();
+            WriteUserInput(altSeq);
+            return true;
+        }
+
+        var seq = VtInput.KeyToVtSequence(key, modifiers, _session.Buffer.ApplicationCursorKeys);
+        if (seq == null)
+            return false;
+        Consume();
+        WriteUserInput(seq);
+        _selection.ClearSelection();
+        return true;
+
+        void Consume()
+        {
+            _suppressTextInput = true;
+            EnsureLiveView();
+        }
+    }
+
+    protected override void OnTextInput(TextInputEventArgs e)
+    {
+        base.OnTextInput(e);
+        if (_suppressTextInput)
+        {
+            _suppressTextInput = false;
+            e.Handled = true;
+            return;
+        }
+        if (e.Text is { Length: > 0 } text)
+        {
+            HandleTextInput(text);
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>Printable text to the shell (control characters were sent by HandleKey).</summary>
+    public void HandleTextInput(string text)
+    {
+        if (_session == null || string.IsNullOrEmpty(text) || text.Contains('\r') || text.Contains('\n'))
+            return;
+        var printable = new StringBuilder(text.Length);
+        foreach (var ch in text)
+            if (!char.IsControl(ch))
+                printable.Append(ch);
+        if (printable.Length == 0)
+            return;
+        EnsureLiveView();
+        WriteUserInput(printable.ToString());
+        _selection.ClearSelection();
+    }
+
+    private void WriteUserInput(string data)
+    {
+        if (_session == null) return;
+        _session.Write(data);
+        UserInputWritten?.Invoke();
+    }
+
+    private void EnsureLiveView()
+    {
+        if (_session == null || (_scrollOffset == 0 && _followOutput))
+            return;
+        _scrollOffset = 0;
+        _followOutput = true;
+        _lastScrollbackCount = _session.Buffer.ScrollbackCount;
+        RequestRender();
+    }
+
+    private IClipboard? Clipboard => TopLevel.GetTopLevel(this)?.Clipboard;
+
+    private async Task CopySelectionAsync()
+    {
+        if (_session == null || !_selection.HasSelection || Clipboard is not { } clipboard)
+            return;
+        string text;
+        using (_session.LockForRead())
+            text = _selection.GetSelectedText(_session.Buffer, _scrollOffset);
+        _selection.ClearSelection();
+        if (!string.IsNullOrEmpty(text))
+            await clipboard.SetTextAsync(text);
+    }
+
+    private async Task PasteAsync()
+    {
+        if (_session == null || Clipboard is not { } clipboard)
+            return;
+        var text = await clipboard.TryGetTextAsync();
+        if (string.IsNullOrEmpty(text))
+            return;
+        EnsureLiveView();
+        WriteUserInput(_session.Buffer.BracketedPasteMode ? "\x1b[200~" + text + "\x1b[201~" : text);
+    }
+
+    // --- Mouse ---
+
+    private (int Row, int Col) CellFromPoint(Point p) => (
+        Math.Clamp((int)(p.Y / _metrics.CellHeight), 0, Math.Max(0, _rows - 1)),
+        Math.Clamp((int)(p.X / _metrics.CellWidth), 0, Math.Max(0, _cols - 1)));
+
+    private bool MouseTracking => _session?.Buffer.MouseEnabled == true;
+
+    private void SendMouseReport(int button, int col, int row, bool press)
+    {
+        if (_session == null) return;
+        var buf = _session.Buffer;
+        if (!buf.MouseEnabled) return;
+        col = Math.Clamp(col, 0, buf.Cols - 1);
+        row = Math.Clamp(row, 0, buf.Rows - 1);
+        if (buf.MouseSgrExtended)
+            _session.Write($"\x1b[<{button};{col + 1};{row + 1}{(press ? 'M' : 'm')}");
+        else if (press)
+            _session.Write($"\x1b[M{(char)(button + 32)}{(char)(col + 33)}{(char)(row + 33)}");
+    }
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        Focus();
+        var point = e.GetCurrentPoint(this);
+        var (row, col) = CellFromPoint(point.Position);
+        if (point.Properties.IsRightButtonPressed && MouseTracking)
+        {
+            SendMouseReport(2, col, row, true);
+            e.Handled = true;
+            return;
+        }
+        if (!point.Properties.IsLeftButtonPressed)
+            return;
+        HandleLeftButtonDown(point.Position, e.ClickCount);
+        e.Pointer.Capture(this);
+        e.Handled = true;
+    }
+
+    public void HandleLeftButtonDown(Point pos, int clickCount)
+    {
+        if (_session == null || _cols <= 0) return;
+        var (row, col) = CellFromPoint(pos);
+        if (MouseTracking)
+        {
+            SendMouseReport(0, col, row, true);
+            _mouseDown = true;
+            return;
+        }
+        if (clickCount == 2)
+        {
+            using (_session.LockForRead())
+                _selection.SelectWord(_session.Buffer, row, col, _scrollOffset);
+        }
+        else if (clickCount == 3)
+        {
+            _selection.SelectLine(row, _session.Buffer.Cols);
+        }
+        else
+        {
+            _selection.StartSelection(row, col);
+            _mouseDown = true;
+        }
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        HandleMouseMoveAt(e.GetPosition(this));
+    }
+
+    public void HandleMouseMoveAt(Point pos)
+    {
+        if (_session == null || _cols <= 0) return;
+        var (row, col) = CellFromPoint(pos);
+        if (MouseTracking)
+        {
+            var buf = _session.Buffer;
+            if (_mouseDown && (buf.MouseTrackingButton || buf.MouseTrackingAny))
+                SendMouseReport(32, col, row, true);
+            else if (!_mouseDown && buf.MouseTrackingAny)
+                SendMouseReport(35, col, row, true);
+            return;
+        }
+        if (_mouseDown)
+            _selection.ExtendSelection(row, col); // no-op (no frame) when the cell didn't change
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (MouseTracking && _mouseDown)
+        {
+            var (row, col) = CellFromPoint(e.GetPosition(this));
+            SendMouseReport(0, col, row, false);
+        }
+        _mouseDown = false;
+        e.Pointer.Capture(null);
+    }
+
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        base.OnPointerWheelChanged(e);
+        if (_session == null) return;
+        int perNotch = SettingsService.Current.ScrollLinesPerNotch > 0 ? SettingsService.Current.ScrollLinesPerNotch : 3;
+        // Avalonia reports 1.0 per notch (fractions for touchpads): accumulate tenths of a line.
+        _wheelRemainderTenths += (int)Math.Round(-e.Delta.Y * perNotch * 10);
+        int lines = _wheelRemainderTenths / 10;
+        _wheelRemainderTenths -= lines * 10;
+        e.Handled = true;
+        if (lines == 0) return;
+        if (MouseTracking)
+        {
+            var (row, col) = CellFromPoint(e.GetPosition(this));
+            for (int i = 0; i < Math.Min(Math.Abs(lines), 10); i++)
+                SendMouseReport(lines < 0 ? 64 : 65, col, row, true);
+            return;
+        }
+        ScrollByLines(lines);
+    }
+
+    /// <summary>Scrolls the view (negative = up into history).</summary>
+    public void ScrollByLines(int lines)
+    {
+        if (_session == null) return;
+        using (_session.LockForRead())
+        {
+            int scrollback = _session.Buffer.ScrollbackCount;
+            _scrollOffset = Math.Clamp(_scrollOffset + lines, -scrollback, 0);
+            _followOutput = _scrollOffset == 0;
+            _lastScrollbackCount = scrollback;
+        }
+        RequestRender();
+    }
+}
