@@ -1,0 +1,261 @@
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.LogicalTree;
+using Avalonia.Threading;
+using FluentAssertions;
+using ShepherdTerm.Avalonia.Views;
+using ShepherdTerm.Core.Config;
+using ShepherdTerm.Core.Services.Layouts;
+using Xunit;
+
+namespace ShepherdTerm.Avalonia.Tests;
+
+/// <summary>
+/// Settings window: loads and saves <see cref="SettingsService.Current"/> (the test data home, a temp
+/// folder), validation, colour-blind cues, and the agent integration cards against temp files only.
+/// </summary>
+public sealed class SettingsWindowTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "sterm-settings-tests-" + Guid.NewGuid().ToString("N"));
+
+    public SettingsWindowTests()
+    {
+        Directory.CreateDirectory(_dir);
+        SettingsService.Reset();
+    }
+
+    public void Dispose()
+    {
+        SettingsService.Reset();
+        try { Directory.Delete(_dir, recursive: true); } catch (IOException) { }
+    }
+
+    private SettingsWindowOptions Options(bool withSterm = true) => new()
+    {
+        ClaudeSettingsPath = Path.Combine(_dir, "claude", "settings.json"),
+        CodexConfigPath = Path.Combine(_dir, "codex", "config.toml"),
+        LocateStermExe = () => withSterm ? Path.Combine(_dir, "bin", "sterm.exe") : null,
+        Fonts = () => ["Cascadia Mono", "Consolas"],
+        Presets = new LayoutPresetStore(Path.Combine(_dir, "layouts")),
+        UpdatesSupported = true,
+    };
+
+    [AvaloniaFact]
+    public void Load_ShowsCurrentSettings()
+    {
+        var s = SettingsService.Current;
+        s.FontSize = 17;
+        s.CursorStyle = "block";
+        s.ScrollLinesPerNotch = 5;
+        s.AgentStatusPreset = AgentStatusColors.ColorBlindPreset;
+
+        var window = new SettingsWindow("Appearance", Options());
+
+        window.FontSizeSlider.Value.Should().Be(17);
+        window.CursorStyleCombo.SelectedItem.Should().Be("block");
+        window.ScrollSpeedCombo.SelectedIndex.Should().Be(4);
+        window.WorkingColor.Hex.Should().Be(AgentStatusColors.ColorBlind.Working);
+        window.NeedsInputColor.Hex.Should().Be(AgentStatusColors.ColorBlind.NeedsInput);
+    }
+
+    [AvaloniaFact]
+    public void Save_WritesTheForm_AndKeepsKeysTheWindowDoesNotShow()
+    {
+        SettingsService.Current.TeamsNotificationsEnabled = true;
+        SettingsService.Current.Agent.AgentName = "kept";
+        var window = new SettingsWindow("Appearance", Options());
+
+        window.FontSizeSlider.Value = 20;
+        window.ScrollSpeedCombo.SelectedIndex = 2;
+        window.AutoSaveBox.Text = "45";
+        window.Save().Should().BeNull();
+
+        var s = SettingsService.Current;
+        s.FontSize.Should().Be(20);
+        s.ScrollLinesPerNotch.Should().Be(2);
+        s.AutoSaveIntervalSeconds.Should().Be(45);
+        s.TeamsNotificationsEnabled.Should().BeTrue("Teams is not in this window, so its keys stay");
+        s.Agent.AgentName.Should().Be("kept");
+        var onDisk = SettingsService.ReadFile(SettingsService.DefaultPath);
+        onDisk.FontSize.Should().Be(20);
+        onDisk.TeamsNotificationsEnabled.Should().BeTrue();
+    }
+
+    [AvaloniaFact]
+    public void Save_WithAnInvalidQuickKey_SavesNothing()
+    {
+        var before = SettingsService.Current.FontSize;
+        var window = new SettingsWindow("Appearance", Options());
+        window.FontSizeSlider.Value = before + 3;
+        window.ClaudeQuickKeysBox.Text = "Bad | \u001b[A";
+
+        var error = window.Save();
+
+        error.Should().Contain("Claude Code");
+        SettingsService.Current.FontSize.Should().Be(before);
+        window.CurrentSection.Should().Be("Agent");
+    }
+
+    [AvaloniaFact]
+    public void StatusColorPreviews_CarryTheStatusSymbols()
+    {
+        var window = new SettingsWindow("Notifications", Options());
+
+        window.WorkingColor.GlyphText.Should().Be("⟳");
+        window.IdleColor.GlyphText.Should().Be("•");
+        window.NeedsInputColor.GlyphText.Should().Be("!");
+    }
+
+    [AvaloniaFact]
+    public void ChoosingAPreset_FillsItsColors()
+    {
+        var window = new SettingsWindow("Notifications", Options());
+
+        window.AgentStatusPresetCombo.SelectedIndex = AgentStatusColors.Presets.ToList().FindIndex(p => p.Name == AgentStatusColors.ColorBlindPreset);
+        Dispatcher.UIThread.RunJobs();
+        window.Save().Should().BeNull();
+
+        SettingsService.Current.AgentStatusPreset.Should().Be(AgentStatusColors.ColorBlindPreset);
+        window.IdleColor.Hex.Should().Be(AgentStatusColors.ColorBlind.Idle);
+    }
+
+    [AvaloniaFact]
+    public void EditingAStatusColor_SwitchesToCustom_AndSavesTheColor()
+    {
+        var window = new SettingsWindow("Notifications", Options());
+        Dispatcher.UIThread.RunJobs();
+
+        window.WorkingColor.Box.Text = "#123456";
+        Dispatcher.UIThread.RunJobs();
+        window.Save().Should().BeNull();
+
+        SettingsService.Current.AgentStatusPreset.Should().Be(AgentStatusColors.CustomPreset);
+        SettingsService.Current.AgentStatusWorkingColor.Should().Be("#FF123456");
+    }
+
+    [AvaloniaFact]
+    public void LoadingDoesNotTurnThePresetIntoCustom()
+    {
+        var window = new SettingsWindow("Notifications", Options());
+        Dispatcher.UIThread.RunJobs();
+
+        window.Save().Should().BeNull();
+
+        SettingsService.Current.AgentStatusPreset.Should().Be(AgentStatusColors.DefaultPreset);
+    }
+
+    [AvaloniaFact]
+    public void HighlightRule_InvalidRegexIsRefused_ValidOneIsSaved()
+    {
+        var window = new SettingsWindow("Highlighting", Options());
+
+        window.HighlightPatternBox.Text = "(unclosed";
+        window.AddOrUpdateHighlightRule().Should().BeFalse();
+        window.HighlightErrorText.IsVisible.Should().BeTrue();
+        window.HighlightErrorText.Text.Should().StartWith("⚠");
+
+        window.HighlightPatternBox.Text = @"TODO\b";
+        window.HighlightColorBox.Text = "#0072B2";
+        window.HighlightBoldCheck.IsChecked = true;
+        window.AddOrUpdateHighlightRule().Should().BeTrue();
+        window.Save().Should().BeNull();
+
+        SettingsService.Current.CustomHighlightRules.Should().ContainSingle(r => r.Pattern == @"TODO\b" && r.Color == "#0072B2" && r.Bold);
+    }
+
+    [AvaloniaFact]
+    public void ClaudeIntegration_InstallsAndRemovesHooks_InTheGivenFileOnly()
+    {
+        var options = Options();
+        var window = new SettingsWindow("Notifications", options);
+        window.ClaudeInstallButton.IsEnabled.Should().BeTrue();
+
+        window.ClaudeInstall();
+
+        var json = File.ReadAllText(options.ClaudeSettingsPath!);
+        json.Should().Contain("hook --agent claude").And.Contain("\"async\": true");
+        window.ClaudeRemoveButton.IsEnabled.Should().BeTrue();
+
+        window.ClaudeRemove();
+
+        File.ReadAllText(options.ClaudeSettingsPath!).Should().NotContain("hook --agent claude");
+    }
+
+    [AvaloniaFact]
+    public void CodexIntegration_InstallsTheNotifyLine_InTheGivenFileOnly()
+    {
+        var options = Options();
+        var window = new SettingsWindow("Notifications", options);
+
+        window.CodexInstall();
+
+        File.ReadAllText(options.CodexConfigPath!).Should().Contain("notify").And.Contain("hook");
+        window.CodexStatusText.Text.Should().NotBeNullOrEmpty();
+    }
+
+    [AvaloniaFact]
+    public void Integration_WithoutSterm_CannotInstall()
+    {
+        var window = new SettingsWindow("Notifications", Options(withSterm: false));
+
+        window.ClaudeInstallButton.IsEnabled.Should().BeFalse();
+        window.CodexInstallButton.IsEnabled.Should().BeFalse();
+        window.ClaudeExeText.Text.Should().Contain("not found");
+    }
+
+    [AvaloniaFact]
+    public void Updates_OffWindows_SaysSo_AndLeavesTheUpdateKeys()
+    {
+        SettingsService.Current.CheckForUpdatesAutomatically = false;
+        var options = new SettingsWindowOptions
+        {
+            ClaudeSettingsPath = Path.Combine(_dir, "c.json"),
+            CodexConfigPath = Path.Combine(_dir, "c.toml"),
+            LocateStermExe = () => null,
+            Presets = new LayoutPresetStore(Path.Combine(_dir, "layouts")),
+            UpdatesSupported = false,
+        };
+        var window = new SettingsWindow("Behavior", options);
+
+        window.GetLogicalDescendants().OfType<TextBlock>().Should().Contain(t => t.Text != null && t.Text.Contains("Windows-only in this preview"));
+        window.Save().Should().BeNull();
+        SettingsService.Current.CheckForUpdatesAutomatically.Should().BeFalse();
+    }
+
+    [AvaloniaFact]
+    public void ResetToDefaults_FillsTheForm_ButSavesNothingUntilSave()
+    {
+        SettingsService.Current.FontSize = 22;
+        var window = new SettingsWindow("Appearance", Options());
+
+        window.ResetToDefaults();
+
+        window.FontSizeSlider.Value.Should().Be(new ShepherdSettings().FontSize);
+        SettingsService.Current.FontSize.Should().Be(22);
+    }
+
+    [AvaloniaFact]
+    public void DefaultLayoutPreset_ListsThePresets_AndSavesTheChoice()
+    {
+        var options = Options();
+        var window = new SettingsWindow("Behavior", options);
+        var names = ((IEnumerable<string>)window.DefaultPresetCombo.ItemsSource!).ToList();
+        names.Should().Contain(LayoutPresetStore.Grid2x2);
+
+        window.DefaultPresetCombo.SelectedItem = LayoutPresetStore.Grid2x2;
+        window.Save().Should().BeNull();
+
+        SettingsService.Current.DefaultLayoutPreset.Should().Be(LayoutPresetStore.Grid2x2);
+    }
+
+    [AvaloniaFact]
+    public void EverySection_CanBeShown()
+    {
+        var window = new SettingsWindow("Appearance", Options());
+        foreach (var section in SettingsWindow.Sections)
+        {
+            window.ShowSection(section);
+            window.CurrentSection.Should().Be(section);
+        }
+    }
+}
