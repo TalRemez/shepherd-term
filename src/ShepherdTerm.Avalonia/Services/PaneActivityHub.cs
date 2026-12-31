@@ -95,6 +95,8 @@ public static class PaneActivityHub
             _options = PaneActivityOptions.FromSettings(s);
             ActivityVisualSettings.Set(ActivityVisualOptions.FromSettings(s, PlatformIntegration.AnimationsEnabled()));
             _viewModel?.RefreshActivity();
+            // Agent status turned off: the Dock badge goes now, not at the next status change.
+            PlatformIntegration.SetBadge(s.AgentStatusEnabled ? _lastNeedsAttention : 0);
         }
         catch (Exception ex)
         {
