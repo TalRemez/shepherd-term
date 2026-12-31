@@ -234,16 +234,19 @@ public class SnippetService
 
     private void Save()
     {
-        string json;
-        lock (_lock)
-        {
-            // Serialize a consistent snapshot; enumerating _snippets outside the lock could throw
-            // "collection was modified" and silently drop the save.
-            json = JsonSerializer.Serialize(_snippets, JsonOptions);
-        }
-
+        // Snapshot inside the save lock: with the snapshot taken first, a thread holding an older
+        // snapshot could write after a thread with a newer one and leave stale data on disk
+        // (SnippetServiceTests.ConcurrentMutations_AllPersisted failed that way on CI).
         lock (_saveLock)
         {
+            string json;
+            lock (_lock)
+            {
+                // Serialize a consistent snapshot; enumerating _snippets outside the lock could throw
+                // "collection was modified" and silently drop the save.
+                json = JsonSerializer.Serialize(_snippets, JsonOptions);
+            }
+
             string? tempPath = null;
             try
             {

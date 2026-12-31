@@ -142,6 +142,12 @@ internal sealed class InProcDaemon : IDisposable
         Host = host ?? new FakeSessionHost();
         Server = new DaemonPipeServer(Host, PipeName) { BuildId = buildId, Version = "test" };
         Server.Start();
+        // Start() creates the pipe/socket on its accept thread. A client that checks for the pipe
+        // right away (ConnectOrStartDaemon) could see none and try to launch a daemon instead; on
+        // macOS CI that made Client_OutdatedDaemonWithSessions_IsKept_AndStatusSurfaced flaky.
+        var deadline = Environment.TickCount64 + 5000;
+        while (!NamedPipeClient.PipeNameExists(PipeName) && Environment.TickCount64 < deadline)
+            Thread.Sleep(5);
     }
 
     public DaemonClient Connect(string? expectedBuild = null)
