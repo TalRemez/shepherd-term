@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Styling;
@@ -45,9 +46,28 @@ public sealed class App : Application
                 AppServices.StartDaemonConnect();
                 var window = new MainWindow();
                 SelfScreenshot.ArmIfRequested(window, Args);
+                if (OperatingSystem.IsMacOS())
+                    SetMacAppMenu(window);
                 desktop.MainWindow = window;
             }
         }
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>
+    /// macOS application menu (otherwise Avalonia shows "About Avalonia"). Quit, Hide and Services are
+    /// added by Avalonia. No key gestures here: the window's shortcut table already handles Cmd+, and
+    /// a menu key equivalent would swallow the key before the window sees it.
+    /// </summary>
+    private void SetMacAppMenu(MainWindow window)
+    {
+        Name = "Shepherd Term";
+        var about = new NativeMenuItem("About Shepherd Term");
+        about.Click += (_, _) => window.OpenAboutWindow();
+        var settings = new NativeMenuItem("Settings…");
+        settings.Click += (_, _) => _ = window.OpenSettingsAsync();
+        var palette = new NativeMenuItem("Command Palette…");
+        palette.Click += (_, _) => window.TogglePalette();
+        NativeMenu.SetMenu(this, new NativeMenu { Items = { about, new NativeMenuItemSeparator(), settings, palette } });
     }
 }
