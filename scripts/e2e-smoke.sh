@@ -122,6 +122,10 @@ st pane list --workspace e2e >"$OUT/panes.json" || fail "pane list failed"
 grep -q "$PANE" "$OUT/panes.json" || fail "pane list doesn't list $PANE"
 
 # Restart the app: the daemon keeps the shell, the pane reattaches and its text comes back.
+# The app is stopped hard (like a crash), so first wait for the layout autosave (~1 s after a
+# change) to have written the new pane into session.json.
+for _ in $(seq 1 20); do grep -q "$PANE" "$HOME_DIR/session.json" 2>/dev/null && break; sleep 0.5; done
+grep -q "$PANE" "$HOME_DIR/session.json" 2>/dev/null || echo "::warning title=e2e smoke::session.json doesn't list the new pane 10 s after it was created (autosave)"
 stop_app
 sleep 2
 start_app 2
