@@ -131,6 +131,7 @@ public static class PaneActivityHub
         session.PromptDrawn += () =>
         {
             Tracker.OnPromptDrawn(paneId);
+            AgentQuickKeysHub.Presence.OnPromptDrawn(paneId);
             QueueFlush();
         };
         session.ProgressChanged += (state, _) => Tracker.OnProgress(paneId, state);
@@ -148,6 +149,7 @@ public static class PaneActivityHub
     {
         Tracker.RemovePane(paneId);
         AgentSessions.Remove(paneId);
+        AgentQuickKeysHub.OnPaneClosed(paneId);
     }
 
     /// <summary>A pane restored from session.json: keep its agent session record (unless a newer one is known).</summary>
@@ -158,7 +160,14 @@ public static class PaneActivityHub
     public static string HandleStateCommand(Dictionary<string, string> args) =>
         Tracker.HandleStateCommand(args, pane => FindSurface(pane) != null);
 
-    public static string HandleHookCommand(Dictionary<string, string> args) => HookHandler.Handle(args);
+    public static string HandleHookCommand(Dictionary<string, string> args)
+    {
+        var reply = HookHandler.Handle(args);
+        // The quick-key bar shows while an agent runs (any hook event but SessionEnd).
+        if (args.GetValueOrDefault("paneId") is { } pane && FindSurface(pane.Trim()) != null)
+            AgentQuickKeysHub.OnHook(args);
+        return reply;
+    }
 
     private static void RaiseHookNotification(AgentHookNotification n)
     {
@@ -237,14 +246,22 @@ public static class PaneActivityHub
         {
             try
             {
+                var observedAt = DateTimeOffset.UtcNow;
                 var names = ShellChildProcesses.ChildNames(panes.Select(p => p.Pid).ToList());
                 if (names == null)
                     return;
                 foreach (var (pane, pid) in panes)
                 {
                     var children = names.GetValueOrDefault(pid) ?? [];
-                    var agent = children.Any(n => AgentDetector.MatchName(n) != AgentType.None);
+                    var agentType = children.Select(AgentDetector.MatchName).FirstOrDefault(t => t != AgentType.None);
+                    var agent = agentType != AgentType.None;
                     Tracker.SetProcessHints(pane, agent, children.Count > 0);
+                    // Quick-key bar: a direct agent child (claude.exe) shows it, an idle shell hides it.
+                    // Script-host installs (node) are found by PaneResume's command-line scan.
+                    if (PaneAgentPresence.AgentName(agentType) is { } agentName)
+                        AgentQuickKeysHub.Presence.OnAgentProcess(pane, agentName);
+                    else if (children.Count == 0)
+                        AgentQuickKeysHub.Presence.OnShellIdle(pane, observedAt);
                 }
             }
             catch (Exception ex)
