@@ -459,6 +459,48 @@ public class TerminalSelectionTests
     }
 
     [Fact]
+    public void Clear_WithNothingSelected_DoesNotRaiseSelectionChanged()
+    {
+        // Every keystroke clears the selection; with nothing selected that must not cost a frame.
+        var selection = new TerminalSelection();
+        int changes = 0;
+        selection.SelectionChanged += () => changes++;
+
+        selection.ClearSelection();
+
+        changes.Should().Be(0);
+    }
+
+    [Fact]
+    public void Clear_WithSelection_RaisesSelectionChanged()
+    {
+        var selection = new TerminalSelection();
+        selection.StartSelection(0, 0);
+        int changes = 0;
+        selection.SelectionChanged += () => changes++;
+
+        selection.ClearSelection();
+
+        changes.Should().Be(1);
+    }
+
+    [Fact]
+    public void Extend_ToTheSameCell_DoesNotRaiseSelectionChanged()
+    {
+        // A drag reports every mouse move; moves within one cell change nothing on screen.
+        var selection = new TerminalSelection();
+        selection.StartSelection(0, 0);
+        selection.ExtendSelection(2, 5);
+        int changes = 0;
+        selection.SelectionChanged += () => changes++;
+
+        selection.ExtendSelection(2, 5);
+        selection.ExtendSelection(2, 6);
+
+        changes.Should().Be(1);
+    }
+
+    [Fact]
     public void GetSelectedText_ExtractsCorrectly()
     {
         var buffer = new TerminalBuffer(80, 24);

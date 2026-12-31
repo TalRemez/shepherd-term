@@ -40,12 +40,16 @@ public class TerminalSelection
     public void ExtendSelection(int row, int col)
     {
         if (!_start.HasValue) return;
+        // A drag reports every mouse move; only a new end cell changes what is drawn.
+        if (_end is { } end && end.Row == row && end.Col == col) return;
         _end = new SelectionPoint(row, col);
         SelectionChanged?.Invoke();
     }
 
     public void ClearSelection()
     {
+        // Called on every keystroke: with nothing selected there is nothing to redraw.
+        if (!_start.HasValue && !_end.HasValue) return;
         _start = null;
         _end = null;
         SelectionChanged?.Invoke();

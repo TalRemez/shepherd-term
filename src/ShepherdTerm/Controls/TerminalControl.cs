@@ -64,16 +64,30 @@ public partial class TerminalControl : FrameworkElement
 
     // Rendering caches to avoid per-frame allocations
     private readonly Dictionary<Color, SolidColorBrush> _brushCache = [];
+    private readonly Dictionary<Color, Pen> _penCache = [];
     private Typeface? _typefaceBold;
     private Typeface? _typefaceItalic;
     private Typeface? _typefaceBoldItalic;
     private readonly StringBuilder _textRunBuffer = new();
+    // Current ASCII run (one char per cell; sized with the row arrays).
+    private char[] _runChars = [];
+    private int _runLength;
     private TerminalCell[] _rowCells = [];
     // Reusable copy of the visible rows + cursor, taken under the session lock each frame so
     // drawing never reads the live buffer while the output thread mutates it.
     private readonly TerminalViewport _viewport = new();
     private Color[] _rowFg = [];
     private Color?[] _rowBg = [];
+    // Shaped ASCII runs, replayed as glyph runs (see TextRunCache).
+    private readonly TextRunCache _textRuns = new();
+    // Selected text on a theme selection color without its own selection foreground.
+    private readonly ReadableColorCache _selectionReadable = new(2.0);
+    // Theme base colors, resolved once per theme (EffectiveForeground's contrast check used to run per cell).
+    private bool _themeColorsValid;
+    private TerminalColor _themeColorsFgKey;
+    private TerminalColor _themeColorsBgKey;
+    private Color _themeBg;
+    private Color _themeFg;
 
     /// <summary>Fired when the pane wants focus.</summary>
     public event Action? FocusRequested;
@@ -297,7 +311,23 @@ public partial class TerminalControl : FrameworkElement
         }
     }
 
-    private void RequestRender(System.Windows.Threading.DispatcherPriority priority = System.Windows.Threading.DispatcherPriority.Background)
+    // Render scheduling: any number of requests (output from the read thread, input, selection
+    // drags, timers) collapse into one pending dispatch, and frames are capped at about one per
+    // display frame. Output used to queue a Background render after every chunk, back to back,
+    // which kept the UI thread ~90% busy while output streamed. A request soon after the last
+    // frame waits for the next composition frame (CompositionTarget.Rendering), with a timer as
+    // fallback when WPF isn't rendering (minimized, offscreen tests). An idle terminal still
+    // renders an echo straight away.
+    private static readonly TimeSpan MinFrameInterval = TimeSpan.FromMilliseconds(15);
+    private static readonly TimeSpan DeferredFrameFallback = TimeSpan.FromMilliseconds(34);
+    private long _lastRenderTimestamp;
+    private bool _waitingForFrame;
+    private System.Windows.Threading.DispatcherTimer? _frameFallbackTimer;
+
+    /// <summary>A render is queued or waiting for the next frame (tests).</summary>
+    internal bool IsRenderPending => Volatile.Read(ref _renderQueued) == 1;
+
+    private void RequestRender(System.Windows.Threading.DispatcherPriority priority = System.Windows.Threading.DispatcherPriority.Render)
     {
         if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
             return;
@@ -305,11 +335,55 @@ public partial class TerminalControl : FrameworkElement
         if (Interlocked.Exchange(ref _renderQueued, 1) == 1)
             return;
 
-        Dispatcher.BeginInvoke(() =>
+        Dispatcher.BeginInvoke(RunQueuedRender, priority);
+    }
+
+    private void RunQueuedRender()
+    {
+        if (Volatile.Read(ref _renderQueued) == 0 || _waitingForFrame)
+            return;
+
+        var sinceLast = Stopwatch.GetElapsedTime(_lastRenderTimestamp);
+        if (_lastRenderTimestamp != 0 && sinceLast < MinFrameInterval)
         {
-            Interlocked.Exchange(ref _renderQueued, 0);
-            Render();
-        }, priority);
+            _waitingForFrame = true;
+            CompositionTarget.Rendering += OnCompositionFrame;
+            _frameFallbackTimer ??= CreateFrameFallbackTimer();
+            _frameFallbackTimer.Start();
+            return;
+        }
+
+        RenderQueuedFrame();
+    }
+
+    private System.Windows.Threading.DispatcherTimer CreateFrameFallbackTimer()
+    {
+        var timer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render, Dispatcher)
+        {
+            Interval = DeferredFrameFallback,
+        };
+        timer.Tick += (_, _) => OnCompositionFrame(null, EventArgs.Empty);
+        return timer;
+    }
+
+    private void OnCompositionFrame(object? sender, EventArgs e)
+    {
+        if (_waitingForFrame)
+            RenderQueuedFrame();
+    }
+
+    private void RenderQueuedFrame()
+    {
+        if (_waitingForFrame)
+        {
+            _waitingForFrame = false;
+            CompositionTarget.Rendering -= OnCompositionFrame;
+            _frameFallbackTimer?.Stop();
+        }
+
+        // Cleared before drawing: a request that arrives while this frame draws schedules the next one.
+        Interlocked.Exchange(ref _renderQueued, 0);
+        Render();
     }
 
     // --- Layout ---
@@ -376,6 +450,10 @@ public partial class TerminalControl : FrameworkElement
     internal string CurrentInputLine => _inputLineBuffer.ToString();
     internal TerminalSession? Session => _session;
     internal TerminalSelection Selection => _selection;
+    internal TextRunCache TextRuns => _textRuns;
+    /// <summary>Frames drawn so far (tests).</summary>
+    internal int FrameCount => _frameNumber;
+    internal ReadableColorCache SelectionReadableColors => _selectionReadable;
     /// <summary>Number of Render calls that threw (and were swallowed); for tests/diagnostics.</summary>
     internal int RenderFailures { get; private set; }
 
@@ -386,6 +464,12 @@ public partial class TerminalControl : FrameworkElement
         if (_brushCache.TryGetValue(color, out var brush))
             return brush;
 
+        // Truecolor output can produce many distinct colors; don't let the cache grow without bound.
+        if (_brushCache.Count >= 4096)
+        {
+            _brushCache.Clear();
+            _penCache.Clear();
+        }
         brush = new SolidColorBrush(color);
         brush.Freeze();
         _brushCache[color] = brush;
@@ -395,6 +479,10 @@ public partial class TerminalControl : FrameworkElement
     private void InvalidateRenderCaches()
     {
         _brushCache.Clear();
+        _penCache.Clear();
+        _textRuns.Clear();
+        _selectionReadable.Clear();
+        _themeColorsValid = false;
         _typefaceBold = null;
         _typefaceItalic = null;
         _typefaceBoldItalic = null;
@@ -413,8 +501,14 @@ public partial class TerminalControl : FrameworkElement
     private static readonly Color FallbackForeground = Color.FromRgb(204, 204, 204);
 
     /// <summary>Theme background as an opaque WPF color.</summary>
-    internal Color EffectiveBackground =>
-        _theme.Background.IsDefault ? FallbackBackground : Color.FromRgb(_theme.Background.R, _theme.Background.G, _theme.Background.B);
+    internal Color EffectiveBackground
+    {
+        get
+        {
+            EnsureThemeColors();
+            return _themeBg;
+        }
+    }
 
     /// <summary>
     /// Theme foreground, guaranteed to be readable on the theme background so default-attribute
@@ -424,31 +518,44 @@ public partial class TerminalControl : FrameworkElement
     {
         get
         {
-            var bg = EffectiveBackground;
-            var fg = _theme.Foreground.IsDefault ? FallbackForeground : Color.FromRgb(_theme.Foreground.R, _theme.Foreground.G, _theme.Foreground.B);
-            return ContrastRatio(fg, bg) >= 1.5 ? fg : ContrastingColor(bg);
+            EnsureThemeColors();
+            return _themeFg;
         }
     }
 
-    private static double RelativeLuminance(Color c)
+    /// <summary>
+    /// Resolves the theme's base colors once per theme instead of per cell. Keyed on the theme's
+    /// raw colors as well as invalidated on theme change, so a theme object edited in place
+    /// can't leave stale colors behind.
+    /// </summary>
+    private void EnsureThemeColors()
     {
-        static double Channel(byte v)
-        {
-            double s = v / 255.0;
-            return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
-        }
+        var fgKey = _theme.Foreground;
+        var bgKey = _theme.Background;
+        if (_themeColorsValid && fgKey.Equals(_themeColorsFgKey) && bgKey.Equals(_themeColorsBgKey))
+            return;
 
-        return 0.2126 * Channel(c.R) + 0.7152 * Channel(c.G) + 0.0722 * Channel(c.B);
+        _themeBg = ComputeEffectiveBackground(bgKey);
+        _themeFg = ComputeEffectiveForeground(fgKey, _themeBg);
+        _themeColorsFgKey = fgKey;
+        _themeColorsBgKey = bgKey;
+        _themeColorsValid = true;
     }
 
-    internal static double ContrastRatio(Color a, Color b)
+    /// <summary>Uncached theme background (the definition <see cref="EffectiveBackground"/> caches).</summary>
+    internal static Color ComputeEffectiveBackground(TerminalColor background) =>
+        background.IsDefault ? FallbackBackground : Color.FromRgb(background.R, background.G, background.B);
+
+    /// <summary>Uncached theme foreground (the definition <see cref="EffectiveForeground"/> caches).</summary>
+    internal static Color ComputeEffectiveForeground(TerminalColor foreground, Color effectiveBackground)
     {
-        double la = RelativeLuminance(a), lb = RelativeLuminance(b);
-        return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+        var fg = foreground.IsDefault ? FallbackForeground : Color.FromRgb(foreground.R, foreground.G, foreground.B);
+        return ColorContrast.Readable(fg, effectiveBackground, 1.5);
     }
 
-    private static Color ContrastingColor(Color bg) =>
-        RelativeLuminance(bg) > 0.4 ? Color.FromRgb(0x1E, 0x1E, 0x1E) : Color.FromRgb(0xE6, 0xE6, 0xE6);
+    internal static double ContrastRatio(Color a, Color b) => ColorContrast.ContrastRatio(a, b);
+
+    private static Color ContrastingColor(Color bg) => ColorContrast.ContrastingColor(bg);
 
     /// <summary>
     /// Resolves a cell's final colors: default fg/bg come from the theme, SGR 7 swaps them,
@@ -481,8 +588,8 @@ public partial class TerminalControl : FrameworkElement
                 bg = ToWpfColor(selBg);
                 if (_theme.SelectionForeground is { IsDefault: false } selFg)
                     fg = ToWpfColor(selFg);
-                else if (ContrastRatio(fg, bg.Value) < 2.0)
-                    fg = ContrastingColor(bg.Value);
+                else
+                    fg = _selectionReadable.Get(fg, bg.Value);
             }
             else
             {
@@ -495,10 +602,29 @@ public partial class TerminalControl : FrameworkElement
         return (fg, bg);
     }
 
+    /// <summary>The attribute parts <see cref="ResolveCellColors"/> depends on are equal.</summary>
+    private static bool SameColors(in TerminalAttribute a, in TerminalAttribute b) =>
+        ((a.Flags ^ b.Flags) & CellFlags.Inverse) == 0 && a.Foreground.Equals(b.Foreground) && a.Background.Equals(b.Background);
+
+    /// <summary>
+    /// Inclusive column range of <paramref name="row"/> inside the selection (same rule as
+    /// <see cref="TerminalSelection.IsSelected"/>), or an empty range; computed once per row.
+    /// </summary>
+    internal static (int From, int To) SelectedColumns((SelectionPoint Start, SelectionPoint End)? range, int row)
+    {
+        if (range is not { } r || row < r.Start.Row || row > r.End.Row)
+            return (int.MaxValue, int.MinValue);
+        var (s, e) = r;
+        int from = row == s.Row ? s.Col : int.MinValue;
+        int to = row == e.Row ? e.Col : int.MaxValue;
+        return (from, to);
+    }
+
     /// <summary>Renders the terminal immediately (normally scheduled via the dispatcher).</summary>
     internal void Render()
     {
         if (_session == null) return;
+        _lastRenderTimestamp = Stopwatch.GetTimestamp();
 
         try
         {
@@ -530,11 +656,14 @@ public partial class TerminalControl : FrameworkElement
             var searchMatchBrush = searchMatchSet.Count > 0 ? GetCachedBrush(Color.FromArgb(100, 0xFB, 0xBF, 0x24)) : null;
             var currentMatchBrush = currentMatchSet.Count > 0 ? GetCachedBrush(Color.FromArgb(180, 0xFB, 0x92, 0x3C)) : null;
 
-            if (_rowCells.Length < _cols)
+            var selRange = _selection.GetNormalizedRange();
+
+            if (_rowCells.Length < _cols || _runChars.Length < _cols)
             {
                 _rowCells = new TerminalCell[_cols];
                 _rowFg = new Color[_cols];
                 _rowBg = new Color?[_cols];
+                _runChars = new char[_cols];
             }
 
             // The cell grid starts right of the command-block gutter.
@@ -550,11 +679,27 @@ public partial class TerminalControl : FrameworkElement
                 // hairline seams between adjacent cells at fractional cell widths).
                 int bgRunStart = -1;
                 Color? bgRunColor = null;
+                var (selFrom, selTo) = SelectedColumns(selRange, visRow);
+                // Neighbouring cells usually share attributes: resolve once per attribute run.
+                bool haveMemo = false;
+                TerminalAttribute memoAttr = default;
+                bool memoSelected = false;
+                Color memoFg = default;
+                Color? memoBg = null;
                 for (int c = 0; c < _cols; c++)
                 {
                     var cell = view.CellAt(visRow, c);
                     _rowCells[c] = cell;
-                    var (fg, bg) = ResolveCellColors(cell.Attribute, _selection.IsSelected(visRow, c));
+                    bool selected = c >= selFrom && c <= selTo;
+                    if (!haveMemo || selected != memoSelected || !SameColors(cell.Attribute, memoAttr))
+                    {
+                        (memoFg, memoBg) = ResolveCellColors(cell.Attribute, selected);
+                        memoAttr = cell.Attribute;
+                        memoSelected = selected;
+                        haveMemo = true;
+                    }
+                    var fg = memoFg;
+                    var bg = memoBg;
                     _rowFg[c] = fg;
                     _rowBg[c] = bg;
 
@@ -599,7 +744,7 @@ public partial class TerminalControl : FrameworkElement
                 Color runFgColor = default;
                 bool runBold = false, runItalic = false, runDim = false;
                 bool runUnderline = false, runStrikethrough = false;
-                _textRunBuffer.Clear();
+                _runLength = 0;
 
                 for (int c = 0; c < _cols; c++)
                 {
@@ -664,10 +809,10 @@ public partial class TerminalControl : FrameworkElement
                         runDim = dim;
                         runUnderline = underline;
                         runStrikethrough = strikethrough;
-                        _textRunBuffer.Clear();
+                        _runLength = 0;
                     }
 
-                    _textRunBuffer.Append(cell.Character);
+                    _runChars[_runLength++] = cell.Character;
                 }
 
                 // Flush final run for this row
@@ -867,26 +1012,29 @@ public partial class TerminalControl : FrameworkElement
         Color fgColor, bool bold, bool italic, bool dim, bool underline, bool strikethrough,
         int cellCount = -1, bool singleGlyph = false)
     {
-        if (_textRunBuffer.Length == 0) return;
+        // ASCII runs come from _runChars, single glyphs (non-ASCII, cursor) from _textRunBuffer.
+        int length = singleGlyph ? _textRunBuffer.Length : _runLength;
+        if (length == 0) return;
 
         var brush = dim
             ? GetCachedBrush(Color.FromArgb(128, fgColor.R, fgColor.G, fgColor.B))
             : GetCachedBrush(fgColor);
         var tf = GetTypeface(bold, italic);
-        var text = new FormattedText(
-            _textRunBuffer.ToString(),
-            CultureInfo.CurrentCulture,
-            FlowDirection.LeftToRight,
-            tf,
-            _fontSize,
-            brush,
-            dpi);
 
         double x = startCol * _cellWidth;
-        double runWidth = (cellCount > 0 ? cellCount : _textRunBuffer.Length) * _cellWidth;
+        double runWidth = (cellCount > 0 ? cellCount : length) * _cellWidth;
 
         if (singleGlyph)
         {
+            // Drawn on its own and measured, exactly as before (fallback fonts, scaling, centering).
+            var text = new FormattedText(
+                _textRunBuffer.ToString(),
+                CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight,
+                tf,
+                _fontSize,
+                brush,
+                dpi);
             double glyphWidth = text.WidthIncludingTrailingWhitespace;
             if (glyphWidth > runWidth + 0.5)
             {
@@ -903,22 +1051,30 @@ public partial class TerminalControl : FrameworkElement
         }
         else
         {
-            dc.DrawText(text, new Point(x, y));
+            var chars = _runChars.AsSpan(0, length);
+            if (!_textRuns.TryDraw(dc, chars, tf, bold, italic, _fontSize, dpi, brush, new Point(x, y)))
+            {
+                var text = new FormattedText(chars.ToString(), CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                    tf, _fontSize, brush, dpi);
+                dc.DrawText(text, new Point(x, y));
+            }
         }
 
         if (underline)
-        {
-            var pen = new Pen(brush, 1);
-            pen.Freeze();
-            dc.DrawLine(pen, new Point(x, y + _cellHeight - 1), new Point(x + runWidth, y + _cellHeight - 1));
-        }
+            dc.DrawLine(GetCachedPen(brush), new Point(x, y + _cellHeight - 1), new Point(x + runWidth, y + _cellHeight - 1));
 
         if (strikethrough)
-        {
-            var pen = new Pen(brush, 1);
-            pen.Freeze();
-            dc.DrawLine(pen, new Point(x, y + _cellHeight / 2), new Point(x + runWidth, y + _cellHeight / 2));
-        }
+            dc.DrawLine(GetCachedPen(brush), new Point(x, y + _cellHeight / 2), new Point(x + runWidth, y + _cellHeight / 2));
+    }
+
+    private Pen GetCachedPen(SolidColorBrush brush)
+    {
+        if (_penCache.TryGetValue(brush.Color, out var pen))
+            return pen;
+        pen = new Pen(brush, 1);
+        pen.Freeze();
+        _penCache[brush.Color] = pen;
+        return pen;
     }
 
     /// <summary>
