@@ -12,9 +12,14 @@ public partial class MainWindow
 {
     partial void InitializeFeatures()
     {
+        InitPalette();      // first: the others add palette sources
+        InitLayouts();
+        InitSettings();
+        InitWindows();
         InitDashboard();
         InitNotifications();
         InitSearch();
+        AddPaletteSource(FeaturePaletteItems);
     }
 
     partial void FeaturesOnOpened()
@@ -24,13 +29,15 @@ public partial class MainWindow
 
     partial void FeatureShortcut(Key key, bool primary, bool shift, bool alt, ref bool handled)
     {
+        if (!handled) handled = PaletteShortcut(key, primary, shift, alt);
+        if (!handled) handled = SettingsShortcut(key, primary, shift, alt);
+        if (!handled) handled = WindowsShortcut(key, primary, shift, alt);
         if (!handled) handled = DashboardShortcut(key, primary, shift, alt);
         if (!handled) handled = SearchShortcut(key, primary, shift, alt);
     }
 
-    partial void ExtendWorkspaceMenu(WorkspaceViewModel workspace, List<object> items)
-    {
-    }
+    partial void ExtendWorkspaceMenu(WorkspaceViewModel workspace, List<object> items) =>
+        ExtendLayoutsWorkspaceMenu(workspace, items);
 
     /// <summary>Command palette entries contributed by the features.</summary>
     private IEnumerable<PaletteEntry> FeaturePaletteItems() =>

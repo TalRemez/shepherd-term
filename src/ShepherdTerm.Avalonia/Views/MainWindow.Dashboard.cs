@@ -119,12 +119,6 @@ public partial class MainWindow
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[AgentDashboard] refresh failed: {ex}"); }
     }
 
-    private void FocusCurrentTerminal()
-    {
-        if (ViewModel.SelectedWorkspace?.SelectedSurface?.FocusedPaneId is { } pane)
-            SplitHost.TerminalFor(pane)?.Focus();
-    }
-
     /// <summary>Command palette entries: "Agent dashboard" and "Agent timeline (focused pane)".</summary>
     internal IEnumerable<PaletteEntry> DashboardPaletteItems() =>
     [
