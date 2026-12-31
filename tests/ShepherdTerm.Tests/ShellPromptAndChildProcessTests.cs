@@ -54,7 +54,11 @@ public class ShellChildProcessesTests
     [Fact]
     public void ProcessWithRunningChild_ListsIt()
     {
-        using var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c ping -n 10 127.0.0.1 >nul")
+        // Windows: Toolhelp snapshot; macOS/Linux: the process table (ps / /proc).
+        var (exe, args, name) = OperatingSystem.IsWindows()
+            ? ("cmd.exe", "/c ping -n 10 127.0.0.1 >nul", "cmd.exe")
+            : ("/bin/sleep", "10", "sleep");
+        using var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, args)
         {
             CreateNoWindow = true,
             UseShellExecute = false,
@@ -63,7 +67,7 @@ public class ShellChildProcessesTests
         {
             var names = ShellChildProcesses.ChildNames([Environment.ProcessId]);
             names.Should().NotBeNull();
-            names![Environment.ProcessId].Should().Contain(n => n.Equals("cmd.exe", StringComparison.OrdinalIgnoreCase));
+            names![Environment.ProcessId].Should().Contain(n => n.Equals(name, StringComparison.OrdinalIgnoreCase));
         }
         finally
         {
