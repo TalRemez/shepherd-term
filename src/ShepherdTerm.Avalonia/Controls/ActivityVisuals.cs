@@ -242,7 +242,7 @@ public sealed class ActivityBadge : StackPanel
                     new KeyFrame { Cue = new Cue(0), Setters = { new Setter(RotateTransform.AngleProperty, 0d) } },
                     new KeyFrame { Cue = new Cue(1), Setters = { new Setter(RotateTransform.AngleProperty, 360d) } },
                 },
-            }.RunAsync(_rotation, _spin.Token);
+            }.RunAsync(_spinner, _spin.Token); // the animator rotates the RenderTransform of a Visual
         }
         else if (!spin)
         {

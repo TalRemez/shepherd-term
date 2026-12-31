@@ -62,7 +62,7 @@ public class ActivityBadgeTests
         var badge = Shown(PaneActivity.NeedsInput);
         badge.GlyphText.Should().Be("!", "color is never the only cue (red/green color-blind user)");
         badge.IsPulsing.Should().BeTrue();
-        AutomationProperties.GetName(badge).Should().Contain("needs");
+        AutomationProperties.GetName(badge).Should().ContainEquivalentOf("needs you");
         ToolTip.GetTip(badge).Should().NotBeNull();
     }
 
