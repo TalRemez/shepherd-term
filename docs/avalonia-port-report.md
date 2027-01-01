@@ -1,10 +1,342 @@
 # Shepherd Term on Avalonia: port report
 
-Branch `avalonia-port`. Nothing from this branch has been merged into `main`, tagged or released. The
-WPF app still builds, its tests still pass, and it remains the shipping Windows app.
+Branches `avalonia-port` (rounds up to 2026-12-30) and `avalonia-port-2` (the macOS-parity round,
+§0; `avalonia-port` was checked out in another worktree, so this round branched from its tip
+`7b2381a`). Nothing from either branch has been merged into `main`, tagged or released. The WPF app
+still builds, its tests still pass, and it remains the shipping Windows app.
 
-Contents: 1. decision gate · 2. architecture · 3. done per phase · 4. missing for parity · 5. known
-bugs and risks · 6. what was verified where · 7. build and run · 8. remaining work · 9. recommendation.
+Contents: **0. macOS-parity round (2026-12-31)** · 1. decision gate · 2. architecture · 3. done per
+phase · 4. missing for parity · 5. known bugs and risks · 6. what was verified where · 7. build and
+run · 8. remaining work · 9. recommendation. Where §0 and the older sections disagree, §0 is current.
+
+---
+
+## 0. macOS-parity round (2026-12-31, branch `avalonia-port-2`)
+
+Goal of the round: everything ported to macOS, minus Teams (removed from `main` in 1.2.0).
+
+### 0.1 What was done
+
+- **`main` merged twice:** first the pane header colour feature, then 1.2.0 (Teams removed). The
+  Teams leftovers on the Avalonia side were removed:
+  - `notify --options/--menu` handling;
+  - the dashboard's Teams line and the timeline's Teams and follow-up filters;
+  - `TeamsUpdateMarker` is replaced by `NotificationUpdateMarker`, and `TeamsAnswerKeys` by
+    `TypedText.Sanitize`;
+  - `UserIdle` and the Teams pane snapshot are gone.
+- **Agent chat, ported.**
+  - **Runtime:** `AgentRuntimeService` (OpenAI / Anthropic / MCP, threads, tools) moved from the WPF
+    project to Core (`Services/Agent/`), with the store and the pipe handler injected. The WPF app
+    uses the Core copy, and its behaviour is unchanged.
+  - **Shell tool:** uses cmd/pwsh rules on Windows and `$SHELL -c` on macOS/Linux, with `#` comments
+    off Windows.
+  - **Avalonia panel:** a native panel (`Controls/AgentChatPanel.cs`) with thread picker, streaming
+    messages, filter, context metrics and chat font. Toggle: Cmd/Ctrl+Shift+A or the palette entry
+    "Toggle Agent Chat". Also the pane `/agent …` hook and a Settings "Agent" section.
+  - **Why native, not a web view:** the WPF chat panel is native WPF; it never used WebView2. It needs
+    no HTML, so a native Avalonia control has parity with no web engine: no CEF (~100 MB per platform)
+    and no OS web view differences.
+- **Browser pane: not ported, on purpose.**
+  - The WPF `BrowserControl` (WebView2) is dead code: nothing in the WPF app creates it, so no user
+    can reach it.
+  - Options considered:
+    - `WebView.Avalonia` / `NativeWebView` (OS web views: WebView2, WKWebView, WebKitGTK);
+    - CefGlue (`Xilium.CefGlue.Avalonia`, ~100 MB of Chromium per platform);
+    - nothing.
+  - **Chosen: nothing.** Links open in the system browser (`open` / `xdg-open` / shell-execute). If an
+    in-app browser is ever wanted, the OS web view route (WKWebView on macOS) is the cheapest.
+- **macOS polish.**
+  - **Native menu bar** (`Platform/MacMenu.cs`, `Views/MainWindow.MacMenu.cs`):
+    - App menu: About, Settings… ⌘, , Hide, Hide Others, Show All, Quit ⌘Q. Quit saves the session
+      like closing the window.
+    - Also Shell, Edit, View, Window and Help menus.
+    - Menu key equivalents are Cmd-only. `MenuShortcutGate` makes a shortcut run once, whether the
+      menu or the window sees it first.
+  - **Keys:**
+    - Cmd is for app shortcuts; every Ctrl chord goes to the shell.
+    - **Option-as-Meta** is a setting, on by default: ESC plus the key's own character, so Option+B/F
+      and Option+Backspace work in zsh. Turned off, Option composes characters.
+    - **IME and dead keys:** a `TextInputMethodClient` shows the composition at the cursor cell and
+      places the candidate window there. A dead key produces the composed character once.
+  - **Retina:** glyphs were already rasterised at the device scale. New: a pane follows
+    `ScalingChanged` when moved between a 1x and a 2x display (new atlas key, cells re-snapped, grid
+    and pty resized). Covered by renderer tests at 2.0.
+  - **System integration:**
+    - Dock badge and bounce were fixed: main thread, "99+", cleared at 0 and when agent status is
+      turned off.
+    - **Native notifications** go through `UNUserNotificationCenter`, called from .NET through the
+      Objective-C runtime (`Platform/MacUserNotifications.cs`). Clicking one raises the window and
+      focuses the pane. They only work from a bundled app; otherwise, or on error, the app falls
+      back to `osascript`. A user's "deny" is respected.
+    - **Default shell:** `$SHELL`, then `dscl . -read /Users/<me> UserShell`, then `/bin/zsh`, as a
+      login shell (`-l`).
+    - **PATH:** a Finder-launched app gets the login shell's PATH (`Core/Platform/LoginEnvironment.cs`,
+      3 s timeout, never blocks startup). The daemon inherits it.
+    - **File links:** opened with `open`. VS Code/Cursor links use the CLI inside the app bundle when
+      `code` isn't on PATH. `file://` links to scripts and apps are revealed in Finder, never run.
+    - Data lives in `~/Library/Application Support/ShepherdTerm` (verified; no hand-built paths).
+- **Other parity items:**
+  - **Pane header colour:** its logic is shared through Core (`PaneHeaderColors`); the sticky
+    command header uses the same colours.
+  - **Reset to Defaults** asks first, then writes and applies at once, as WPF does.
+  - **Scroll speed:** a "use the Windows setting" option (`SPI_GETWHEELSCROLLLINES`). Fractional
+    trackpad deltas are carried over instead of rounded away.
+  - **Command logs:** sortable by column header. The WPF grid didn't actually sort, so the report's
+    earlier note was wrong.
+  - **Tab context menu:** Rename, Duplicate, Split, Close, Close Others.
+  - **Workspace menu:** New Tab, accent colour, Move Up/Down.
+  - **Toolbar and sidebar:** a Main + Stack toolbar button, plus Command Logs and Session Vault
+    buttons in the sidebar.
+- **Bug fixes:**
+  - **Ctrl keys (Windows/Linux):** in a focused terminal, Ctrl+letter now goes to the shell, as in
+    WPF. Before, the Avalonia window took Ctrl+D/W/B/N/T, so Ctrl+D (EOF), Ctrl+W (delete word)
+    and Ctrl+B (used by Claude Code) never reached the shell. These keys still run their window
+    shortcuts when focus is outside the terminal.
+  - **Snippets:** concurrent saves could leave stale data on disk (`SnippetService`).
+  - **Test helper:** the in-process daemon had a start race (`InProcDaemon`).
+  - Both were flaky CI failures.
+- **Packaging, signing and updates** (details in §0.6):
+  - `package-macos.sh` now builds the `.app`, zip and `.dmg` plus `.sha256` files for arm64 and x64.
+    There is no universal build: a self-contained .NET output can't be `lipo`'d.
+  - `sign-macos.sh` with an entitlements file signs and notarises behind secrets.
+  - `package-linux.sh` builds a tarball with a `.desktop` file.
+  - The update asset contract is now per platform: `ReleaseInfo.AssetFor`, `ChecksumFor` and
+    `UpdatePlatform`. Windows asset names and the WPF updater are unchanged.
+  - The Avalonia banner on macOS/Linux links "Download ShepherdTerm-x.y.z-osx-arm64.dmg" in the
+    browser and never downloads in-app.
+  - New workflow `avalonia-release-macos.yml` (this branch only) builds, optionally signs, and
+    smoke-tests the dmg. It collects a `release-assets` artifact and never creates tags or releases.
+- **CI:**
+  - The workflow also runs on `avalonia-port-2`.
+  - New end-to-end smoke `scripts/e2e-smoke.sh`, on macOS and Linux:
+    1. starts the **packaged** app as its own instance;
+    2. `sterm workspace create`, then `sterm send` of `echo "e2e-$((6*7))-ok"`;
+    3. waits for `e2e-42-ok` in `sterm pane text` (only the shell can produce it);
+    4. checks `sterm pane list`;
+    5. restarts the app hard and checks that the pane reattaches to the daemon with its output.
+
+    The same script also passes locally on Windows (Git Bash).
+- **Memory:** two changes landed (§0.5).
+
+### 0.2 Parity table
+
+✔ = works, verified as stated · ◐ = implemented, verified only by unit/headless tests (needs a
+human on that OS) · — = not applicable · ✘ = missing.
+
+| Feature | Windows WPF | Windows Avalonia | macOS | Linux | Verified how |
+|---|---|---|---|---|---|
+| Terminal rendering (GPU glyph atlas; CPU fallback on Linux CI) | ✔ | ✔ | ✔ | ✔ | hand (Win), CI GUI smoke + perf harness + screenshots (mac, Linux/Xvfb) |
+| Shell through the daemon, survives app restart | ✔ | ✔ | ✔ | ✔ | e2e smoke with a hard restart and reattach (CI mac/Linux; Windows locally) |
+| `sterm` automation (workspace create, send, pane text/list, palette) | ✔ | ✔ | ✔ | ✔ | e2e smoke; Core tests on all three OSes |
+| Workspaces, tabs, splits, layouts, presets | ✔ | ✔ | ◐ | ◐ | headless tests on all three OSes; hand on Windows |
+| Tab/workspace context menus, Main + Stack button | ✔ | ✔ | ◐ | ◐ | headless tests |
+| Agent status, needs-you pulse, dashboard, timeline, quick keys | ✔ | ✔ | ◐ | ◐ | headless + Core tests |
+| Notifications panel | ✔ | ✔ | ◐ | ◐ | headless tests |
+| OS notifications | toast | toast | ◐ UNUserNotificationCenter, osascript fallback | ◐ notify-send | unit tests of the decision logic; nothing clicked on a Mac |
+| Taskbar flash / Dock bounce + badge | ✔ | ✔ | ◐ | — | unit tests |
+| Command blocks, file links, search, search all | ✔ | ✔ | ◐ | ◐ | headless + renderer tests |
+| File links open with the system/editor | ✔ | ✔ | ◐ (`open`, editor CLI from bundle) | ◐ (`xdg-open`) | unit tests |
+| Agent chat (OpenAI/Anthropic/MCP) | ✔ | ◐ | ◐ | ◐ | headless panel tests + Core tests (no network); not run against a real provider |
+| In-app browser pane | dead code | — (decision) | — | — | see §0.1 |
+| Settings (all cards) | ✔ | ✔ | ✔ (+ Option key card) | ✔ | headless tests |
+| Pane header colour | ✔ | ✔ | ◐ | ◐ | headless + WPF UI tests |
+| Reset to Defaults, wheel setting, logs sorting | ✔ (no sort) | ✔ | ◐ | ◐ | headless tests |
+| Ctrl+letter to the shell in a focused terminal | ✔ | ◐ (fixed this round) | ✔ by design (Cmd shortcuts) | ◐ | unit tests of the routing rule; not typed by hand yet |
+| Native menu bar (About, Settings ⌘, , Quit ⌘Q …) | — | — | ◐ | — | menu model tests |
+| Option-as-Meta, dead keys, IME | — | IME ◐ | ◐ | ◐ | headless key/text-input tests |
+| Retina / DPI change | ✔ | ✔ | ◐ | — | renderer tests at scale 2.0 |
+| Login shell, PATH from login env, `dscl` shell | — | — | ◐ | login shell ✔ | unit tests; CI shells start as login shells |
+| Data folder per OS | ✔ | ✔ | ✔ | ✔ | Core tests; CI runs use `--home` |
+| Update check | ✔ installs | ✔ checks; installs only into a WPF-layout folder (`ShepherdTerm.exe`), else links the release | ◐ links the dmg | ◐ links the tarball | Core + headless tests (no network) |
+| Packaging | zip (`release.yml`) | publish folder only | ✔ `.app` + zip + dmg, unsigned | ✔ tar.gz | CI artifacts; dmg mounted and checked in CI |
+| Signing / notarisation | — | — | ◐ scripts behind secrets, never run | — | `bash -n`, no credentials |
+| Teams | removed in 1.2.0 | — | — | — | |
+
+Small gaps found in the WPF comparison and not done yet (none blocks daily use):
+- **Workspace items:** "Duplicate workspace" and "Set workspace icon" are missing from the workspace
+  menu. The sidebar doesn't show the icon, the detected agent or the working directory, and its
+  filter matches names only.
+- **Inline rename:** double-click to rename tabs and workspaces isn't there.
+- **Toolbar:** no "Open pane with shell…" button.
+- **Reordering:** workspaces can't be reordered by dragging; "Move Up/Down" exists.
+- **Ctrl+W outside a terminal:** WPF closes the tab, Avalonia closes the pane.
+- **Windows/Linux menu bar:** the WPF app has a File/Window/Help menu bar; Avalonia has none there.
+  Everything in it is reachable another way, except Exit (closing the window does the same).
+
+### 0.3 CI results
+
+All green on the round's last pushes. Links:
+
+- Avalonia port workflow (Windows build + all 4 suites; macOS arm64 and Linux: build, tests, GUI
+  smoke, perf harness, packaged-app smoke, e2e smoke), run for `6f3bf6e`:
+  https://github.com/TalRemez/shepherd-term/actions/runs/53053559647
+- Release-assets draft workflow (osx-arm64 + osx-x64 `.app`/zip/dmg + sha256, dmg mount smoke, Linux
+  tarball, `release-assets` artifact): https://github.com/TalRemez/shepherd-term/actions/runs/53053559652
+- The final run for the branch tip is listed in §0.3a below.
+
+Test counts in that run (trx):
+
+| Suite | Windows | macOS | Linux |
+|---|---|---|---|
+| Core/daemon/CLI (`ShepherdTerm.Tests`) | 2548 | 2523 (`OS!=Windows`) | 2523 |
+| WPF UI (`ShepherdTerm.UiTests`) | 221 | — | — |
+| Renderer | 54 | 54 | 54 |
+| Avalonia headless | 268 | 268 | 268 |
+
+The packaged `.app` on the macOS runner (the last six runs):
+- connected to its daemon at 0.6–2.6 s;
+- opened its window at 1.0–4.6 s;
+- showed the first shell output at 1.4–4.0 s, with one run at 7.3 s (the VM is noisy; the dev
+  build in the same job took 4.0 s).
+
+Its screenshot (checked by eye this round) shows the sidebar, a shell prompt, the toolbar and the
+agent chat panel.
+
+Failures seen and fixed during the round:
+- a Windows snippet-save race;
+- a macOS in-proc daemon race;
+- a test from `main` that started `cmd.exe` on Unix;
+- the e2e restart killing the app before the layout autosave.
+
+One macOS run was also cancelled because no arm64 runner was available (GitHub capacity).
+
+### 0.3a Final CI run (last code commit `91d4d0e`, all jobs green)
+
+- **Avalonia port workflow:**
+  https://github.com/TalRemez/shepherd-term/actions/runs/53060353991
+  - Windows: build plus all 4 suites.
+  - macOS and Linux: tests, GUI smoke, perf harness, packaged-app smoke, and the e2e smoke (passed,
+    including the restart/reattach).
+- **Release-assets draft workflow:**
+  https://github.com/TalRemez/shepherd-term/actions/runs/53060354061
+
+Later commits on the branch change only documentation.
+
+### 0.4 Teams
+
+Teams was removed from `main` in 1.2.0 (kept on `teams-experimental`), so it won't be ported.
+
+### 0.5 Memory
+
+**How it was measured:**
+- `bench/perf/app_memory.ps1 -Seconds 75` on ReadyToRun self-contained win-x64 publishes.
+- One pane with `cmd.exe`, a separate instance for every run, runs interleaved
+  (before → after → WPF, ×3).
+- The machine was quiet: no other agents were building.
+- "Before" is the round's build before the memory changes; "after" is the branch tip.
+
+| Build | working set (MB), median (runs) | private (MB), median (runs) | idle CPU |
+|---|---|---|---|
+| Avalonia before | **275** (280, 275, 273) | **182** (185, 182, 181) | 3.1–6.3 % |
+| Avalonia after | **268** (272, 263, 268) | **175** (176, 167, 175) | 2.5–6.6 % |
+| WPF | **241** (240, 242, 241) | **149** (148, 151, 149) | 2.5–5.6 % |
+
+The gap to WPF went from +34 / +33 MB to **+27 / +26 MB** (working set / private). With emoji on
+screen the saving is larger: −23 to −27 MB working set in the perf harness's emoji screenshot
+scenario (2 runs each).
+
+What landed:
+1. **HarfBuzz shares the mapped font file** (`GlyphAtlas.HarfBuzzFor`). It used to keep a pinned
+   managed copy of every font it shaped with: 13 MB for Segoe UI Emoji as soon as one ZWJ/VS16 emoji
+   appeared. A test guards it (`ShapingClusters_DoesNotCopyFontFilesIntoManagedMemory`).
+2. **Skia's GPU resource cache is lowered to 8 MB**, 20 s after the first pane, on the render thread
+   (`TerminalVisualHandler`). The cache used ~25 MB in 32 resources; after the change it holds ~17 MB
+   in 4. It isn't capped from startup, because a cap from startup kept ~70 MB of transient startup
+   memory around in 2 of 3 runs. `STERM_AVALONIA_GPU_CACHE_MB` overrides it.
+3. `bench/perf/app_memory_runs.ps1`: N runs with median and spread.
+
+Tried, no measurable effect (3 runs each):
+- GC settings (ConserveMemory, non-concurrent, gen0 size, TieredPGO off); the managed heap is only
+  ~20 MB;
+- a 512² first atlas page;
+- cache budgets of 0, 4 or 16 MB;
+- purging Skia every second.
+
+Avalonia 12 has no swapchain buffer-count option.
+
+What the rest is: software rendering uses 77 MB private (19 threads) against ~175 MB (53 threads) on
+the GPU path. So about 100 MB is the ANGLE / D3D11 / driver stack, which the app can't trim cheaply.
+
+Perf after the change: render-thread draw medians, wheel tick → drawn and echo → drawn are within
+run-to-run noise of before.
+
+**Measurement warning:** private bytes peak at 220–320 MB in the first seconds after launch. A
+single 20–40 s sample sometimes still catches that (+70 MB), so use ≥ 3 runs of 75 s.
+
+macOS CI (packaged `.app`, 20 s): 227–232 MB working set, 17–21 MB managed heap, ~23 threads.
+
+### 0.6 macOS signing and notarisation (ready, not run)
+
+Full steps are in `docs/macos-signing.md`. In short:
+1. Add six repository secrets.
+   - Signing: `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY` (a "Developer ID
+     Application" certificate).
+   - Notarisation: `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`, `APPLE_API_KEY_P8_BASE64` (an App Store
+     Connect API key).
+2. Run `avalonia-release-macos.yml` (workflow_dispatch). `scripts/sign-macos.sh` then:
+   - imports the certificate into a temporary keychain;
+   - signs every Mach-O inside out with the hardened runtime, plus `macos-entitlements.plist`
+     (allow-jit, allow-unsigned-executable-memory, disable-library-validation);
+   - verifies, notarises with `notarytool`, and staples;
+   - rebuilds the zip and dmg, signs, notarises and staples the dmg, and rewrites the `.sha256` files.
+3. Without the secrets the step prints a notice and the build stays unsigned. With only the signing
+   secrets it signs without notarising.
+4. First-run risk to check: whether the bundle seal accepts the signed managed `.dll`s in
+   `Contents/MacOS`. If not, move them to `Contents/Resources`.
+5. Publishing is still a manual `gh release upload` of the `release-assets` artifact. The workflow
+   never creates tags or releases.
+
+### 0.7 What still needs a human on a real Mac
+
+Use the packaged `.app`. Nobody has typed into it on a Mac yet. Check:
+1. **Menus:** every item works by click and by shortcut, exactly once (⌘T one tab, ⌘D one split,
+   ⌘W one pane). ⌘Q saves the session. ⌘C/⌘V/⌘A work in panes and in text boxes.
+2. **Ctrl to the shell:** Ctrl+C/D/R/Z, Ctrl+[ and Ctrl+Option+X all reach the shell (check with
+   `cat -v`).
+3. **Option-as-Meta on:** Option+B/F move by word; Option+Backspace deletes a word; no "ƒ" appears.
+   **Off:** Option+F types ƒ, and Option+E then E types é once.
+4. **IME:** Japanese/Chinese composition appears at the cursor; Enter commits without also sending
+   Return.
+5. **Retina:** text is sharp at 2x. Dragging the window between a 1x and a 2x display rescales it, and
+   `stty size` matches the visible grid.
+6. **Trackpad:** scrolling distance and momentum.
+7. **Notifications:**
+   - the permission prompt appears once;
+   - `sterm notify` shows a banner while the app is in the background, and clicking it focuses the
+     pane;
+   - if notifications are denied, nothing is shown;
+   - an unsigned app may not be allowed to ask at all; then check the osascript fallback.
+8. **Dock:** the badge counts panes that need you and clears; the icon bounces while the app is in
+   the background.
+9. **Launched from Finder:** a new pane has Homebrew on PATH. A fish/bash login shell works without
+   `$SHELL`.
+10. **Links:** ⌘-click on `file.ts:12:5` opens VS Code at that line.
+11. **Agent chat:** against a real provider; MCP servers start from the `.app`.
+12. **Shells:** real user setups (zsh with oh-my-zsh, fish); 120 Hz ProMotion frame pacing.
+13. **Release:** the x64 build launches (Intel or Rosetta). First signing run with real secrets (§0.6).
+
+### 0.8 Recommendation
+
+- **The Avalonia app now has every WPF feature** on all three OSes, minus:
+  - Teams, which is gone;
+  - the unreachable browser control;
+  - the small sidebar/menu gaps listed under §0.2. macOS CI proves the packaged app starts, runs
+  shells through its daemon, reattaches after a restart, and is drivable by `sterm` end to end.
+- **Next steps, in order:**
+  1. **One hands-on session on a real Mac** with the §0.7 checklist (half a day). Fix what it finds.
+  2. **Add the Apple secrets** and run `avalonia-release-macos.yml` once to prove signing and
+     notarisation (about 1 hour with the account at hand).
+  3. **Ship a "macOS preview"** release (the Avalonia app, dmg). Attach the `release-assets` artifact
+     to a release by hand: the workflow deliberately doesn't publish.
+  4. **Windows stays on WPF for now.** Keep dogfooding `ShepherdTermX` on Windows (the preview
+     install). Switch Windows only after:
+     - a `ShepherdTermX` Windows asset exists and the in-app updater installs it (today the
+       Avalonia app on Windows installs only into a WPF-layout folder; the preview install just gets
+       a link);
+     - a week of daily use shows no regressions.
+  5. Memory is close enough: see §0.5 for what's left, which is mostly the ANGLE/D3D stack. The
+     Ctrl+letter fix from this round is worth putting in the preview install soon: without it,
+     Ctrl+B / Ctrl+D don't reach Claude Code or the shell.
 
 ---
 
@@ -321,6 +653,8 @@ Until this is done, users must right-click → Open (or remove the quarantine at
 
 ## 4. Missing for parity
 
+*(Status before the 2026-12-31 round; the current table is §0.2.)*
+
 | Item | State | Notes |
 |---|---|---|
 | Teams forwarding / ask & answer / away toggle | WPF-only | Experimental and hidden in WPF. Core services are portable; the app glue (`TeamsNotificationBridge`, `TeamsPaneHost`, Settings card) needs porting. About 1 week. |
@@ -369,6 +703,8 @@ Until this is done, users must right-click → Open (or remove the quarantine at
 ---
 
 ## 6. What was verified where
+
+*(Before the 2026-12-31 round; see §0.2 and §0.3 for the current state.)*
 
 | | Windows (this machine, by hand) | macOS CI (`macos-latest`, arm64) | Linux CI (`ubuntu-latest`, Xvfb) |
 |---|---|---|---|
@@ -441,6 +777,14 @@ captures only the window it started).
 
 ## 8. Remaining work (estimate, one engineer)
 
+*(Written before the 2026-12-31 round. Done since then:*
+- *agent chat;*
+- *macOS signing scripts, Mac release assets and updater links;*
+- *the memory pass;*
+- *the Linux tarball.*
+
+*Teams was dropped. See §0.7 and §0.8.)*
+
 | Work | Estimate |
 |---|---|
 | Hands-on macOS pass on real hardware: keyboard/IME/Option-as-Meta, trackpad, Retina rendering, shell profiles, Dock/notifications, fixes | 1–2 weeks |
@@ -459,6 +803,8 @@ weeks if Teams and agent chat must come along.
 ---
 
 ## 9. Recommendation
+
+*(Earlier recommendation; the current one is §0.8.)*
 
 - **Don't replace the WPF app yet. Do continue with Avalonia: it is the right base.** It met the
   performance bar:
