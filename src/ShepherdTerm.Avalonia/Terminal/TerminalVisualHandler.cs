@@ -45,7 +45,10 @@ internal sealed class TerminalVisualHandler(ConcurrentQueue<TerminalFrame> pool,
 
         long t0 = Stopwatch.GetTimestamp();
         using (var lease = leaseFeature.Lease())
+        {
             _renderer.Render(lease.SkCanvas, lease.GrContext, frame, lease.SkSurface);
+            CapResourceCache(lease.GrContext);
+        }
         long t1 = Stopwatch.GetTimestamp();
 
         if (frame.Sequence != _drawnSequence)
@@ -54,6 +57,25 @@ internal sealed class TerminalVisualHandler(ConcurrentQueue<TerminalFrame> pool,
             stats.OnFrameDrawn(frame, Stopwatch.GetElapsedTime(t0, t1).TotalMilliseconds, t1, _renderer.LastDrawCalls);
             drawn(frame.Sequence, t1);
         }
+    }
+
+    // Skia keeps idle scratch textures up to Avalonia's GPU cache budget (~28 MB; it sat at 25 MB with
+    // one pane). Once startup is over, an 8 MB budget drops them (resources in use, such as atlas pages
+    // and render targets, are kept regardless): about -10 MB private bytes. Capping from the start
+    // (SkiaOptions.MaxGpuResourceSizeBytes) measured worse: in 2 of 3 runs ~70 MB more native memory
+    // stayed held after startup until a full GC. STERM_AVALONIA_GPU_CACHE_MB overrides the budget.
+    private static readonly long CacheBudget =
+        long.TryParse(Environment.GetEnvironmentVariable("STERM_AVALONIA_GPU_CACHE_MB"), out var mb) && mb >= 0 ? mb << 20 : 8L << 20;
+    private static readonly long CapAfter = Stopwatch.GetTimestamp() + 20 * Stopwatch.Frequency;
+    private static nint _cappedContext;
+
+    private static void CapResourceCache(SkiaSharp.GRContext? gr)
+    {
+        // Render thread only (every pane's handler draws there); once per GPU context.
+        if (gr == null || gr.Handle == _cappedContext || Stopwatch.GetTimestamp() < CapAfter)
+            return;
+        _cappedContext = gr.Handle;
+        gr.SetResourceCacheLimit(CacheBudget);
     }
 
     public override Rect GetRenderBounds() => new(0, 0, EffectiveSize.X, EffectiveSize.Y);
